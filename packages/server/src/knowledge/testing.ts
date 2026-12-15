@@ -52,14 +52,16 @@ export function makeGenerator(db: Database, settings: Partial<StoreSettings> = {
   const root = mkdtempSync(join(tmpdir(), 'layman-knowledge-'));
   const store = new BookmarkStore(db);
   const current: StoreSettings = { harnesses: {}, includeRemoteHosts: false, ...settings };
+  /** What the generator reads per call, so a test can change the folder or the address base. */
+  const where = { storeDir: join(root, 'silica', 'store'), baseUrl: 'http://layman.example:8880' };
   const generator = new KnowledgeGenerator({
     db,
     eventsFor: (id) => store.getEventsForSession(id),
-    storeDir: () => join(root, 'silica', 'store'),
+    storeDir: () => where.storeDir,
     silicaDir: () => join(root, 'silica'),
     settings: () => current,
-    baseUrl: () => 'http://layman.example:8880',
+    baseUrl: () => where.baseUrl,
     now: () => T0 + 86_400_000,
   });
-  return { root, dir: join(root, 'silica', 'store'), generator, settings: current };
+  return { root, dir: join(root, 'silica', 'store'), generator, settings: current, where };
 }

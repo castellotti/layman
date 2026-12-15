@@ -617,12 +617,20 @@ Rules that must not be relaxed casually:
   what restores a file Silica corrected (Silica adds a `verified` entry) and what lets "nothing
   changed" write nothing. "Behind" (status, and in a later round query time) is the cheap
   comparison: `last_seen` **and** the recorded event count per session against the manifest,
-  because `last_seen` is not moved by every event.
+  because `last_seen` is not moved by every event, plus the session's name and origin host name
+  (a rename moves neither) and the address base (`publicUrl`), which every concept holds.
 - **Only Layman writes the store, and only inside it**: every write and delete goes through
   `ensureInside` (resolve + realpath containment) and is atomic (temp file, rename). Generate
   refuses a folder that is neither empty nor a Layman store (no `.layman/manifest.json`) and writes
-  into a sibling temp folder renamed into place; Remove deletes only a folder with a manifest,
-  never `silica/` itself or Silica's `state/`.
+  into a sibling temp folder renamed into place (over an old store, the old one is moved aside and
+  moved back if the swap fails); Remove deletes only a folder with a manifest. A store folder that
+  is `silica/` itself, holds it, or lies in Silica's `state/` is refused outright, since the swap
+  and Remove would take Silica's files with it. Every operation works on the folder's real path,
+  so a linked store is replaced where it is and the link survives.
+- **File names** (`safeName`): an id is used as is only when it is lower case `[a-z0-9._-]`, does
+  not start with `.` and is not `index`; anything else gets `_` for odd characters and a hash
+  suffix. Capitals count as odd because macOS and Windows disks ignore case (OpenCode's ids are
+  mixed case), and two ids that differ only in case must not share a file.
 - **The deployment file names `state: state`**: without it Silica keeps its state in its default
   folder whatever `SILICA_STATE_DIR` says. The store path in it is relative when the store is
   inside `<data dir>/silica`, so the file works for a host service and a containerized Layman alike.
@@ -632,6 +640,8 @@ Rules that must not be relaxed casually:
 - Silica's fact ids are `[a-z0-9-]+`: the session field `last_active` is the fact `last-active`.
   Silica warns of a repeated heading in any concept (it matters only to a section locus, which no
   Layman fact uses); recorded answers repeat headings, so that one warning is expected.
+- `LAYMAN_SILICA_URL` / `LAYMAN_SILICA_TOKEN` are the lowest layer, and `saveConfig` leaves out
+  a value equal to them (`withoutEnvSilica`), or the first save would pin it in `layman.json`.
 - `silica.token` rides `session:config` like the other secrets (`analysis.apiKey`,
   `openWebUiApiKey`); a redacted browser config would fix them all at once.
 

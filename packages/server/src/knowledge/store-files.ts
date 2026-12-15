@@ -17,6 +17,9 @@ export interface ManifestSession extends RenderedEntry {
   lastSeen: number;
   /** Its recorded event count when it was rendered. */
   events: number;
+  /** Its name and origin host's name when it was rendered: both are written into its files, and neither moves `last_seen`. */
+  name: string;
+  host: string;
 }
 
 export interface Manifest {
@@ -24,6 +27,8 @@ export interface Manifest {
   generatedAt: number;
   updatedAt: number;
   settings: StoreSettings;
+  /** The base of the addresses in the concepts when they were written: a change makes every session behind. */
+  baseUrl: string;
   /** The bundle's size, without the manifest. */
   files: number;
   bytes: number;
@@ -51,8 +56,8 @@ export function readManifest(dir: string): Manifest | null {
   }
 }
 
-/** The nearest folder on a path that exists, as its real path. */
-function realExisting(path: string): string {
+/** A path with links resolved: the real path of what exists of it, and the rest as given. */
+export function realExisting(path: string): string {
   let p = path;
   while (!existsSync(p)) {
     const up = dirname(p);

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'path';
 import { homedir, tmpdir } from 'os';
 import { mkdtempSync } from 'fs';
-import { loadConfig, setConfig, updateConfig } from './config.js';
+import { loadConfig, setConfig, updateConfig, withoutEnvSilica } from './config.js';
 import { LaymanConfigSchema, SilicaConfigSchema, type ConfigUpdate } from './schema.js';
 import { silicaDir, silicaStoreDir } from './paths.js';
 
@@ -48,6 +48,17 @@ describe('silica config', () => {
     const config = await loadConfig();
     vi.unstubAllEnvs();
     expect(config.silica).toMatchObject({ enabled: false, url: 'http://silica:8787/mcp', token: 't'.repeat(16), facts: 8 });
+  });
+
+  it('does not save a URL or token that came from the environment, so the variable stays in charge', () => {
+    vi.stubEnv('LAYMAN_SILICA_URL', 'http://silica:8787/mcp');
+    vi.stubEnv('LAYMAN_SILICA_TOKEN', 't'.repeat(16));
+    const fromEnv = SilicaConfigSchema.parse({ url: 'http://silica:8787/mcp', token: 't'.repeat(16) });
+    expect(withoutEnvSilica(fromEnv)).not.toHaveProperty('url');
+    expect(withoutEnvSilica(fromEnv)).not.toHaveProperty('token');
+    const chosen = SilicaConfigSchema.parse({ url: 'http://other:8787/mcp', token: 'u'.repeat(16) });
+    expect(withoutEnvSilica(chosen)).toMatchObject({ url: 'http://other:8787/mcp', token: 'u'.repeat(16) });
+    vi.unstubAllEnvs();
   });
 
   it('refuses facts beyond Silica\'s ceiling of 20', () => {

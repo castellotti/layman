@@ -60,6 +60,10 @@ describe('names, pointers and titles', () => {
     expect(safeName('a:b')).toMatch(/^a_b-[0-9a-f]{8}$/);
     expect(safeName('a/b')).not.toBe(safeName('a:b'));
     expect(safeName('.layman')).toMatch(/^_layman-[0-9a-f]{8}$/);
+    expect(safeName('index')).toMatch(/^index-[0-9a-f]{8}$/);
+    // Capitals take the hashed form, so ids differing only in case never share a file on a case-insensitive disk.
+    expect(safeName('ses_2ec0PPYS')).toMatch(/^ses_2ec0PPYS-[0-9a-f]{8}$/);
+    expect(safeName('ses_2ec0PPYS').toLowerCase()).not.toBe(safeName('ses_2ec0ppys').toLowerCase());
     expect(safeName('x'.repeat(121))).toMatch(/^x{100}-[0-9a-f]{8}$/);
   });
 
@@ -255,6 +259,11 @@ describe('a session\'s files', () => {
       * [- it's a list?](/turns/s1/p_2_x-9c5ff856.md)
       "
     `);
+  });
+
+  it('a turn id like __proto__ is kept in the snapshot', () => {
+    const odd = renderSession(session({ turns: [{ id: '__proto__', n: 1, at: T0, prompt: 'q', response: 'a', interim: [], tools: [] }] }), BASE);
+    expect(Object.keys(JSON.parse(odd.files.get('snapshots/s1.json')!).turns)).toEqual(['__proto__']);
   });
 
   it('a session with no turn puts nothing in the store', () => {

@@ -96,15 +96,18 @@ deadlineMs: 20000
 `;
 }
 
-const SAFE = /^[A-Za-z0-9._-]{1,120}$/;
+/** Plain enough to be a name as is: lower case only, because macOS and Windows disks ignore case. */
+const SAFE = /^[a-z0-9._-]{1,120}$/;
 
 /**
  * An id as a file or folder name: as is when it is plain, else every other character as `_`
- * and the first 8 hex of its SHA-256 appended, so two ids never share a name. A leading `.`
- * also takes the second form, or the folder would be hidden (`.layman` is the store's own).
+ * and the first 8 hex of its SHA-256 appended, so two ids never share a name. Three more cases
+ * take the second form: an id with capitals (two ids that differ only in case would share a file
+ * on a case-insensitive disk), a leading `.` (the folder would be hidden; `.layman` is the
+ * store's own), and `index` (it would be its folder's index).
  */
 export function safeName(id: string): string {
-  if (SAFE.test(id) && !id.startsWith('.')) return id;
+  if (SAFE.test(id) && !id.startsWith('.') && id !== 'index') return id;
   const hash = createHash('sha256').update(id).digest('hex').slice(0, 8);
   return `${id.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\./, '_').slice(0, 100)}-${hash}`;
 }
@@ -171,7 +174,8 @@ export function toolsText(t: Pick<StoreTurn, 'tools'>): string | null {
 }
 
 function snapshotText(s: StoreSession): string {
-  const turns: Record<string, Record<string, unknown>> = {};
+  // No prototype, so a turn id such as `__proto__` is a key like any other.
+  const turns: Record<string, Record<string, unknown>> = Object.create(null);
   for (const t of s.turns) {
     const interim = interimText(t);
     const tools = toolsText(t);

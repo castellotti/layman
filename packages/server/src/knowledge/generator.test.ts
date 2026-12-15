@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync
 import { join, relative } from 'path';
 import { tmpdir } from 'os';
 import { MANIFEST, StoreError, ensureInside, readManifest } from './store-files.js';
-import { StoreBusyError } from './generator.js';
+import * as fs from 'fs';
+import { StoreBusyError, swapInto } from './generator.js';
 import { REMOTE, addTurn, makeDb, makeGenerator, seed } from './testing.js';
 
 /** Every file under a folder, path → bytes, without the manifest (the one file that holds times). */
@@ -213,6 +214,21 @@ describe('Update', () => {
   });
 });
 
+describe('behind', () => {
+  it('counts a renamed session and a moved address base, which move no event', async () => {
+    const db = garden();
+    const { generator, where } = makeGenerator(db);
+    await generator.generate();
+    db.prepare("UPDATE recorded_sessions SET session_name = 'Vegetable notes' WHERE session_id = 's-garden'").run();
+    expect(generator.status().behind).toBe(1);
+    await generator.update();
+    expect(generator.status().behind).toBe(0);
+    where.baseUrl = 'https://layman.example';
+    // Every session in scope, the one with no turn too.
+    expect(generator.status().behind).toBe(3);
+  });
+});
+
 describe('Remove', () => {
   it('refuses a folder with no manifest', async () => {
     const { dir, generator } = makeGenerator(garden());
@@ -229,6 +245,52 @@ describe('Remove', () => {
     generator.remove();
     expect(generator.remove()).toEqual({ removed: false });
     expect(readdirSync(join(root, 'silica')).sort()).toEqual(['silica.config.yaml', 'state']);
+  });
+});
+
+describe('the store folder', () => {
+  it('refuses the silica folder itself, a folder holding it, and one inside Silica\'s state', async () => {
+    const { root, generator, where } = makeGenerator(garden());
+    await generator.generate();
+    mkdirSync(join(root, 'silica', 'state', 'db'), { recursive: true });
+    for (const dir of [join(root, 'silica'), root, join(root, 'silica', 'state', 'store')]) {
+      where.storeDir = dir;
+      await expect(generator.generate()).rejects.toThrow(/overlaps Layman's Silica folder/);
+      await expect(generator.update()).rejects.toThrow(/overlaps/);
+      expect(() => generator.remove()).toThrow(/overlaps/);
+      expect(generator.status()).toMatchObject({ exists: false, foreign: true });
+    }
+    expect(existsSync(join(root, 'silica', 'state', 'db'))).toBe(true);
+  });
+
+  it('works on a linked store where it is, keeping the link', async () => {
+    const { root, generator, where } = makeGenerator(garden());
+    const target = mkdtempSync(join(tmpdir(), 'layman-target-'));
+    mkdirSync(join(root, 'silica'), { recursive: true });
+    symlinkSync(target, join(root, 'silica', 'store'));
+    await generator.generate();
+    await generator.generate();
+    expect(fs.lstatSync(where.storeDir).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(target, MANIFEST))).toBe(true);
+    expect(generator.remove()).toEqual({ removed: true });
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it('puts the old store back when the new one cannot be moved into place', () => {
+    const root = mkdtempSync(join(tmpdir(), 'layman-swap-'));
+    const dir = join(root, 'store');
+    const temp = join(root, '.store.generating-x');
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'old.md'), 'old');
+    mkdirSync(temp);
+    writeFileSync(join(temp, 'new.md'), 'new');
+    const failing = (from: fs.PathLike, to: fs.PathLike) => {
+      if (String(from) === temp) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+      fs.renameSync(from, to);
+    };
+    expect(() => swapInto(temp, dir, 'store', failing)).toThrow('EBUSY');
+    expect(readdirSync(dir)).toEqual(['old.md']);
+    expect(existsSync(`${temp}-old`)).toBe(false);
   });
 });
 

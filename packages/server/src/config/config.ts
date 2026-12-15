@@ -38,6 +38,7 @@ export function saveConfig(config: LaymanConfig): void {
     // Strip ephemeral keys before saving
     const toSave: Partial<LaymanConfig> = { ...config };
     for (const key of EPHEMERAL_KEYS) delete toSave[key];
+    toSave.silica = withoutEnvSilica(config.silica);
 
     writeFileSync(path, JSON.stringify(toSave, null, 2) + '\n', 'utf-8');
   } catch {
@@ -53,6 +54,19 @@ function loadRuntimeConfig(): Partial<LaymanConfig> {
   } catch {
     return {};
   }
+}
+
+/**
+ * `silica` as saved: a URL or token that came from `LAYMAN_SILICA_URL` / `LAYMAN_SILICA_TOKEN` is
+ * left out, or the first save would pin it (and a later change of the variable would do nothing,
+ * and the token would be on disk). A value the user set to something else is kept and wins.
+ */
+export function withoutEnvSilica(silica: LaymanConfig['silica'] | undefined): LaymanConfig['silica'] | undefined {
+  if (!silica) return silica;
+  const out: Partial<LaymanConfig['silica']> = { ...silica };
+  if (process.env.LAYMAN_SILICA_URL && out.url === process.env.LAYMAN_SILICA_URL) delete out.url;
+  if (process.env.LAYMAN_SILICA_TOKEN && out.token === process.env.LAYMAN_SILICA_TOKEN) delete out.token;
+  return out as LaymanConfig['silica'];
 }
 
 export async function loadConfig(
