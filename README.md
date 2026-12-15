@@ -10,7 +10,7 @@ Agentic insight and oversight - a local dashboard for monitoring AI coding agent
 
 ![Layman dashboard](docs/images/dashboard.png)
 
-Layman watches [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://github.com/anomalyco/opencode), [Mistral Vibe](https://github.com/mistralai/mistral-vibe), [Cline](https://github.com/cline/cline), [pi](https://pi.dev), and [Open WebUI](https://github.com/open-webui/open-webui) as they work:
+Layman watches [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://github.com/anomalyco/opencode), [Mistral Vibe](https://github.com/mistralai/mistral-vibe), [Cline](https://github.com/cline/cline), and [pi](https://pi.dev) as they work, and [Open WebUI](https://github.com/open-webui/open-webui) chats through an extension:
 
 - **Monitor** - live dashboard, exchange-tree logs with minimap, interactive flowchart with follow-latest camera
 - **Explain** - plain-language "Layman's Terms" for every action; investigation chat with full-session context
@@ -44,7 +44,8 @@ Open **http://localhost:8880**, let the setup wizard install hooks for the clien
 | [Mistral Vibe](docs/harnesses/vibe.md) | Passive log watcher | Automatic | ❌ | ❌ | ❌ |
 | [Cline](docs/harnesses/cline.md) | Shell-script hooks | `/layman` (Act mode) | ✅ | ❌ | ❌ |
 | [pi](docs/harnesses/pi.md) | TypeScript extension | `/layman` or auto-activate | opt-in | ✅ | ✅ + thinking |
-| [Open WebUI](docs/harnesses/open-webui.md) | Filter function | Automatic | ❌ | ❌ | ❌ |
+
+Open WebUI is an extension, set up in **Settings -> Extensions -> Open WebUI**: a filter function monitors every chat automatically, with no tool approval, prompting or live tokens ([docs/extensions/open-webui.md](docs/extensions/open-webui.md)).
 
 Updating, stopping, mounts, and port binding: [docs/installation.md](docs/installation.md).
 
@@ -98,7 +99,7 @@ Intercept tool calls before they execute and approve, deny, or defer from the da
 ANTHROPIC_API_KEY=your-key-here docker compose -f ~/layman/docker-compose.yml up -d
 ```
 
-Thresholds, auto-explain/auto-analysis levels, and the model are configured in **Settings -> Automation**.
+The model is chosen in **Settings -> Connection -> Models**; thresholds and auto-explain/auto-analysis levels in **Settings -> Automation**.
 
 **Mounts and ports.** Layman needs read/write access to agent config directories (`~/.claude`, `~/.codex`, …) to install hooks; it only writes when you click **Install**. The dashboard binds to `127.0.0.1:8880` and has no authentication - do not expose it. Full reference: [docs/installation.md](docs/installation.md).
 
@@ -123,9 +124,10 @@ Or build and run the container locally: `make docker-run` (see [Makefile](Makefi
 |---|---|
 | [Installation & operation](docs/installation.md) | Quick start details, what gets mounted, port binding, updating, stopping, adding clients, running a central instance |
 | [Features in depth](docs/features.md) | Risk analysis, drift monitoring, PII filter, access tracking, metrics, historical import, multi-host sync |
-| [Claude Code](docs/harnesses/claude-code.md) · [Codex](docs/harnesses/codex.md) · [OpenCode](docs/harnesses/opencode.md) · [Vibe](docs/harnesses/vibe.md) · [Cline](docs/harnesses/cline.md) · [pi](docs/harnesses/pi.md) · [Open WebUI](docs/harnesses/open-webui.md) | Per-harness installation, activation, capability, and architecture notes |
+| [Claude Code](docs/harnesses/claude-code.md) · [Codex](docs/harnesses/codex.md) · [OpenCode](docs/harnesses/opencode.md) · [Vibe](docs/harnesses/vibe.md) · [Cline](docs/harnesses/cline.md) · [pi](docs/harnesses/pi.md) | Per-harness installation, activation, capability, and architecture notes |
 | [glove](docs/extensions/glove.md) | Passive monitoring of glove v3 sessions (what their `observe` grant exports), and their network traffic with block/allow rules (with the `filter` grant) |
 | [Styx](docs/extensions/styx.md) | Matrix-style views and a Gibson city of the destinations a session reached, and the same data as a feed for styx-godot |
+| [Open WebUI](docs/extensions/open-webui.md) | Monitoring Open WebUI chats through a filter function Layman installs into your instance |
 | [Development](docs/development.md) | Building from source, workspace layout, testing, contributing |
 | [CHANGELOG.md](CHANGELOG.md) | Release history |
 

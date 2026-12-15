@@ -9,7 +9,7 @@ a coding agent should not impose permission popups, so blocking is a toggle you 
 ## Installation
 
 1. Ensure pi has been run at least once, so `~/.pi/agent/` exists.
-2. Open the Layman dashboard -> **Settings -> Harness** -> click **Install** next to **pi**.
+2. Open the Layman dashboard -> **Settings -> Harnesses** -> click **Install** next to **pi**.
    Layman writes a single file, `~/.pi/agent/extensions/layman/index.ts`, with your Layman URL
    and approval timeout baked in.
 3. Restart pi (or run `/reload`) so it picks the extension up.
@@ -27,7 +27,7 @@ Unlike the other harnesses, `/layman` does **not** show up in the transcript: pi
 extension commands before the prompt reaches the model, so it never becomes a turn.
 
 To skip the step entirely, turn on **Auto-activate sessions** on the pi row in
-**Settings -> Harness**.
+**Settings -> Harnesses**.
 
 ## Capabilities
 

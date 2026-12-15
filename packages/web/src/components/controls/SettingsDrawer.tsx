@@ -32,16 +32,12 @@ interface SectionDef {
   render: (config: LaymanConfig, onSend: (msg: ClientMessage) => void) => React.ReactNode;
 }
 
-const SECTIONS: SectionDef[] = [
+/** The sections, in rail order: within a group, the order here is the order shown. */
+export const SECTIONS: SectionDef[] = [
   {
-    key: 'harness', group: 'Connection', label: 'Harness',
-    searchTerms: ['Harness', 'Claude Code', 'Codex', 'OpenCode', 'Vibe', 'Cline', 'Auto-activate sessions', 'hooks', 'setup wizard'],
+    key: 'harness', group: 'Connection', label: 'Harnesses',
+    searchTerms: ['Harness', 'Harnesses', 'Claude Code', 'Codex', 'OpenCode', 'Vibe', 'Cline', 'Auto-activate sessions', 'hooks', 'setup wizard'],
     render: (_config, onSend) => <HarnessSection onSend={onSend} />,
-  },
-  {
-    key: 'webui', group: 'Connection', label: 'Open WebUI',
-    searchTerms: ['Open WebUI', 'filter'],
-    render: (_config, onSend) => <WebUISection onSend={onSend} />,
   },
   {
     key: 'sync', group: 'Connection', label: 'Multi-host sync',
@@ -49,8 +45,8 @@ const SECTIONS: SectionDef[] = [
     render: (config, onSend) => <SyncSection config={config} onSend={onSend} />,
   },
   {
-    key: 'model', group: 'Automation', label: 'Analysis model',
-    searchTerms: ['Provider', 'Endpoint URL', 'API Key', 'Model', 'Fetch models', 'Anthropic', 'OpenAI'],
+    key: 'model', group: 'Connection', label: 'Models',
+    searchTerms: ['Models', 'model', 'analysis', 'Analysis model', 'Provider', 'Endpoint URL', 'API Key', 'Model', 'Fetch models', 'Anthropic', 'OpenAI'],
     render: (config, onSend) => <AnalysisModelSection config={config} onSend={onSend} />,
   },
   {
@@ -108,9 +104,14 @@ const SECTIONS: SectionDef[] = [
     searchTerms: ['styx', 'matrix', 'falling text', 'domains', 'destinations', 'hosts', 'styx-godot', 'extension', 'Gibson', 'city', 'towers', 'tabs', 'hide tabs', 'show tabs', 'Matrix 2D', 'Matrix 3D', 'Godot'],
     render: (config, onSend) => <StyxSection config={config} onSend={onSend} />,
   },
+  {
+    key: 'webui', group: 'Extensions', label: 'Open WebUI',
+    searchTerms: ['Open WebUI', 'filter', 'extension'],
+    render: (_config, onSend) => <WebUISection onSend={onSend} />,
+  },
 ];
 
-const GROUP_ORDER: Group[] = ['Connection', 'Automation', 'Data', 'Display', 'Stream', 'Extensions'];
+export const GROUP_ORDER: Group[] = ['Connection', 'Automation', 'Data', 'Display', 'Stream', 'Extensions'];
 
 interface SettingsDrawerProps {
   onSend: (msg: ClientMessage) => void;

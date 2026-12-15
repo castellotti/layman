@@ -34,7 +34,7 @@ Numbered steps, in the order the user performs them. Name the exact paths
 Layman writes to, so a user can verify or remove them by hand.
 
 If installation is one click in the dashboard, say so and name the button
-exactly as it appears: **Settings -> Harness** -> **Install**.
+exactly as it appears: **Settings -> Harnesses** -> **Install**.
 
 If a manual step is unavoidable (OpenCode's plugin registration, a feature flag
 the harness ships disabled), give it its own numbered step and say *why* it
@@ -52,7 +52,7 @@ Sessions are opt-in unless stated otherwise. Cover:
   - the exact activation token (`/layman`, `$layman`, `@layman`) and where it is typed
   - what the user should see in the dashboard once it works
   - the auto-activate toggle, named by its real UI location:
-    **Settings -> Harness** -> **Auto-activate sessions** on this harness's row
+    **Settings -> Harnesses** -> **Auto-activate sessions** on this harness's row
 
 If no activation step exists (Vibe), replace this section with a short
 "**No activation step is needed.**" paragraph and explain what triggers capture.

@@ -229,12 +229,12 @@ const pillButtonStyleOk: React.CSSProperties = {
   background: 'var(--ok)', border: 'none', color: 'var(--text-on-fill)', cursor: 'pointer',
 };
 
-/** Full "Harness" rail section: Claude Code + other client rows, plus the manual setup wizard. */
+/** Full "Harnesses" rail section: Claude Code + other client rows, plus the manual setup wizard. */
 export function HarnessSection({ onSend }: { onSend: (msg: ClientMessage) => void }) {
   const [wizardOpen, setWizardOpen] = useState(false);
   return (
     <>
-      <SectionTitle>Harness</SectionTitle>
+      <SectionTitle>Harnesses</SectionTitle>
       <SectionIntro>
         Installs hooks and the <code>/layman</code> slash command for each AI harness detected on
         this machine. After installing a new harness, reinstall so Layman picks it up.

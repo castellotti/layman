@@ -7,7 +7,7 @@ Codex uses shell-script hooks that Layman installs to `~/.codex/hooks/layman/` a
 First time or after a Layman update:
 
 1. Ensure Codex is installed (`codex` binary on PATH or at `/opt/homebrew/bin/codex`).
-2. Open the Layman dashboard -> **Settings -> Harness** -> click **Install** next to Codex.
+2. Open the Layman dashboard -> **Settings -> Harnesses** -> click **Install** next to Codex.
 3. Layman writes hook scripts to `~/.codex/hooks/layman/`, adds entries to `~/.codex/hooks.json`, and enables the `codex_hooks` feature flag in `~/.codex/config.toml` (required - hooks are disabled by default in Codex).
 
 ## Usage

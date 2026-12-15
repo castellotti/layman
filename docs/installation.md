@@ -209,7 +209,7 @@ Layman can use an AI model to classify the risk level of each action and explain
 ANTHROPIC_API_KEY=your-key-here docker compose -f ~/layman/docker-compose.yml up -d
 ```
 
-Supports Anthropic, OpenAI-compatible APIs, and LiteLLM. Auto-analysis and auto-explain can be configured independently in **Settings -> Automation**, with severity thresholds (All / Medium+ / High only) and detail level (Quick / Detailed). The analysis model can also be overridden per-panel from the Investigation panel's model selector.
+Supports Anthropic, OpenAI-compatible APIs, and LiteLLM. Auto-analysis and auto-explain can be configured independently in **Settings -> Automation**; the model itself is chosen in **Settings -> Connection -> Models**, with severity thresholds (All / Medium+ / High only) and detail level (Quick / Detailed). The analysis model can also be overridden per-panel from the Investigation panel's model selector.
 
 ## Compose file reference
 

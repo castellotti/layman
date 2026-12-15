@@ -20,6 +20,9 @@ export function headerTabs(opts: { showNetwork: boolean; config: LaymanConfig | 
     { key: 'stream', label: 'Logs', shortcut: 'S', group: 'live' },
     { key: 'flowchart', label: 'Flow', shortcut: 'F', group: 'live' },
     { key: 'activity', label: 'Activity', shortcut: 'A', group: 'live' },
+    // The core tabs stay together: the archive follows the live ones, and every extension's tabs come after.
+    { key: 'sessions', label: 'Sessions', group: 'archive' },
+    { key: 'prompts', label: 'Prompts', group: 'archive' },
   ];
   if (opts.showNetwork) {
     for (const t of NET_TABS) if (netTabVisible(opts.config, t.key)) tabs.push({ key: t.key, label: t.label, shortcut: t.shortcut, group: 'network' });
@@ -33,10 +36,6 @@ export function headerTabs(opts: { showNetwork: boolean; config: LaymanConfig | 
     { key: 'gibson3d', label: 'Gibson 3D', group: 'gibson' },
   ];
   for (const t of styx) if (styxTabVisible(opts.config, t.key as StyxTabKey)) tabs.push(t);
-  tabs.push(
-    { key: 'sessions', label: 'Sessions', group: 'archive' },
-    { key: 'prompts', label: 'Prompts', group: 'archive' },
-  );
   return tabs;
 }
 
