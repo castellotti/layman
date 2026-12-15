@@ -8,10 +8,10 @@
  * The path and content are another program's output, so each is checked before anything is
  * written, and anything that fails a check is reported and left alone.
  */
-import { lstatSync } from 'fs';
-import { isAbsolute } from 'path';
+import { existsSync, lstatSync, readFileSync } from 'fs';
+import { dirname, isAbsolute, join, relative, sep } from 'path';
 import type { SilicaFact } from './silica-types.js';
-import { StoreError, ensureInside, writeAtomic } from './store-files.js';
+import { StoreError, ensureInside, realExisting, writeAtomic } from './store-files.js';
 
 /** The folders Silica may correct: the concepts, never the snapshots, indexes or Layman's own files. */
 const CONCEPT_FOLDERS = new Set(['sessions', 'turns', 'interim', 'tools']);
@@ -22,6 +22,22 @@ export const MAX_CORRECTION_BYTES = 2 * 1024 * 1024;
 export interface ApplyResult {
   written: string[];
   skipped: Array<{ path: string; why: string }>;
+  /** What the writes changed the store's size by, for the manifest. */
+  bytes: number;
+}
+
+/**
+ * The store folder's path inside the git work tree that holds it, with a trailing `/`, or empty.
+ * Silica writes a recipe's paths relative to the repository (`git rev-parse --show-prefix` of the
+ * store), so a store folder inside a work tree (a dotfiles repository holding `~/.local/share`)
+ * gets this prefix on every path. Found as git finds it: the nearest folder above with a `.git`.
+ */
+export function gitPrefix(dir: string): string {
+  const real = realExisting(dir);
+  for (let d = real; ; d = dirname(d)) {
+    if (existsSync(join(d, '.git'))) return d === real ? '' : relative(d, real).split(sep).join('/') + '/';
+    if (dirname(d) === d) return '';
+  }
 }
 
 /** Why a correction may not be written, or null when it may. */
@@ -56,14 +72,17 @@ export function refusal(dir: string, path: unknown, content: unknown): string | 
  * path are a contradiction, and only the first is written.
  */
 export function applyCorrections(dir: string, facts: SilicaFact[]): ApplyResult {
-  const result: ApplyResult = { written: [], skipped: [] };
+  const result: ApplyResult = { written: [], skipped: [], bytes: 0 };
+  const prefix = gitPrefix(dir);
   const seen = new Map<string, string>();
   for (const fact of facts) {
     const update = fact.storeUpdate;
     if (update?.status !== 'recipe' || !Array.isArray(update.recipe)) continue;
     for (const step of update.recipe) {
       if (step?.op !== 'create_or_update_file') continue;
-      const { path, content } = step as { path?: unknown; content?: unknown };
+      const { path: given, content } = step as { path?: unknown; content?: unknown };
+      // A path outside the prefix keeps it, and fails the checks below.
+      const path = typeof given === 'string' && prefix && given.startsWith(prefix) ? given.slice(prefix.length) : given;
       const shown = typeof path === 'string' ? path : '(none)';
       const earlier = seen.get(shown);
       if (earlier !== undefined) {
@@ -76,7 +95,10 @@ export function applyCorrections(dir: string, facts: SilicaFact[]): ApplyResult 
         result.skipped.push({ path: shown, why });
         continue;
       }
-      writeAtomic(ensureInside(dir, shown), content as string);
+      const target = ensureInside(dir, shown);
+      const before = Buffer.byteLength(readFileSync(target));
+      writeAtomic(target, content as string);
+      result.bytes += Buffer.byteLength(content as string) - before;
       result.written.push(shown);
     }
   }

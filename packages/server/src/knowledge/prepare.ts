@@ -39,6 +39,7 @@ export interface PrepareInput {
   manifest: Manifest;
   /** Every recorded session (`listSessions`). */
   sessions: SessionSummary[];
+  /** The settings the store was made with (`manifest.settings`): a change takes effect at Update. */
   settings: StoreSettings;
   eventsFor: (sessionId: string) => TimelineEvent[];
   baseUrl: string;
@@ -82,7 +83,7 @@ export function behindInScope(
 }
 
 /** Whether a store path names a concept (which this step adds but never rewrites). */
-const isConcept = (rel: string): boolean => rel.endsWith('.md') && !rel.endsWith('/index.md');
+const isConcept = (rel: string): boolean => rel.endsWith('.md') && rel !== 'index.md' && !rel.endsWith('/index.md');
 
 export async function prepareStore(input: PrepareInput, scope: Pick<KnowledgeScope, 'sessions' | 'from' | 'to'>): Promise<PrepareResult> {
   const { dir, settings, baseUrl } = input;
@@ -115,7 +116,8 @@ export async function prepareStore(input: PrepareInput, scope: Pick<KnowledgeSco
     const old = manifest.sessions[s.id];
     added += entry.turns.filter((t) => !old?.turns.some((o) => o.id === t.id)).length;
     const kept = old ? old.turns.filter((t) => !entry.turns.some((n) => n.id === t.id)) : [];
-    manifest.sessions[s.id] = { ...entry, turns: [...entry.turns, ...kept].sort((a, b) => a.at - b.at) };
+    // A session the store already held kept its old concepts (its session concept at least): not canonical until Update.
+    manifest.sessions[s.id] = { ...entry, turns: [...entry.turns, ...kept].sort((a, b) => a.at - b.at), ...(old ? { pending: true as const } : {}) };
     await input.tick?.();
   }
   if (todo.length > 0) {

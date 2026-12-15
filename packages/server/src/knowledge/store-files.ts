@@ -20,6 +20,11 @@ export interface ManifestSession extends RenderedEntry {
   /** Its name and origin host's name when it was rendered: both are written into its files, and neither moves `last_seen`. */
   name: string;
   host: string;
+  /**
+   * A question brought its snapshot and new turns up to date but left its existing concepts alone
+   * (`prepare.ts`): the store is not canonical for it until Update, which writes entries without it.
+   */
+  pending?: true;
 }
 
 export interface Manifest {

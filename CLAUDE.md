@@ -671,7 +671,12 @@ Rules that must not be relaxed casually:
   only concept writes a question makes are Silica's own corrections (`apply.ts`: an existing concept
   file inside the store, through `ensureInside`, under 2 MB, starting with frontmatter; branch and pull
   request steps ignored). Both run through `KnowledgeGenerator.prepare` / `repair`, one query at a time
-  and never during Generate, Update or Remove (`busy` covers them).
+  and never during Generate, Update or Remove (`busy` covers them). A session a question refreshed is
+  marked `pending` in the manifest (its old concepts stay), so the status still counts it as behind
+  until Update; prepare uses the manifest's settings, not the current ones, so a settings change
+  takes effect at Update only. Silica writes recipe paths from the git repository's root when the
+  store folder is inside a work tree (`git rev-parse --show-prefix`), so `apply.ts` strips that
+  prefix (`gitPrefix`, found by looking for `.git` above the store, without running git).
 - **The session concepts get their own lookup** (`SESSION_FACTS`, 3), after the turns': their five small
   field facts outrank turns whenever a session's name matches the question (title terms weigh three
   times), and on a real store filled all 8 slots. A lookup is never sent with an empty `within` (that

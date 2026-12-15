@@ -21,7 +21,10 @@ describe('parseReply', () => {
     expect(parseReply('{"result":{}}')).toEqual({ result: {} });
     expect(parseReply('event: message\ndata: {"result":{"a":1}}\n\n')).toEqual({ result: { a: 1 } });
     expect(parseReply('data: {"result":{"a":2}}')).toEqual({ result: { a: 2 } });
-    expect(parseReply('event: ping\ndata: {}\n\nevent: message\ndata: {"id":3}')).toEqual({ id: 3 });
+    expect(parseReply('event: ping\ndata: {}\n\nevent: message\ndata: {"id":3,"result":{}}')).toEqual({ id: 3, result: {} });
+    // A notification before the reply is not the reply.
+    expect(parseReply('event: message\ndata: {"method":"notifications/progress"}\n\nevent: message\ndata: {"id":4,"error":{"message":"x"}}'))
+      .toEqual({ id: 4, error: { message: 'x' } });
     expect(parseReply('')).toBeNull();
     expect(parseReply('<html>')).toBeNull();
   });

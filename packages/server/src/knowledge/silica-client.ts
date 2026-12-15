@@ -154,6 +154,7 @@ export function parseReply(body: string): RpcReply | null {
     return null;
   }
   // Server-sent events: blank-line separated, each `event:` (default `message`) and `data:` lines.
+  // Notifications may come first; the reply is the message with a result or an error.
   for (const block of text.split(/\r?\n\r?\n/)) {
     const lines = block.split(/\r?\n/);
     const event = lines.find((l) => l.startsWith('event:'))?.slice(6).trim() ?? 'message';
@@ -161,7 +162,8 @@ export function parseReply(body: string): RpcReply | null {
     const data = lines.filter((l) => l.startsWith('data:')).map((l) => l.slice(5).replace(/^ /, '')).join('\n');
     if (!data) continue;
     try {
-      return JSON.parse(data) as RpcReply;
+      const reply = JSON.parse(data) as RpcReply;
+      if (reply.result !== undefined || reply.error !== undefined) return reply;
     } catch {
       return null;
     }

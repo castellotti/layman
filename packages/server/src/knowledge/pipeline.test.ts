@@ -195,6 +195,10 @@ describe('runQuery', () => {
     expect(out.steps.find((s) => s.kind === 'repair')!.detail).toBe('1 file corrected');
     expect(out.steps.find((s) => s.kind === 'lookup')!.detail).toBe('2 facts · 2 verified · 1 updated');
     expect(readFileSync(join(dir, path), 'utf8')).toBe(corrected);
+    // The manifest's size follows the write.
+    const { bytes } = generator.status();
+    await generator.update();
+    expect(generator.status().bytes).toBe(bytes - (corrected.length - readFileSync(join(dir, path), 'utf8').length));
   });
 
   it('refuses a correction outside the concepts and says so, and the query still ends', async () => {

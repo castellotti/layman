@@ -201,9 +201,11 @@ the turns' interim messages and tool names as well as the turns. It goes through
 1. **Prepare** (Layman). The sessions in scope whose records are newer than the store, or that the store
    does not hold yet, get their snapshot rewritten and their new turns added, with the index files and
    the manifest: at most 200 sessions per question, newest first (the rest are reported; **Update** in
-   Settings catches them up). **An existing concept file is never rewritten here.** Finding that one no
-   longer matches its source is Silica's work, and the point of asking it. With no store the question
-   is refused: generate the store first.
+   Settings catches them up). The settings used are those the store was made with: a change of
+   harnesses or hosts takes effect at the next Update. **An existing concept file is never rewritten here.** Finding that one no
+   longer matches its source is Silica's work, and the point of asking it. Settings counts a session
+   refreshed this way as behind until the next Update, which makes every file canonical again. With no
+   store the question is refused: generate the store first.
 2. **Plan** (the model, only when one is set and `silica.expandQueries` is on). The model turns the
    question into up to three keyword searches; the question itself is always the first. A reply that is
    not the expected JSON falls back to the question as asked.

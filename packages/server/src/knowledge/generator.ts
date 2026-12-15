@@ -130,7 +130,7 @@ export class KnowledgeGenerator {
     const moved = manifest.baseUrl !== this.deps.baseUrl();
     const changed = scoped.filter((s) => {
       const e = manifest.sessions[s.id];
-      return moved || !e || e.lastSeen !== s.lastSeen || e.events !== s.events || e.name !== s.name || e.host !== s.host;
+      return moved || !e || e.pending || e.lastSeen !== s.lastSeen || e.events !== s.events || e.name !== s.name || e.host !== s.host;
     }).length;
     return changed + Object.keys(manifest.sessions).filter((id) => !ids.has(id)).length;
   }
@@ -204,7 +204,7 @@ export class KnowledgeGenerator {
   prepare(scope: Pick<KnowledgeScope, 'sessions' | 'from' | 'to'>): Promise<PrepareResult> {
     return this.forQuery((dir, manifest) =>
       prepareStore(
-        { dir, manifest, sessions: listSessions(this.deps.db), settings: this.deps.settings(), eventsFor: this.deps.eventsFor, baseUrl: this.deps.baseUrl(), tick },
+        { dir, manifest, sessions: listSessions(this.deps.db), settings: manifest.settings, eventsFor: this.deps.eventsFor, baseUrl: this.deps.baseUrl(), tick },
         scope,
       ),
     );
@@ -212,7 +212,11 @@ export class KnowledgeGenerator {
 
   /** A query's repair step (`apply.ts`): writes the corrections Silica returned, under the same turn-taking as prepare. */
   repair(facts: SilicaFact[]): Promise<ApplyResult> {
-    return this.forQuery(async (dir) => applyCorrections(dir, facts));
+    return this.forQuery(async (dir, manifest) => {
+      const result = applyCorrections(dir, facts);
+      if (result.bytes !== 0) writeAtomic(join(dir, MANIFEST), manifestText({ ...manifest, bytes: manifest.bytes + result.bytes }));
+      return result;
+    });
   }
 
   /** Runs a query's write on the store, one query at a time and never during Generate, Update or Remove. */

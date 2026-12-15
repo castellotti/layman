@@ -60,6 +60,40 @@ describe('prepare', () => {
     expect(readFileSync(session, 'utf8')).not.toBe(sessionBefore);
   });
 
+  it('lists a folder in the root index when its first concept arrives', async () => {
+    const db = makeDb();
+    const { generator, dir } = makeGenerator(db);
+    await generator.generate();
+    seed(db, { id: 's-new', turns: [['New question', 'New answer']] });
+    await generator.prepare(ALL);
+    const index = readFileSync(join(dir, 'index.md'), 'utf8');
+    expect(index).toContain('* [Sessions](sessions/)');
+    expect(index).toContain('* [Turns](turns/)');
+  });
+
+  it('leaves a session it refreshed behind in the status until Update, but not one new to the store', async () => {
+    const db = garden();
+    const { generator } = makeGenerator(db);
+    await generator.generate();
+    addTurn(db, 's-garden', 'pi', 1, 'Mulch?', 'Straw.');
+    seed(db, { id: 's-new', turns: [['New question', 'New answer']] });
+    expect(generator.status().behind).toBe(2);
+    await generator.prepare(ALL);
+    expect(generator.status().behind).toBe(1);
+    await generator.update();
+    expect(generator.status().behind).toBe(0);
+  });
+
+  it('keeps the settings the store was made with: a change takes effect at Update', async () => {
+    const db = garden();
+    const { generator, dir, settings } = makeGenerator(db, { harnesses: { 'claude-code': false } });
+    await generator.generate();
+    settings.harnesses['claude-code'] = true;
+    seed(db, { id: 's-more', harness: 'claude-code', turns: [['More', 'Yes.']] });
+    expect((await generator.prepare(ALL)).refreshed).toBe(0);
+    expect(storeTree(dir)['sessions/s-more.md']).toBeUndefined();
+  });
+
   it('keeps the manifest size in step with what it wrote', async () => {
     const db = garden();
     const { generator, dir } = makeGenerator(db);

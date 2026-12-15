@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { MAX_CORRECTION_BYTES, applyCorrections } from './apply.js';
+import { MAX_CORRECTION_BYTES, applyCorrections, gitPrefix } from './apply.js';
 import type { SilicaFact } from './silica-types.js';
 
 const CONCEPT = '---\ntype: Turn\n---\n\nold\n';
@@ -35,7 +35,7 @@ const fact = (path: unknown, content: unknown = FIXED, status = 'recipe'): Silic
 describe('applyCorrections', () => {
   it('writes the corrected file of an existing concept, and ignores the branch and pull request steps', () => {
     const { dir } = store();
-    expect(applyCorrections(dir, [fact('turns/s/t.md')])).toEqual({ written: ['turns/s/t.md'], skipped: [] });
+    expect(applyCorrections(dir, [fact('turns/s/t.md')])).toEqual({ written: ['turns/s/t.md'], skipped: [], bytes: FIXED.length - CONCEPT.length });
     expect(readFileSync(join(dir, 'turns/s/t.md'), 'utf8')).toBe(FIXED);
   });
 
@@ -49,7 +49,7 @@ describe('applyCorrections', () => {
 
   it('takes only recipes', () => {
     const { dir } = store();
-    expect(applyCorrections(dir, [fact('turns/s/t.md', FIXED, 'disabled'), { key: 'k' }])).toEqual({ written: [], skipped: [] });
+    expect(applyCorrections(dir, [fact('turns/s/t.md', FIXED, 'disabled'), { key: 'k' }])).toEqual({ written: [], skipped: [], bytes: 0 });
     expect(readFileSync(join(dir, 'turns/s/t.md'), 'utf8')).toBe(CONCEPT);
   });
 
@@ -69,7 +69,7 @@ describe('applyCorrections', () => {
   ])('refuses %s', (path, why) => {
     const { dir } = store();
     const r = applyCorrections(dir, [fact(path)]);
-    expect(r).toEqual({ written: [], skipped: [{ path: typeof path === 'string' ? path : '(none)', why }] });
+    expect(r).toEqual({ written: [], skipped: [{ path: typeof path === 'string' ? path : '(none)', why }], bytes: 0 });
     expect(readFileSync(join(dir, 'turns/s/t.md'), 'utf8')).toBe(CONCEPT);
   });
 
@@ -96,5 +96,16 @@ describe('applyCorrections', () => {
     symlinkSync(join(dir, 'turns/s/t.md'), join(dir, 'turns/s/alias.md'));
     expect(applyCorrections(dir, [fact('turns/s/alias.md')]).skipped[0].why).toBe('not a file');
     expect(readFileSync(join(dir, 'turns/s/t.md'), 'utf8')).toBe(CONCEPT);
+  });
+
+  it("takes a store in a git work tree, whose recipe paths Silica writes from the repository's root", () => {
+    const { root, dir } = store();
+    mkdirSync(join(root, '.git'));
+    expect(gitPrefix(dir)).toBe('store/');
+    expect(gitPrefix(root)).toBe('');
+    expect(applyCorrections(dir, [fact('store/turns/s/t.md')]).written).toEqual(['turns/s/t.md']);
+    expect(readFileSync(join(dir, 'turns/s/t.md'), 'utf8')).toBe(FIXED);
+    // A path without the prefix is not the store's.
+    expect(applyCorrections(dir, [fact('other/turns/s/t.md')]).skipped[0].why).toBe('not a concept folder');
   });
 });
