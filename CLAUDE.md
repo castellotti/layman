@@ -641,7 +641,9 @@ Rules that must not be relaxed casually:
   moved back if the swap fails); Remove deletes only a folder with a manifest. A store folder that
   is `silica/` itself, holds it, or lies in Silica's `state/` is refused outright, since the swap
   and Remove would take Silica's files with it. Every operation works on the folder's real path,
-  so a linked store is replaced where it is and the link survives.
+  so a linked store is replaced where it is and the link survives. Deleting a store (Remove, and the
+  old one after Generate's swap) is the asynchronous `rm`: a real store is ~18,000 files, and `rmSync`
+  stalled the server, hooks included, for a second; `busy` covers Remove so nothing starts meanwhile.
 - **File names** (`safeName`): an id is used as is only when it is lower case `[a-z0-9._-]`, does
   not start with `.` and is not `index`; anything else gets `_` for odd characters and a hash
   suffix. Capitals count as odd because macOS and Windows disks ignore case (OpenCode's ids are

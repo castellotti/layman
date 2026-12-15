@@ -19,10 +19,14 @@ export const useKnowledgeFrames = create<KnowledgeFrames>((set) => ({
   running: null,
   last: null,
   ended: 0,
+  // A frame that ends something without a result or an error is Remove's: the last result no longer describes the store.
   apply: (m) => set((s) => m.running
     ? { running: m.running }
-    : { running: null, ended: s.ended + 1, last: m.result || m.error ? { op: m.op, result: m.result, error: m.error } : s.last }),
+    : { running: null, ended: s.ended + 1, last: m.result || m.error ? { op: m.op, result: m.result, error: m.error } : null }),
 }));
+
+/** While an operation runs, the status is read again this often, so a tab that missed the end frame (a reconnect) does not stay busy. */
+const RUNNING_POLL_MS = 2000;
 
 /**
  * The knowledge store's status, read when `enabled` turns true, after every operation ends, and on
@@ -44,12 +48,24 @@ export function useKnowledgeStatus(enabled: boolean): {
     if (!enabled) return;
     let live = true;
     getJson<KnowledgeStatus>('/api/knowledge/status')
-      .then((s) => { if (live) { setStatus(s); setError(null); } })
+      .then((s) => {
+        if (!live) return;
+        setStatus(s);
+        setError(null);
+        // The server's answer is the truth about what runs: it replaces whatever the frames last said.
+        useKnowledgeFrames.setState({ running: s.store.running });
+      })
       .catch((e: unknown) => { if (live) setError(e instanceof Error ? e.message : String(e)); });
     return () => { live = false; };
   }, [enabled, tick, ended]);
+  const busy = running !== null;
+  useEffect(() => {
+    if (!enabled || !busy) return;
+    const t = setInterval(() => setTick((n) => n + 1), RUNNING_POLL_MS);
+    return () => clearInterval(t);
+  }, [enabled, busy]);
   const refresh = useCallback(() => setTick((n) => n + 1), []);
-  return { status, running: running ?? status?.store.running ?? null, last, error, refresh };
+  return { status, running, last, error, refresh };
 }
 
 /** Starts Generate or Update, or runs Remove. Resolves with the server's refusal in words, or null. */

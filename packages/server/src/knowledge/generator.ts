@@ -6,7 +6,8 @@
  * records. One operation runs at a time; each yields to the event loop between sessions so a
  * thousand-session Generate does not stall the hooks.
  */
-import { mkdirSync, mkdtempSync, renameSync, rmSync, rmdirSync } from 'fs';
+import { mkdirSync, mkdtempSync, renameSync, rmdirSync } from 'fs';
+import { rm } from 'fs/promises';
 import { basename, dirname, join, relative, sep } from 'path';
 import type { Database } from '../db/database.js';
 import type { TimelineEvent } from '../events/types.js';
@@ -71,6 +72,8 @@ const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
 
 export class KnowledgeGenerator {
   private running: StoreProgress | null = null;
+  /** Remove deletes thousands of files without blocking the event loop, and nothing else may start meanwhile. */
+  private removing = false;
   private readonly now: () => number;
 
   constructor(private readonly deps: GeneratorDeps) {
@@ -133,7 +136,6 @@ export class KnowledgeGenerator {
     return silica === real || within(silica, real) || real === state || within(real, state);
   }
 
-  /** Writes the whole store from nothing, into a sibling folder renamed into place at the end. */
   /**
    * Throws the `StoreError` Generate or Update would meet first (a folder that overlaps Silica's,
    * or that holds something else), so a caller can refuse before starting one in the background.
@@ -143,6 +145,7 @@ export class KnowledgeGenerator {
     if (folderState(dir) === 'foreign') throw new StoreError(`${this.deps.storeDir()} holds files that are not a Layman knowledge store; choose an empty folder.`);
   }
 
+  /** Writes the whole store from nothing, into a sibling folder renamed into place at the end. */
   async generate(onProgress?: (p: StoreProgress) => void): Promise<StoreResult> {
     return this.exclusive('generate', onProgress, (report) => this.doGenerate(report));
   }
@@ -160,17 +163,29 @@ export class KnowledgeGenerator {
   }
 
   /** Deletes the store folder, only when it is a Layman store. Never `silica/` itself or Silica's state. */
-  remove(): { removed: boolean } {
+  async remove(): Promise<{ removed: boolean }> {
     this.ensureIdle();
     const dir = this.folder();
     const state = folderState(dir);
     if (state === 'absent') return { removed: false };
     if (state !== 'store') throw new StoreError(`${dir} is not a Layman knowledge store; it was left alone.`);
-    rmSync(dir, { recursive: true, force: true });
+    this.removing = true;
+    try {
+      // Asynchronous: removing a real store (18,000 files) synchronously stalled the server for a second.
+      await rm(dir, { recursive: true, force: true });
+    } finally {
+      this.removing = false;
+    }
     return { removed: true };
   }
 
+  /** An operation is running (Generate, Update or Remove). */
+  get busy(): boolean {
+    return this.running !== null || this.removing;
+  }
+
   private ensureIdle(): void {
+    if (this.removing) throw new StoreBusyError('The store is being removed.');
     if (this.running) throw new StoreBusyError(`The store is being ${this.running.op === 'generate' ? 'generated' : 'updated'}.`);
   }
 
@@ -236,10 +251,11 @@ export class KnowledgeGenerator {
       for (const [rel, text] of storeRoot(Object.values(sessions))) put(rel, text);
       const at = this.now();
       writeAtomic(join(temp, MANIFEST), manifestText({ v: 1, generatedAt: at, updatedAt: at, settings, baseUrl, files, bytes, sessions }));
-      swapInto(temp, dir, state);
+      const old = swapInto(temp, dir, state);
+      if (old) await rm(old, { recursive: true, force: true });
       result = { sessions: countKept(sessions), written: files, removed: 0, unchanged: 0 };
     } catch (err) {
-      rmSync(temp, { recursive: true, force: true });
+      await rm(temp, { recursive: true, force: true });
       throw err;
     }
     this.writeDeployment(dir);
@@ -307,12 +323,13 @@ const manifestText = (m: Manifest): string => JSON.stringify(m, null, 1) + '\n';
 /**
  * Puts a finished temp folder where the store goes. Over an old store, the old one is moved aside
  * first and moved back if the new one cannot be put in place, so a failure never loses the store.
+ * Returns the old store's folder, for the caller to delete without blocking, or null.
  */
-export function swapInto(temp: string, dir: string, state: 'absent' | 'empty' | 'store', rename = renameSync): void {
+export function swapInto(temp: string, dir: string, state: 'absent' | 'empty' | 'store', rename = renameSync): string | null {
   if (state !== 'store') {
     if (state === 'empty') rmdirSync(dir);
     rename(temp, dir);
-    return;
+    return null;
   }
   const old = `${temp}-old`;
   rename(dir, old);
@@ -322,5 +339,5 @@ export function swapInto(temp: string, dir: string, state: 'absent' | 'empty' | 
     rename(old, dir);
     throw err;
   }
-  rmSync(old, { recursive: true, force: true });
+  return old;
 }

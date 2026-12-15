@@ -10,7 +10,6 @@ import { useSessionStore } from '../../../stores/sessionStore.js';
 import { sp, rad } from '../../../lib/density.js';
 
 const DOC = 'https://github.com/castellotti/layman/blob/main/docs/extensions/silica.md';
-const DEFAULT_STORE = '~/.local/share/layman/silica/store';
 const DEFAULTS: SilicaConfig = {
   enabled: false, url: 'http://127.0.0.1:8787/mcp', token: '', storeDir: '', harnesses: {},
   includeRemoteHosts: false, facts: 8, maxAnswerTokens: 1200, expandQueries: true,
@@ -79,8 +78,8 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
           <FieldRow label="Token" type="password" value={silica.token} placeholder="None (a loopback service needs none)" onChange={(v) => update({ token: v })} />
           <CustomRow>
             <span style={help}>
-              Start it with <Code>silica mcp --http --config {status?.deployment ?? '~/.local/share/layman/silica/silica.config.yaml'}</Code>,
-              the file Layman writes beside the store. Bound to anything but loopback, Silica asks for a token of 16 characters or more.
+              Start it with <Code>silica mcp --http --config {status?.deployment ?? '<data dir>/silica/silica.config.yaml'}</Code>,
+              the file Layman writes beside the store when it generates or updates it. Bound to anything but loopback, Silica asks for a token of 16 characters or more.
             </span>
           </CustomRow>
 
@@ -89,7 +88,8 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
           <PathRow
             label="Store folder"
             value={silica.storeDir}
-            placeholder={DEFAULT_STORE}
+            // Empty means the default, which the server resolves (the data folder can be moved).
+            placeholder={silica.storeDir ? '' : (status?.store.dir ?? '')}
             mode="dir"
             onCommit={(v) => update({ storeDir: v })}
           >
@@ -174,6 +174,7 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
             label="Facts per search"
             type="number"
             value={facts}
+            action={intIn(facts, 1, 20) === null ? <span style={{ ...help, color: 'var(--error)' }}>1 to 20; not saved</span> : undefined}
             onChange={(v) => {
               setFacts(v);
               const n = intIn(v, 1, 20);
@@ -184,6 +185,7 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
             label="Answer length"
             type="number"
             value={answer}
+            action={intIn(answer, 100, 8000) === null ? <span style={{ ...help, color: 'var(--error)' }}>100 to 8,000; not saved</span> : undefined}
             onChange={(v) => {
               setAnswer(v);
               const n = intIn(v, 100, 8000);

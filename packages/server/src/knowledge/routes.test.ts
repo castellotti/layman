@@ -77,6 +77,12 @@ describe('knowledge routes', () => {
     expect(status.store).toMatchObject({ exists: true, sessions: 2, turns: 3, behind: 0 });
   });
 
+  it('update with no store generates, and its end says so', async () => {
+    const { ended } = setup();
+    expect((await app.inject({ method: 'POST', url: '/api/knowledge/store/update' })).statusCode).toBe(202);
+    expect(await ended()).toMatchObject({ op: 'generate', result: { sessions: 2 } });
+  });
+
   it('answers 409 to a second operation while one runs', async () => {
     const { ended } = setup();
     expect((await app.inject({ method: 'POST', url: '/api/knowledge/store/generate' })).statusCode).toBe(202);

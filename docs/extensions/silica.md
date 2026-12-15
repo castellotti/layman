@@ -44,7 +44,8 @@ Answers are written by the model under **Settings → Connection → Models**. T
 ## The Silica service
 
 Layman reaches Silica only as a service. It never loads Silica's code, which needs Node 26 or later, and it
-never runs Silica's command. Layman writes the file to start the service with, beside the store:
+never runs Silica's command. Layman writes the file to start the service with, beside the store, when it
+generates or updates the store (so it exists after the first **Generate**):
 
 ```sh
 silica mcp --http --config ~/.local/share/layman/silica/silica.config.yaml

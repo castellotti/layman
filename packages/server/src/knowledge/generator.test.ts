@@ -61,7 +61,7 @@ describe('Generate', () => {
     const { dir, generator } = makeGenerator(garden());
     await generator.generate();
     const first = tree(dir);
-    expect(generator.remove()).toEqual({ removed: true });
+    expect(await generator.remove()).toEqual({ removed: true });
     expect(existsSync(dir)).toBe(false);
     await generator.generate();
     expect(tree(dir)).toEqual(first);
@@ -108,11 +108,21 @@ describe('Generate', () => {
     expect(existsSync(join(dir, MANIFEST))).toBe(true);
   });
 
+  it('starts nothing while Remove runs', async () => {
+    const { generator } = makeGenerator(garden());
+    await generator.generate();
+    const removing = generator.remove();
+    expect(generator.busy).toBe(true);
+    await expect(generator.generate()).rejects.toThrow('The store is being removed.');
+    await removing;
+    expect(generator.busy).toBe(false);
+  });
+
   it('runs one operation at a time', async () => {
     const { generator } = makeGenerator(garden());
     const first = generator.generate();
     await expect(generator.update()).rejects.toBeInstanceOf(StoreBusyError);
-    expect(() => generator.remove()).toThrow(StoreBusyError);
+    await expect(generator.remove()).rejects.toBeInstanceOf(StoreBusyError);
     await first;
     expect(generator.status().running).toBeNull();
   });
@@ -234,7 +244,7 @@ describe('Remove', () => {
     const { dir, generator } = makeGenerator(garden());
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'notes.txt'), 'mine');
-    expect(() => generator.remove()).toThrow(StoreError);
+    await expect(generator.remove()).rejects.toBeInstanceOf(StoreError);
     expect(readdirSync(dir)).toEqual(['notes.txt']);
   });
 
@@ -242,8 +252,8 @@ describe('Remove', () => {
     const { root, generator } = makeGenerator(garden());
     await generator.generate();
     mkdirSync(join(root, 'silica', 'state'));
-    generator.remove();
-    expect(generator.remove()).toEqual({ removed: false });
+    await generator.remove();
+    expect(await generator.remove()).toEqual({ removed: false });
     expect(readdirSync(join(root, 'silica')).sort()).toEqual(['silica.config.yaml', 'state']);
   });
 });
@@ -257,7 +267,7 @@ describe('the store folder', () => {
       where.storeDir = dir;
       await expect(generator.generate()).rejects.toThrow(/overlaps Layman's Silica folder/);
       await expect(generator.update()).rejects.toThrow(/overlaps/);
-      expect(() => generator.remove()).toThrow(/overlaps/);
+      await expect(generator.remove()).rejects.toThrow(/overlaps/);
       expect(generator.status()).toMatchObject({ exists: false, foreign: true });
     }
     expect(existsSync(join(root, 'silica', 'state', 'db'))).toBe(true);
@@ -272,7 +282,7 @@ describe('the store folder', () => {
     await generator.generate();
     expect(fs.lstatSync(where.storeDir).isSymbolicLink()).toBe(true);
     expect(existsSync(join(target, MANIFEST))).toBe(true);
-    expect(generator.remove()).toEqual({ removed: true });
+    expect(await generator.remove()).toEqual({ removed: true });
     expect(existsSync(target)).toBe(false);
   });
 

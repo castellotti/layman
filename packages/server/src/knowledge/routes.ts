@@ -78,7 +78,7 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
   /** Starts an operation and answers at once; its progress and end arrive as frames. */
   const start = (op: StoreOp) => async (_request: unknown, reply: FastifyReply) => {
     if (!deps.enabled()) return off(reply);
-    if (deps.generator.progress) return reply.code(409).send({ error: 'The store is busy.' });
+    if (deps.generator.busy) return reply.code(409).send({ error: 'The store is busy.' });
     try {
       deps.generator.preflight();
     } catch (err) {
@@ -86,15 +86,18 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
       throw err;
     }
     let last = 0;
+    // Update with no store is Generate: the end frame names what ran, as its progress frames did.
+    let ran: StoreOp = op;
     const run = op === 'generate' ? deps.generator.generate.bind(deps.generator) : deps.generator.update.bind(deps.generator);
     run((progress) => {
+      ran = progress.op;
       const t = now();
       if (t - last < PROGRESS_MS && progress.done < progress.total) return;
       last = t;
       deps.broadcast({ type: 'knowledge:store', running: progress });
     }).then(
-      (result) => deps.broadcast({ type: 'knowledge:store', running: null, op, result }),
-      (err: unknown) => deps.broadcast({ type: 'knowledge:store', running: null, op, error: (err as Error).message }),
+      (result) => deps.broadcast({ type: 'knowledge:store', running: null, op: ran, result }),
+      (err: unknown) => deps.broadcast({ type: 'knowledge:store', running: null, op: ran, error: (err as Error).message }),
     );
     return reply.code(202).send({ started: true });
   };
@@ -105,7 +108,7 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
   fastify.post('/api/knowledge/store/remove', async (_request, reply) => {
     if (!deps.enabled()) return off(reply);
     try {
-      const result = deps.generator.remove();
+      const result = await deps.generator.remove();
       deps.broadcast({ type: 'knowledge:store', running: null });
       return result;
     } catch (err) {

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import type { ClientMessage } from '../../lib/ws-protocol.js';
 import type { LaymanConfig } from '../../lib/types.js';
@@ -124,8 +124,10 @@ interface SettingsDrawerProps {
 }
 
 export function SettingsDrawer({ onSend }: SettingsDrawerProps) {
-  const { settingsOpen, setSettingsOpen, config, settingsSection: activeKey, setSettingsSection: setActiveKey } = useSessionStore();
+  const { settingsOpen, setSettingsOpen, config, settingsSection: activeKey, setSettingsSection: setActiveKey, settingsJump } = useSessionStore();
   const [query, setQuery] = useState('');
+  // Opening Settings at a section clears the search, which could otherwise hide it.
+  useEffect(() => { if (settingsJump > 0) setQuery(''); }, [settingsJump]);
 
   const q = query.trim().toLowerCase();
   const visibleSections = useMemo(() => {
