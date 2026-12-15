@@ -106,7 +106,8 @@ export function AnalysisModelSection({
       <SectionTitle>Models</SectionTitle>
       <SectionIntro>
         The model Layman asks for plain-language explanations of tool calls, for analysis of what an
-        agent did, and for drift monitoring. One model serves all of them.
+        agent did, and for drift monitoring. It is the default for all of them; the Investigation panel can
+        choose another for its own Explain and Chat.
       </SectionIntro>
 
       <SegmentRow
