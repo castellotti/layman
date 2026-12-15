@@ -730,9 +730,8 @@ export function createServer(config: LaymanConfig): LaymanServer {
       }),
       analysis: () => getConfig().analysis,
       broadcast,
-      showPath: (p) => tildeHostPath(p),
+      showPath: tildeHostPath,
       recordedHarnesses: () => countRecordedSessionsByAgentType(db),
-      deploymentPath: () => join(silicaDir(), 'silica.config.yaml'),
     });
 
     // Text-to-speech pass-through to speaches (speaches has CORS off by default)

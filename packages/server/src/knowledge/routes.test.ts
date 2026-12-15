@@ -24,7 +24,6 @@ function setup(enabled = true) {
     broadcast: (m) => frames.push(m),
     showPath: (p) => p.replace(g.root, '~/data'),
     recordedHarnesses: () => ({ pi: 1, 'claude-code': 1 }),
-    deploymentPath: () => join(g.root, 'silica', 'silica.config.yaml'),
   });
   /** Resolves with the closing frame of the running operation. */
   const ended = () => new Promise<KnowledgeStoreMessage>((resolve) => {

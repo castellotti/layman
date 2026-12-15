@@ -25,8 +25,6 @@ export interface KnowledgeDeps {
   /** The Models section's settings: the model that will write answers. */
   analysis: () => AnalysisConfigType;
   broadcast: (message: KnowledgeStoreMessage) => void;
-  /** `<silica dir>/silica.config.yaml`: the file the service is started with. */
-  deploymentPath: () => string;
   /** Recorded sessions per harness (agent type), for the "What goes in" switches. */
   recordedHarnesses: () => Record<string, number>;
   /** A path as the user's host names it (`tildeHostPath`), so it reads the same natively and in Docker. */
@@ -61,6 +59,12 @@ const PROGRESS_MS = 250;
 export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: KnowledgeDeps): void {
   const now = deps.now ?? Date.now;
   const off = (reply: FastifyReply) => reply.code(404).send({ error: 'Silica is not enabled' });
+  /** A refusal in words: 409 while busy, 400 for the folder; anything else is not a refusal. */
+  const refuse = (reply: FastifyReply, err: unknown) => {
+    if (err instanceof StoreBusyError) return reply.code(409).send({ error: err.message });
+    if (err instanceof StoreError) return reply.code(400).send({ error: err.message });
+    throw err;
+  };
 
   fastify.get('/api/knowledge/status', async (_request, reply) => {
     if (!deps.enabled()) return off(reply);
@@ -71,7 +75,7 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
       silica: null,
       model: modelState(deps.analysis(), deps.env),
       harnesses: deps.recordedHarnesses(),
-      deployment: deps.showPath(deps.deploymentPath()),
+      deployment: deps.showPath(deps.generator.deploymentPath()),
     };
   });
 
@@ -82,14 +86,12 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     try {
       deps.generator.preflight();
     } catch (err) {
-      if (err instanceof StoreError) return reply.code(400).send({ error: err.message });
-      throw err;
+      return refuse(reply, err);
     }
     let last = 0;
     // Update with no store is Generate: the end frame names what ran, as its progress frames did.
     let ran: StoreOp = op;
-    const run = op === 'generate' ? deps.generator.generate.bind(deps.generator) : deps.generator.update.bind(deps.generator);
-    run((progress) => {
+    deps.generator[op]((progress) => {
       ran = progress.op;
       const t = now();
       if (t - last < PROGRESS_MS && progress.done < progress.total) return;
@@ -112,9 +114,7 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
       deps.broadcast({ type: 'knowledge:store', running: null });
       return result;
     } catch (err) {
-      if (err instanceof StoreBusyError) return reply.code(409).send({ error: err.message });
-      if (err instanceof StoreError) return reply.code(400).send({ error: err.message });
-      throw err;
+      return refuse(reply, err);
     }
   });
 }

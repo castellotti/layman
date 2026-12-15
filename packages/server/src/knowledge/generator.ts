@@ -70,6 +70,9 @@ export class StoreBusyError extends StoreError {}
 
 const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
 
+const foreignFolder = (dir: string): StoreError =>
+  new StoreError(`${dir} holds files that are not a Layman knowledge store; choose an empty folder.`);
+
 export class KnowledgeGenerator {
   private running: StoreProgress | null = null;
   /** Remove deletes thousands of files without blocking the event loop, and nothing else may start meanwhile. */
@@ -142,7 +145,7 @@ export class KnowledgeGenerator {
    */
   preflight(): void {
     const dir = this.folder();
-    if (folderState(dir) === 'foreign') throw new StoreError(`${this.deps.storeDir()} holds files that are not a Layman knowledge store; choose an empty folder.`);
+    if (folderState(dir) === 'foreign') throw foreignFolder(this.deps.storeDir());
   }
 
   /** Writes the whole store from nothing, into a sibling folder renamed into place at the end. */
@@ -227,7 +230,7 @@ export class KnowledgeGenerator {
   private async doGenerate(report: (done: number, total: number) => void): Promise<StoreResult> {
     const dir = this.folder();
     const state = folderState(dir);
-    if (state === 'foreign') throw new StoreError(`${dir} holds files that are not a Layman knowledge store; choose an empty folder.`);
+    if (state === 'foreign') throw foreignFolder(dir);
 
     const parent = dirname(dir);
     mkdirSync(parent, { recursive: true });
@@ -299,12 +302,16 @@ export class KnowledgeGenerator {
     return result;
   }
 
-  /** `<silica dir>/silica.config.yaml`, when its content would change. The store path is relative when it is inside. */
+  /** `<silica dir>/silica.config.yaml`: the deployment file the Silica service is started with. */
+  deploymentPath(): string {
+    return join(this.deps.silicaDir(), 'silica.config.yaml');
+  }
+
+  /** The deployment file, when its content would change. The store path is relative when it is inside. */
   private writeDeployment(storeDir: string): void {
-    const silicaDir = this.deps.silicaDir();
-    const real = realExisting(silicaDir);
+    const real = realExisting(this.deps.silicaDir());
     const text = deploymentConfig(within(storeDir, real) ? relative(real, storeDir).split(sep).join('/') : storeDir);
-    writeIfDiffers(join(silicaDir, 'silica.config.yaml'), text);
+    writeIfDiffers(this.deploymentPath(), text);
   }
 }
 

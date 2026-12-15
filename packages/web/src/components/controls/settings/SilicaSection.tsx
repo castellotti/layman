@@ -24,6 +24,26 @@ function intIn(v: string, min: number, max: number): number | null {
   return Number.isInteger(n) && n >= min && n <= max ? n : null;
 }
 
+/** A number field that keeps what is typed and saves it only while it is within bounds. */
+function IntRow({ label, value, min, max, onSave }: { label: string; value: number; min: number; max: number; onSave: (n: number) => void }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const bounds = `${min.toLocaleString('en-US')} to ${max.toLocaleString('en-US')}`;
+  return (
+    <FieldRow
+      label={label}
+      type="number"
+      value={draft}
+      action={intIn(draft, min, max) === null ? <span style={{ ...help, color: 'var(--error)' }}>{bounds}; not saved</span> : undefined}
+      onChange={(v) => {
+        setDraft(v);
+        const n = intIn(v, min, max);
+        if (n !== null) onSave(n);
+      }}
+    />
+  );
+}
+
 /**
  * Silica: the knowledge store made from Layman's records, and (in a later round) the Knowledge tab
  * that asks it. Mirrors SilicaConfigSchema (CLAUDE.md "Type duplication"). This section only sends
@@ -40,10 +60,6 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
   const [refusal, setRefusal] = useState<string | null>(null);
   // "Press Update to apply" after a change to what goes in, until an operation ends.
   const [scopeChanged, setScopeChanged] = useState(false);
-  const [facts, setFacts] = useState(String(silica.facts));
-  const [answer, setAnswer] = useState(String(silica.maxAnswerTokens));
-  useEffect(() => setFacts(String(silica.facts)), [silica.facts]);
-  useEffect(() => setAnswer(String(silica.maxAnswerTokens)), [silica.maxAnswerTokens]);
   useEffect(() => { if (last) setScopeChanged(false); }, [last]);
 
   const act = async (action: 'generate' | 'update' | 'remove') => {
@@ -170,28 +186,8 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
           {scopeChanged && store?.exists && <CustomRow><span style={{ ...help, color: 'var(--warn)' }}>Press Update to apply.</span></CustomRow>}
 
           <div style={subhead}>Answers</div>
-          <FieldRow
-            label="Facts per search"
-            type="number"
-            value={facts}
-            action={intIn(facts, 1, 20) === null ? <span style={{ ...help, color: 'var(--error)' }}>1 to 20; not saved</span> : undefined}
-            onChange={(v) => {
-              setFacts(v);
-              const n = intIn(v, 1, 20);
-              if (n !== null) update({ facts: n });
-            }}
-          />
-          <FieldRow
-            label="Answer length"
-            type="number"
-            value={answer}
-            action={intIn(answer, 100, 8000) === null ? <span style={{ ...help, color: 'var(--error)' }}>100 to 8,000; not saved</span> : undefined}
-            onChange={(v) => {
-              setAnswer(v);
-              const n = intIn(v, 100, 8000);
-              if (n !== null) update({ maxAnswerTokens: n });
-            }}
-          />
+          <IntRow label="Facts per search" value={silica.facts} min={1} max={20} onSave={(n) => update({ facts: n })} />
+          <IntRow label="Answer length" value={silica.maxAnswerTokens} min={100} max={8000} onSave={(n) => update({ maxAnswerTokens: n })} />
           <CustomRow><span style={help}>Facts asked of Silica per search (1 to 20, Silica&rsquo;s own ceiling), and the most tokens an answer may use (100 to 8,000).</span></CustomRow>
           <ToggleRow
             label="Search with the model's help"
