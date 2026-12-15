@@ -67,6 +67,11 @@ export function realExisting(path: string): string {
   return join(realpathSync(p), relative(p, path));
 }
 
+/** `p` strictly inside `root` (both absolute and resolved). */
+export function within(p: string, root: string): boolean {
+  return p !== root && p.startsWith(root.endsWith(sep) ? root : root + sep);
+}
+
 /**
  * `rel` resolved under `root`, or a `StoreError` when it would land outside: lexically (`..`, an
  * absolute path) or through a link (the real path of what exists of it must stay under the
@@ -75,8 +80,7 @@ export function realExisting(path: string): string {
 export function ensureInside(root: string, rel: string): string {
   const base = resolve(root);
   const target = resolve(base, rel);
-  const inside = (p: string, r: string) => p !== r && p.startsWith(r.endsWith(sep) ? r : r + sep);
-  if (isAbsolute(rel) || !inside(target, base) || !inside(realExisting(target), realExisting(base))) {
+  if (isAbsolute(rel) || !within(target, base) || !within(realExisting(target), realExisting(base))) {
     throw new StoreError(`Refused a path outside the store folder: ${rel}`);
   }
   return target;
@@ -90,9 +94,8 @@ export function writeAtomic(path: string, text: string): void {
   renameSync(temp, path);
 }
 
-/** Writes a store file when its bytes differ from what is there. True when it wrote. */
-export function writeIfChanged(root: string, rel: string, text: string): boolean {
-  const path = ensureInside(root, rel);
+/** Writes `text` atomically when it differs from what is there. True when it wrote. */
+export function writeIfDiffers(path: string, text: string): boolean {
   try {
     if (readFileSync(path, 'utf8') === text) return false;
   } catch {
@@ -102,13 +105,18 @@ export function writeIfChanged(root: string, rel: string, text: string): boolean
   return true;
 }
 
+/** Writes a store file when its bytes differ from what is there. True when it wrote. */
+export function writeIfChanged(root: string, rel: string, text: string): boolean {
+  return writeIfDiffers(ensureInside(root, rel), text);
+}
+
 /** Deletes a store file, then its folders up to the root while they are empty. True when it deleted. */
 export function removeStoreFile(root: string, rel: string): boolean {
   const path = ensureInside(root, rel);
   if (!existsSync(path)) return false;
   unlinkSync(path);
   const base = resolve(root);
-  for (let dir = dirname(path); dir !== base && dir.startsWith(base + sep); dir = dirname(dir)) {
+  for (let dir = dirname(path); within(dir, base); dir = dirname(dir)) {
     if (readdirSync(dir).length > 0) break;
     rmdirSync(dir);
   }

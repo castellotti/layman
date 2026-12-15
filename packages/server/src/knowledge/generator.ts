@@ -6,14 +6,15 @@
  * records. One operation runs at a time; each yields to the event loop between sessions so a
  * thousand-session Generate does not stall the hooks.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, rmdirSync } from 'fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, rmdirSync } from 'fs';
 import { basename, dirname, join, relative, sep } from 'path';
 import type { Database } from '../db/database.js';
 import type { TimelineEvent } from '../events/types.js';
-import { STORE_CONFIG, deploymentConfig, renderIndexes, renderSession, type RenderedEntry } from './render.js';
+import { ROOT_FOLDERS, STORE_CONFIG, deploymentConfig, renderIndexes, renderSession, type RenderedEntry } from './render.js';
 import { inStore, listSessions, storeSession, type SessionSummary, type StoreSettings } from './source.js';
 import {
-  MANIFEST, StoreError, ensureInside, entryFiles, folderState, readManifest, realExisting, removeStoreFile, writeAtomic, writeIfChanged,
+  MANIFEST, StoreError, ensureInside, entryFiles, folderState, readManifest, realExisting, removeStoreFile, within, writeAtomic,
+  writeIfChanged, writeIfDiffers,
   type Manifest, type ManifestSession,
 } from './store-files.js';
 
@@ -104,8 +105,7 @@ export class KnowledgeGenerator {
 
   /** Sessions the store does not match: in scope and new or changed, or in the store and gone or excluded. */
   private behind(manifest: Manifest): number {
-    const settings = this.deps.settings();
-    const scoped = listSessions(this.deps.db).filter((s) => inStore(s, settings));
+    const { scoped } = this.scoped();
     const ids = new Set(scoped.map((s) => s.id));
     const moved = manifest.baseUrl !== this.deps.baseUrl();
     const changed = scoped.filter((s) => {
@@ -129,8 +129,8 @@ export class KnowledgeGenerator {
 
   private overlap(real: string): boolean {
     const silica = realExisting(this.deps.silicaDir());
-    const under = (p: string, root: string) => p === root || p.startsWith(root + sep);
-    return under(silica, real) || under(real, join(silica, 'state'));
+    const state = join(silica, 'state');
+    return silica === real || within(silica, real) || real === state || within(real, state);
   }
 
   /** Writes the whole store from nothing, into a sibling folder renamed into place at the end. */
@@ -145,13 +145,14 @@ export class KnowledgeGenerator {
    */
   async update(onProgress?: (p: StoreProgress) => void): Promise<StoreResult> {
     const dir = this.folder();
-    if (folderState(dir) !== 'store' || !readManifest(dir)) return this.generate(onProgress);
-    return this.exclusive('update', onProgress, (report) => this.doUpdate(report));
+    const before = folderState(dir) === 'store' ? readManifest(dir) : null;
+    if (!before) return this.generate(onProgress);
+    return this.exclusive('update', onProgress, (report) => this.doUpdate(dir, before, report));
   }
 
   /** Deletes the store folder, only when it is a Layman store. Never `silica/` itself or Silica's state. */
   remove(): { removed: boolean } {
-    if (this.running) throw new StoreBusyError(`The store is being ${this.running.op === 'generate' ? 'generated' : 'updated'}.`);
+    this.ensureIdle();
     const dir = this.folder();
     const state = folderState(dir);
     if (state === 'absent') return { removed: false };
@@ -160,12 +161,16 @@ export class KnowledgeGenerator {
     return { removed: true };
   }
 
+  private ensureIdle(): void {
+    if (this.running) throw new StoreBusyError(`The store is being ${this.running.op === 'generate' ? 'generated' : 'updated'}.`);
+  }
+
   private async exclusive(
     op: StoreOp,
     onProgress: ((p: StoreProgress) => void) | undefined,
     run: (report: (done: number, total: number) => void) => Promise<StoreResult>,
   ): Promise<StoreResult> {
-    if (this.running) throw new StoreBusyError(`The store is being ${this.running.op === 'generate' ? 'generated' : 'updated'}.`);
+    this.ensureIdle();
     this.running = { op, done: 0, total: 0 };
     try {
       return await run((done, total) => {
@@ -219,7 +224,7 @@ export class KnowledgeGenerator {
         sessions[id] = entry;
         for (const [rel, text] of rendered) put(rel, text);
       }
-      for (const [rel, text] of this.storeRoot(Object.values(sessions))) put(rel, text);
+      for (const [rel, text] of storeRoot(Object.values(sessions))) put(rel, text);
       const at = this.now();
       writeAtomic(join(temp, MANIFEST), manifestText({ v: 1, generatedAt: at, updatedAt: at, settings, baseUrl, files, bytes, sessions }));
       swapInto(temp, dir, state);
@@ -232,9 +237,7 @@ export class KnowledgeGenerator {
     return result;
   }
 
-  private async doUpdate(report: (done: number, total: number) => void): Promise<StoreResult> {
-    const dir = this.folder();
-    const before = readManifest(dir)!;
+  private async doUpdate(dir: string, before: Manifest, report: (done: number, total: number) => void): Promise<StoreResult> {
     const { settings, scoped } = this.scoped();
     const sessions: Record<string, ManifestSession> = {};
     const result: StoreResult = { sessions: 0, written: 0, removed: 0, unchanged: 0 };
@@ -259,9 +262,9 @@ export class KnowledgeGenerator {
     // Sessions that are gone, switched off, or from another host with that switch off.
     for (const [id, old] of Object.entries(before.sessions)) if (!sessions[id]) drop(entryFiles(old));
 
-    const root = this.storeRoot(Object.values(sessions));
+    const root = storeRoot(Object.values(sessions));
     for (const [rel, text] of root) put(rel, text);
-    drop(['sessions/index.md', 'turns/index.md', 'interim/index.md', 'tools/index.md'].filter((rel) => !root.has(rel)));
+    drop(ROOT_FOLDERS.map(({ folder }) => `${folder}/index.md`).filter((rel) => !root.has(rel)));
 
     writeAtomic(join(dir, MANIFEST), manifestText({
       v: 1, generatedAt: before.generatedAt, updatedAt: this.now(), settings, baseUrl: this.deps.baseUrl(), files, bytes, sessions,
@@ -271,23 +274,20 @@ export class KnowledgeGenerator {
     return result;
   }
 
-  /** The root index, the folder indexes and Silica's store policy. */
-  private storeRoot(entries: RenderedEntry[]): Map<string, string> {
-    const files = renderIndexes(entries);
-    files.set('.silica/config.yaml', STORE_CONFIG);
-    return files;
-  }
-
   /** `<silica dir>/silica.config.yaml`, when its content would change. The store path is relative when it is inside. */
   private writeDeployment(storeDir: string): void {
     const silicaDir = this.deps.silicaDir();
-    const rel = relative(realExisting(silicaDir), storeDir);
-    const inside = rel !== '' && !rel.startsWith('..') && !rel.startsWith(sep) && !/^[A-Za-z]:/.test(rel);
-    const text = deploymentConfig(inside ? rel.split(sep).join('/') : storeDir);
-    const path = join(silicaDir, 'silica.config.yaml');
-    if (existsSync(path) && readFileSync(path, 'utf8') === text) return;
-    writeAtomic(path, text);
+    const real = realExisting(silicaDir);
+    const text = deploymentConfig(within(storeDir, real) ? relative(real, storeDir).split(sep).join('/') : storeDir);
+    writeIfDiffers(join(silicaDir, 'silica.config.yaml'), text);
   }
+}
+
+/** The root index, the folder indexes and Silica's store policy. */
+function storeRoot(entries: RenderedEntry[]): Map<string, string> {
+  const files = renderIndexes(entries);
+  files.set('.silica/config.yaml', STORE_CONFIG);
+  return files;
 }
 
 const countKept = (sessions: Record<string, ManifestSession>): number =>

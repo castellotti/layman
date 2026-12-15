@@ -63,5 +63,5 @@ export function makeGenerator(db: Database, settings: Partial<StoreSettings> = {
     baseUrl: () => where.baseUrl,
     now: () => T0 + 86_400_000,
   });
-  return { root, dir: join(root, 'silica', 'store'), generator, settings: current, where };
+  return { root, dir: where.storeDir, generator, settings: current, where };
 }

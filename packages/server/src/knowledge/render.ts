@@ -324,7 +324,7 @@ export function renderSession(s: StoreSession, baseUrl: string): RenderedSession
   return { files, entry };
 }
 
-const ROOT_FOLDERS = [
+export const ROOT_FOLDERS = [
   { folder: 'sessions', name: 'Sessions', about: 'One concept per recorded session' },
   { folder: 'turns', name: 'Turns', about: "Each turn's prompt and final answer" },
   { folder: 'interim', name: 'Messages', about: "The agent's interim messages, per turn" },

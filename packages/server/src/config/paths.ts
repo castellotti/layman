@@ -48,14 +48,18 @@ export function silicaDir(): string {
 }
 
 /**
- * The knowledge store's folder: `silica.storeDir` when it is set and absolute after `~`
- * expansion (a relative folder would resolve against wherever the server started), else
- * `<data dir>/silica/store`.
+ * A folder setting: as set when it is absolute after `~` expansion (a relative folder would
+ * resolve against wherever the server started), else `fallback`.
  */
-export function silicaStoreDir(setting: string): string {
+export function settingDir(setting: string, fallback: string): string {
   const d = setting.trim();
   const dir = d ? expandHome(d) : '';
-  return dir && isAbsolute(dir) ? dir : join(silicaDir(), 'store');
+  return dir && isAbsolute(dir) ? dir : fallback;
+}
+
+/** The knowledge store's folder: `silica.storeDir`, else `<data dir>/silica/store`. */
+export function silicaStoreDir(setting: string): string {
+  return settingDir(setting, join(silicaDir(), 'store'));
 }
 
 /** Ensure the data directory exists and return it. */
