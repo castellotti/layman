@@ -1,12 +1,14 @@
 # Open WebUI
 
+An extension, not a harness: Open WebUI is a chat front end rather than a coding agent, so it is set up under **Settings -> Extensions** beside glove and Styx. Its sessions are recorded like any harness's (`agent_type: open-webui`).
+
 Open WebUI uses a filter function that Layman installs directly into your Open WebUI instance via its REST API. Once installed, **all** Open WebUI chat sessions are automatically monitored - no per-session activation step is needed.
 
 ## Installation
 
 First time or after a Layman update:
 
-1. Open the Layman dashboard -> **Settings -> Harness** -> click **Configure** next to Open WebUI.
+1. Open the Layman dashboard -> **Settings -> Extensions -> Open WebUI** -> click **Configure**.
 2. Enter your Open WebUI URL (e.g. `http://localhost:3000`). Click **⟳ Auto-detect** to find a running instance automatically.
 3. If your Open WebUI instance requires authentication, enter an API key. Generate one under **Admin Panel -> Settings -> General -> Enable API Key Authentication**, then **Profile -> API Keys**. Leave blank if auth is disabled.
 4. Click **Install**. Layman pushes the filter function to Open WebUI and enables it globally.

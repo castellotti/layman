@@ -9,11 +9,18 @@ describe('headerTabs', () => {
   it('has the live and archive groups only by default', () => {
     expect(keys(false, false)).toEqual(['dashboard', 'stream', 'flowchart', 'activity', 'sessions', 'prompts']);
   });
-  it('adds the network group after live', () => {
-    expect(keys(true, false)).toEqual(['dashboard', 'stream', 'flowchart', 'activity', 'network', 'map', 'topology', 'trace', 'sessions', 'prompts']);
+  it('adds the network group after the archive', () => {
+    expect(keys(true, false)).toEqual(['dashboard', 'stream', 'flowchart', 'activity', 'sessions', 'prompts', 'network', 'map', 'topology', 'trace']);
   });
-  it('adds Matrix and Gibson with Styx, before the archive', () => {
-    expect(keys(false, true)).toEqual(['dashboard', 'stream', 'flowchart', 'activity', 'matrix', 'matrix2d', 'matrix3d', 'gibson', 'gibson2d', 'gibson3d', 'sessions', 'prompts']);
+  it('adds Matrix and Gibson with Styx, after the archive', () => {
+    expect(keys(false, true)).toEqual(['dashboard', 'stream', 'flowchart', 'activity', 'sessions', 'prompts', 'matrix', 'matrix2d', 'matrix3d', 'gibson', 'gibson2d', 'gibson3d']);
+  });
+  it('with glove and Styx on: the core tabs together, then each extension', () => {
+    expect(headerTabs({ showNetwork: true, config: cfg(true) }).map((t) => t.label)).toEqual([
+      'Dashboard', 'Logs', 'Flow', 'Activity', 'Sessions', 'Prompts',
+      'Network', 'Map', 'Topology', 'Trace',
+      'Matrix', 'Matrix 2D', 'Matrix 3D', 'Gibson', 'Gibson 2D', 'Gibson 3D',
+    ]);
   });
   it('tolerates a null config', () => {
     expect(headerTabs({ showNetwork: false, config: null })).toHaveLength(6);
@@ -44,6 +51,7 @@ describe('neighbourTab', () => {
   it('moves and stops at the ends', () => {
     expect(neighbourTab(tabs, { left: 2, right: 2 }, 1)?.key).toBe('activity');
     expect(neighbourTab(tabs, { left: 2, right: 2 }, -1)?.key).toBe('stream');
+    expect(neighbourTab(tabs, { left: 3, right: 3 }, 1)?.key).toBe('sessions');
     expect(neighbourTab(tabs, { left: 0, right: 0 }, -1)).toBeNull();
     expect(neighbourTab(tabs, { left: 5, right: 5 }, 1)).toBeNull();
   });

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type { ClientMessage } from '../../../lib/ws-protocol.js';
 import type { AnalysisProvider, LaymanConfig } from '../../../lib/types.js';
 import { PROVIDER_LABELS } from '../../../lib/types.js';
-import { SectionTitle, FieldRow, SegmentRow } from './primitives.js';
+import { SectionTitle, SectionIntro, FieldRow, SegmentRow } from './primitives.js';
 
 const PROVIDER_OPTIONS: AnalysisProvider[] = ['anthropic', 'openai', 'openai-compatible', 'litellm'];
 
@@ -103,7 +103,12 @@ export function AnalysisModelSection({
 
   return (
     <>
-      <SectionTitle>Analysis model</SectionTitle>
+      <SectionTitle>Models</SectionTitle>
+      <SectionIntro>
+        The model Layman asks for plain-language explanations of tool calls, for analysis of what an
+        agent did, and for drift monitoring. It is the default for all of them; the Investigation panel can
+        choose another for its own Explain and Chat.
+      </SectionIntro>
 
       <SegmentRow
         label="Provider"

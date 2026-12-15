@@ -40,7 +40,7 @@ Drift scores are EMA-smoothed (alpha 0.3) to avoid reacting to one-off spikes. S
 
 For harnesses with pre-execution hooks (Claude Code, Codex, Cline), Layman can intercept tool calls before they execute and ask for your approval. Pending calls surface as callouts on the Dashboard and in Logs with **Allow / Deny / Defer** actions. Auto-approve levels (All / Medium / High / None) delegate low-risk calls automatically.
 
-pi is the exception: it can block, but does not by default. pi's design position is that a coding agent should not impose permission popups, so Layman offers it as a per-harness choice instead of assuming it — turn on **Require approval for tool calls** on the pi row in **Settings -> Harness**. The change takes effect on the next tool call, with no pi restart.
+pi is the exception: it can block, but does not by default. pi's design position is that a coding agent should not impose permission popups, so Layman offers it as a per-harness choice instead of assuming it — turn on **Require approval for tool calls** on the pi row in **Settings -> Harnesses**. The change takes effect on the next tool call, with no pi restart.
 
 ![Tool approval](images/approval.png)
 

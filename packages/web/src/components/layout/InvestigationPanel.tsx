@@ -328,7 +328,7 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
           <select
             value={askModel}
             onChange={(e) => setAskModel(e.target.value)}
-            title="Analysis model — applies to Explain and Chat"
+            title="Model — applies to Explain and Chat (default: Settings → Connection → Models)"
             style={{
               maxWidth: 100, padding: sp('2px 4px'), fontSize: 10,
               fontFamily: 'var(--font-mono)', background: 'var(--bg-card)',
@@ -508,7 +508,7 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
               <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--error)', fontFamily: 'var(--font-ui)' }}>Analysis failed</span>
               <p style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', wordBreak: 'break-all', margin: 0 }}>{state.analysisError}</p>
               <p style={{ fontSize: 10, color: 'var(--text-faint)', fontFamily: 'var(--font-ui)', margin: sp('4px 0 0 0') }}>
-                Check Settings → Analysis Model. If using a local model, verify the endpoint is reachable.
+                Check Settings → Connection → Models. If using a local model, verify the endpoint is reachable.
               </p>
             </div>
           ) : (
