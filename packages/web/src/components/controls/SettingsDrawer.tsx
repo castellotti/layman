@@ -36,7 +36,7 @@ interface SectionDef {
 export const SECTIONS: SectionDef[] = [
   {
     key: 'harness', group: 'Connection', label: 'Harnesses',
-    searchTerms: ['Harness', 'Harnesses', 'Claude Code', 'Codex', 'OpenCode', 'Vibe', 'Cline', 'Auto-activate sessions', 'hooks', 'setup wizard'],
+    searchTerms: ['Harness', 'Claude Code', 'Codex', 'OpenCode', 'Vibe', 'Cline', 'Auto-activate sessions', 'hooks', 'setup wizard'],
     render: (_config, onSend) => <HarnessSection onSend={onSend} />,
   },
   {
@@ -46,7 +46,7 @@ export const SECTIONS: SectionDef[] = [
   },
   {
     key: 'model', group: 'Connection', label: 'Models',
-    searchTerms: ['Models', 'model', 'analysis', 'Analysis model', 'Provider', 'Endpoint URL', 'API Key', 'Model', 'Fetch models', 'Anthropic', 'OpenAI'],
+    searchTerms: ['Analysis model', 'Provider', 'Endpoint URL', 'API Key', 'Fetch models', 'Anthropic', 'OpenAI'],
     render: (config, onSend) => <AnalysisModelSection config={config} onSend={onSend} />,
   },
   {
