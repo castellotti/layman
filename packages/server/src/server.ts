@@ -44,7 +44,11 @@ import { registerTurnRoutes } from './routes/turns.js';
 import { NetObs } from './netobs/index.js';
 import { registerNetRoutes } from './netobs/routes.js';
 import { registerStyxRoutes } from './styx/routes.js';
-import { expandHome, laymanDataDir, settingDir } from './config/paths.js';
+import { expandHome, laymanDataDir, settingDir, silicaDir, silicaStoreDir } from './config/paths.js';
+import { KnowledgeGenerator } from './knowledge/generator.js';
+import { registerKnowledgeRoutes } from './knowledge/routes.js';
+import { resolveInstanceUrl } from './export/urls.js';
+import { tildeHostPath } from './netobs/discovery.js';
 import { SqliteNetHistory } from './netobs/persist.js';
 import { registerTtsRoutes } from './routes/tts.js';
 import { registerFsBrowseRoutes } from './routes/fs-browse.js';
@@ -708,6 +712,27 @@ export function createServer(config: LaymanConfig): LaymanServer {
         const live = liveNames();
         return [...live.keys()].filter((id) => gloveTokenFor(id, live) === null);
       },
+    });
+
+    // Silica: the knowledge store made from Layman's records (docs/extensions/silica.md).
+    registerKnowledgeRoutes(fastify, {
+      enabled: () => getConfig().silica.enabled,
+      generator: new KnowledgeGenerator({
+        db,
+        eventsFor: (id) => turnStore.eventsFor(id),
+        storeDir: () => silicaStoreDir(getConfig().silica.storeDir),
+        silicaDir,
+        settings: () => {
+          const { harnesses, includeRemoteHosts } = getConfig().silica;
+          return { harnesses, includeRemoteHosts };
+        },
+        baseUrl: () => resolveInstanceUrl(getConfig()),
+      }),
+      analysis: () => getConfig().analysis,
+      broadcast,
+      showPath: (p) => tildeHostPath(p),
+      recordedHarnesses: () => countRecordedSessionsByAgentType(db),
+      deploymentPath: () => join(silicaDir(), 'silica.config.yaml'),
     });
 
     // Text-to-speech pass-through to speaches (speaches has CORS off by default)

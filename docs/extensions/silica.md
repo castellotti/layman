@@ -1,0 +1,219 @@
+# Silica
+
+Layman records what AI agents do: prompts, answers and tool calls, session by session. The Silica
+extension turns those records into a **knowledge store** that you can ask questions of across every
+session, and that is checked fact by fact.
+
+The checking is done by [Silica](https://github.com/castellotti/silica). Every fact in the store names
+its source. Before a fact is returned, Silica compares it with that source by plain code and says how far
+the check got. When the store has drifted from the source, Silica answers from the source and proposes the
+correction.
+
+The store is written in the
+[Open Knowledge Format](https://cloud.google.com/blog/products/data-analytics/how-the-open-knowledge-format-can-improve-data-sharing)
+(OKF): plain Markdown files with YAML frontmatter, one concept per file.
+
+The extension is optional and off by default. With it off, `/api/knowledge/` answers 404.
+
+> **Status.** This release builds the store and manages it from Settings. Asking questions (the
+> **Knowledge** tab) comes in a later release.
+
+## Turning it on
+
+Go to **Settings → Extensions → Silica**. The settings are the `silica` block in
+`~/.local/share/layman/layman.json`:
+
+| Setting | Default | What it is |
+|---|---|---|
+| `silica.enabled` | `false` | The switch |
+| `silica.url` | `http://127.0.0.1:8787/mcp` | The Silica service (`silica mcp --http`) |
+| `silica.token` | empty | Its bearer token; a service on loopback needs none |
+| `silica.storeDir` | empty | The store folder; empty is `<data dir>/silica/store` |
+| `silica.harnesses` | `{}` | Harness → in the store; a harness not named is in |
+| `silica.includeRemoteHosts` | `false` | Sessions synced from other hosts |
+| `silica.facts` | `8` | Facts asked of Silica per search (1–20) |
+| `silica.maxAnswerTokens` | `1200` | The answer's length (100–8000) |
+| `silica.expandQueries` | `true` | Let the model turn a question into searches |
+
+`LAYMAN_SILICA_URL` and `LAYMAN_SILICA_TOKEN` set the URL and token at the lowest layer, for a Layman
+container started beside a Silica service. Settings overrides them. A value that came from these variables
+is never written to `layman.json`, so changing a variable takes effect.
+
+Answers are written by the model under **Settings → Connection → Models**. There is no second model setting.
+
+## The Silica service
+
+Layman reaches Silica only as a service. It never loads Silica's code, which needs Node 26 or later, and it
+never runs Silica's command. Layman writes the file to start the service with, beside the store:
+
+```sh
+silica mcp --http --config ~/.local/share/layman/silica/silica.config.yaml
+```
+
+```yaml
+# Written by Layman. Start Silica with: silica mcp --http --config <this file>
+stores:
+  - { id: layman, path: "store" }
+state: state
+server: { port: 8787 }
+deadlineMs: 20000
+```
+
+Two settings in this file matter:
+
+- **`path`** is relative to the file when the store is inside `<data dir>/silica`, so the same file works
+  for a Silica on the host and a Layman in Docker. Otherwise it is absolute.
+- **`state: state`** keeps Silica's own state in `<data dir>/silica/state`. A deployment file without it
+  makes Silica use its default state folder, whatever `SILICA_STATE_DIR` says.
+
+## The store
+
+The store folder is `<data dir>/silica/store` by default, which is `~/.local/share/layman/silica/store`.
+Set **Store folder** to use another. For a Layman in Docker, leave the default: the data folder is the only
+one that both the container and a Silica on the host can see.
+
+```
+<data dir>/silica/
+  silica.config.yaml        the deployment file (Layman writes it)
+  state/                    Silica's state (Silica writes it)
+  store/                    the OKF bundle, which is also the Silica store
+    index.md                okf_version "0.2"; lists the folders below
+    .silica/config.yaml     the store's policy for Silica
+    .layman/manifest.json   Layman's bookkeeping (Silica never reads it)
+    sessions/<sid>.md       type: Session
+    turns/<sid>/<pid>.md    type: Turn           a turn's prompt and final answer
+    interim/<sid>/<pid>.md  type: Turn messages  the agent's other messages in that turn
+    tools/<sid>/<pid>.md    type: Turn tools     the tools the turn called, names only
+    snapshots/<sid>.json    the source every fact of the session is checked against
+```
+
+### Names in the store
+
+- `<sid>` is the session id and `<pid>` the turn's prompt event id.
+- Each id is used as it is when it is plain lower-case `[a-z0-9._-]`.
+- Any other id gets `_` for each odd character, plus a short hash, so two ids never share a file:
+  - capitals count as odd, because macOS and Windows disks ignore case;
+  - so does a leading `.`;
+  - so does the name `index`.
+
+### What a turn is
+
+A **turn** is a prompt and the agent's final answer, by Layman's turn rule. A finished background task
+reported as a prompt opens no turn, and a prompt recorded twice counts once. A session with no prompt
+is not in the store.
+
+### Sources
+
+Each fact's source is a **snapshot**: a JSON export of its session that Layman writes into the store.
+Silica's fetcher refuses http and non-public hosts, so Layman's own API cannot be the source.
+
+### A turn concept
+
+```markdown
+---
+type: Turn
+title: "How often should I water tomato plants in July?"
+description: "pi · garden · turn 3 of session Garden notes"
+resource: "http://localhost:8880/s/<session id>/t/<prompt event id>"
+tags: ["pi", "garden"]
+timestamp: "2026-11-02T09:31:10.000Z"
+layman: { session: "<session id>", turn: "<prompt event id>", n: 3 }
+sources:
+  - { id: record, resource: "snapshots/<sid>.json", title: "Layman's record of this session" }
+x-silica:
+  v: 1
+  sources:
+    record: { kind: file, path: "snapshots/<sid>.json" }
+  facts:
+    - { id: turn, at: { body: true }, source: record, mode: derived, extract: { kind: json-pointer, pointer: "/turns/<prompt event id>/text" } }
+---
+
+## Prompt
+
+How often should I water tomato plants in July?
+
+## Response
+
+Deeply, two to three times a week…
+```
+
+The body is the snapshot's `text` byte for byte, so `silica verify` re-derives it exactly.
+
+A session concept holds five facts as frontmatter fields: `harness`, `project`, `started`, `last_active`
+(fact id `last-active`) and `turns`. These are what drift as a session goes on.
+
+### Silica's warnings
+
+`silica check-store` reports no errors on a store Layman made. It may warn `duplicate-heading` where a
+recorded answer repeats one of its own headings, such as two `## Summary` sections. That warning matters
+only to a fact that points at a section; Layman's facts use the whole body.
+
+## Generate, Update, Remove
+
+**Layman's database is the source of truth.** The store is made from it, can be removed and generated
+again to the same bytes, and nothing is ever read from it back into Layman's records.
+
+- **Generate** writes the whole store.
+  - It writes into a temporary folder beside the store and moves it into place at the end, so a failed
+    run leaves no half store.
+  - Over an existing store, the old one is put back if the new one cannot be moved in.
+  - It takes an empty folder or an existing Layman store. A folder that holds anything else is refused
+    and left alone.
+- **Update** makes the store match the records. It renders every session that goes in and writes only the
+  files whose bytes differ. It also:
+  - adds new sessions and turns;
+  - removes the files of sessions that are gone or switched off;
+  - puts back any file Silica corrected (a correction adds a `verified` entry).
+
+  With nothing changed it writes nothing.
+- **Remove** deletes the store folder, and only one that holds `.layman/manifest.json`. Your records and
+  Silica's state are untouched.
+
+The settings never let these touch Silica's own files. A store folder that is Layman's `silica` folder,
+holds it, or lies inside Silica's `state/` is refused.
+
+Only one operation runs at a time. Settings shows its progress ("412 of 1,259 sessions"), then a state line
+such as "906 sessions · 5,902 turns · 88 MB · generated 12 Dec 14:02 · 3 sessions behind".
+
+A session is **behind** when its records no longer match what the store was made from. That happens when:
+
+- it gained events;
+- it was renamed;
+- its host was renamed;
+- it is gone or switched off;
+- Layman's public URL changed (every concept holds its address).
+
+For scale, Generate on a database of 1,264 sessions took about 11 seconds. It produced 906 sessions with
+turns (5,902 turns, 18,821 files, 88 MB), and `silica verify --all` re-derived all 19,185 facts.
+
+## What goes in
+
+- **Harnesses:** a checkbox per harness with recorded sessions. Open WebUI is one of them, though it is
+  an extension.
+- **Sessions from other hosts:** off by default. Sessions synced from another Layman (multi-host sync) are
+  left out unless this is on.
+
+A change takes effect at the next **Update**.
+
+## Privacy
+
+The store is a folder of plain files. It holds your prompts and answers as Layman recorded them, after the
+PII filter, and the names of the tools each turn used. It never holds command lines, queries or paths
+beyond their last two parts.
+
+The store is local and is never synced to another host. Layman's only outbound calls for this feature are
+to the configured Silica service and, through Layman's analysis engine, the model you set. A test fails on
+any other network call in this code, on the server and in the browser.
+
+`silica.token` is sent to the browser with the rest of the settings, as the Models API key is.
+
+## Running Silica by hand
+
+To try Silica on a store without touching your own Silica state, give it a state and home of its own:
+
+```sh
+export SILICA_HOME=/tmp/silica-x/home SILICA_STATE_DIR=/tmp/silica-x/state
+export SILICA_STORE_PATH=~/.local/share/layman/silica/store
+silica check-store
+silica verify --all
+```

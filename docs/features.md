@@ -158,6 +158,12 @@ With **Settings → Extensions → Styx** on, Layman adds a **Matrix 2D** tab (`
 
 Setup, the feed's contract and the rules behind it: [extensions/styx.md](extensions/styx.md).
 
+## Knowledge store (Silica)
+
+With **Settings → Extensions → Silica** on, Layman keeps a knowledge store made from its records, in the Open Knowledge Format: a concept per session, per turn (the prompt and its final answer), per turn's interim messages and per turn's tool names. [Silica](https://github.com/castellotti/silica) checks every fact against a snapshot of its session. **Generate**, **Update** and **Remove** are in that Settings section, with progress and a line saying how far the store is behind the records. Layman's database stays the source of truth: the store can be removed and generated again to the same bytes. Asking questions of it (the Knowledge tab) comes in a later release.
+
+Setup, the store's layout and the rules behind it: [extensions/silica.md](extensions/silica.md).
+
 ## Themes and appearance
 
 Settings → Display → **Appearance** chooses how Layman looks. The choice is saved on the Layman server, so every browser using it changes together.

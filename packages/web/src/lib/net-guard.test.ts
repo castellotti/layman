@@ -6,7 +6,7 @@
  * The server has the same guard over `netobs/` (which holds the `/gates` route the Activity map reads).
  */
 import { describe, expect, it } from 'vitest';
-import { readdirSync, readFileSync } from 'fs';
+import { existsSync, readdirSync, readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { getJson } from '../hooks/useNetTrace.js';
@@ -29,6 +29,10 @@ const files = [
   ...readdirSync(join(src, 'components', 'gibson')).map((f) => join('components', 'gibson', f)),
   ...readdirSync(join(src, 'lib')).filter((f) => f.startsWith('gibson-')).map((f) => join('lib', f)),
   ...readdirSync(join(src, 'hooks')).filter((f) => f.startsWith('useGibson')).map((f) => join('hooks', f)),
+  // The knowledge store's views and hooks: Layman's own /api/ only (the server calls Silica and the model).
+  ...(existsSync(join(src, 'components', 'knowledge')) ? readdirSync(join(src, 'components', 'knowledge')).map((f) => join('components', 'knowledge', f)) : []),
+  ...readdirSync(join(src, 'lib')).filter((f) => f.startsWith('knowledge-')).map((f) => join('lib', f)),
+  ...readdirSync(join(src, 'hooks')).filter((f) => f.startsWith('useKnowledge')).map((f) => join('hooks', f)),
 ].filter((f) => /\.tsx?$/.test(f) && !f.includes('.test.'));
 
 const BANNED: Array<[string, RegExp]> = [

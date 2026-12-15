@@ -55,7 +55,8 @@ Per-harness installation, activation, capabilities, and the architecture/impleme
 in **`docs/harnesses/<harness>.md`** (each has an "Architecture & implementation notes" section that
 holds the deep detail this file used to carry). The passive **glove** sandbox monitor — a read-only
 extension, not a harness — is documented in **`docs/extensions/glove.md`**, and the **Styx** Matrix
-views (an extension too, drawing the destinations a session reached) in **`docs/extensions/styx.md`**. **Open WebUI** is
+views (an extension too, drawing the destinations a session reached) in **`docs/extensions/styx.md`**. **Silica** (the knowledge store of the records, checked by a Silica service) is
+documented in **`docs/extensions/silica.md`**. **Open WebUI** is
 an extension as well (a chat front end, not a coding agent; Settings → Extensions), documented in
 **`docs/extensions/open-webui.md`**; its sessions keep `agent_type: 'open-webui'`, so recorded history never moves. Keep harness- and
 glove-specific detail in those files; this file keeps only the shared pipeline and cross-cutting
@@ -600,7 +601,21 @@ packages/server/src/knowledge/source.ts       reads recorded_sessions (+ origin 
 packages/server/src/knowledge/store-files.ts  the folder: manifest, ensureInside, atomic writes, a session's file list
 packages/server/src/knowledge/generator.ts    Generate / Update / Remove / status, one at a time, with progress
 packages/server/src/knowledge/silica.test.ts  the store checked by Silica itself (check-store, verify --all)
+packages/server/src/knowledge/routes.ts       /api/knowledge/status, /store/{generate,update,remove}; knowledge:store frames
+packages/web/src/lib/knowledge-format.ts       the status types (mirror), harness labels, the state line's wording
+packages/web/src/hooks/useKnowledgeStatus.ts   the status, refetched when an operation ends; the frames' own small store
+packages/web/src/components/controls/settings/SilicaSection.tsx   Settings → Extensions → Silica
 ```
+
+**Off means off**: with `silica.enabled` false there is no tab and every `/api/knowledge/` route answers
+404, checked per request (as Styx does). Generate and Update answer 202 and report through
+`knowledge:store` frames (at most every 250 ms, then one with the result or error; one after Remove too);
+a second operation gets 409, and a folder the operation would refuse gets 400 before anything starts
+(`preflight`). The only outbound calls the knowledge code may make are to `silica.url` and, through the
+analysis engine, the configured model (none exists yet); the no-network tests cover `knowledge/` on the
+server and `lib/knowledge-*`, `hooks/useKnowledge*` and `components/knowledge/` on the web. Settings opens
+at a section through `openSettings(key)` (`sessionStore.settingsSection`), so any view can send the user to
+one (the Silica section's link to Models).
 
 The store lives in `silica.storeDir`, default `<data dir>/silica/store` (`silicaStoreDir` in
 `config/paths.ts`), beside `silica.config.yaml`, the deployment file Layman writes for the service.

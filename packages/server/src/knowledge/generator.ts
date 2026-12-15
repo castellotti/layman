@@ -134,6 +134,15 @@ export class KnowledgeGenerator {
   }
 
   /** Writes the whole store from nothing, into a sibling folder renamed into place at the end. */
+  /**
+   * Throws the `StoreError` Generate or Update would meet first (a folder that overlaps Silica's,
+   * or that holds something else), so a caller can refuse before starting one in the background.
+   */
+  preflight(): void {
+    const dir = this.folder();
+    if (folderState(dir) === 'foreign') throw new StoreError(`${this.deps.storeDir()} holds files that are not a Layman knowledge store; choose an empty folder.`);
+  }
+
   async generate(onProgress?: (p: StoreProgress) => void): Promise<StoreResult> {
     return this.exclusive('generate', onProgress, (report) => this.doGenerate(report));
   }
