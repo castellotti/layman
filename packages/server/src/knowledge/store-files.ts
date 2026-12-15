@@ -1,0 +1,125 @@
+/**
+ * The knowledge store's folder on disk. Every write and delete goes through `ensureInside`, so
+ * nothing outside the store folder is touched, and a write is atomic (a temp file in the same
+ * folder, then a rename), so Silica never reads half a file.
+ */
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
+import { randomBytes } from 'crypto';
+import type { RenderedEntry } from './render.js';
+import type { StoreSettings } from './source.js';
+
+/** Layman's bookkeeping: a dot-folder Silica never reads. Its presence is what makes a folder a Layman store. */
+export const MANIFEST = '.layman/manifest.json';
+
+export interface ManifestSession extends RenderedEntry {
+  /** `recorded_sessions.last_seen` when it was rendered. */
+  lastSeen: number;
+  /** Its recorded event count when it was rendered. */
+  events: number;
+}
+
+export interface Manifest {
+  v: 1;
+  generatedAt: number;
+  updatedAt: number;
+  settings: StoreSettings;
+  /** The bundle's size, without the manifest. */
+  files: number;
+  bytes: number;
+  sessions: Record<string, ManifestSession>;
+}
+
+export class StoreError extends Error {}
+
+/** What a folder holds, as far as the store is concerned. */
+export type FolderState = 'absent' | 'empty' | 'store' | 'foreign';
+
+export function folderState(dir: string): FolderState {
+  if (!existsSync(dir)) return 'absent';
+  if (!statSync(dir).isDirectory()) return 'foreign';
+  if (existsSync(join(dir, MANIFEST))) return 'store';
+  return readdirSync(dir).length === 0 ? 'empty' : 'foreign';
+}
+
+export function readManifest(dir: string): Manifest | null {
+  try {
+    const parsed = JSON.parse(readFileSync(join(dir, MANIFEST), 'utf8')) as Manifest;
+    return parsed && parsed.v === 1 && parsed.sessions ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The nearest folder on a path that exists, as its real path. */
+function realExisting(path: string): string {
+  let p = path;
+  while (!existsSync(p)) {
+    const up = dirname(p);
+    if (up === p) break;
+    p = up;
+  }
+  return join(realpathSync(p), relative(p, path));
+}
+
+/**
+ * `rel` resolved under `root`, or a `StoreError` when it would land outside: lexically (`..`, an
+ * absolute path) or through a link (the real path of what exists of it must stay under the
+ * root's real path).
+ */
+export function ensureInside(root: string, rel: string): string {
+  const base = resolve(root);
+  const target = resolve(base, rel);
+  const inside = (p: string, r: string) => p !== r && p.startsWith(r.endsWith(sep) ? r : r + sep);
+  if (isAbsolute(rel) || !inside(target, base) || !inside(realExisting(target), realExisting(base))) {
+    throw new StoreError(`Refused a path outside the store folder: ${rel}`);
+  }
+  return target;
+}
+
+/** Writes `text` atomically. */
+export function writeAtomic(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const temp = join(dirname(path), `.${randomBytes(6).toString('hex')}.tmp`);
+  writeFileSync(temp, text);
+  renameSync(temp, path);
+}
+
+/** Writes a store file when its bytes differ from what is there. True when it wrote. */
+export function writeIfChanged(root: string, rel: string, text: string): boolean {
+  const path = ensureInside(root, rel);
+  try {
+    if (readFileSync(path, 'utf8') === text) return false;
+  } catch {
+    // absent: written below
+  }
+  writeAtomic(path, text);
+  return true;
+}
+
+/** Deletes a store file, then its folders up to the root while they are empty. True when it deleted. */
+export function removeStoreFile(root: string, rel: string): boolean {
+  const path = ensureInside(root, rel);
+  if (!existsSync(path)) return false;
+  unlinkSync(path);
+  const base = resolve(root);
+  for (let dir = dirname(path); dir !== base && dir.startsWith(base + sep); dir = dirname(dir)) {
+    if (readdirSync(dir).length > 0) break;
+    rmdirSync(dir);
+  }
+  return true;
+}
+
+/** The store-relative paths of everything a session put in the store, from its manifest entry. */
+export function entryFiles(e: RenderedEntry): string[] {
+  if (e.turns.length === 0) return [];
+  const files = [`snapshots/${e.dir}.json`, `sessions/${e.dir}.md`, `turns/${e.dir}/index.md`];
+  if (e.turns.some((t) => t.interim)) files.push(`interim/${e.dir}/index.md`);
+  if (e.turns.some((t) => t.tools)) files.push(`tools/${e.dir}/index.md`);
+  for (const t of e.turns) {
+    files.push(`turns/${e.dir}/${t.file}.md`);
+    if (t.interim) files.push(`interim/${e.dir}/${t.file}.md`);
+    if (t.tools) files.push(`tools/${e.dir}/${t.file}.md`);
+  }
+  return files;
+}

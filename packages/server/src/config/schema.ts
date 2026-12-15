@@ -126,6 +126,31 @@ export const StyxConfigSchema = z.object({
 });
 
 /**
+ * Silica: the knowledge store built from Layman's records and the Knowledge tab that asks
+ * it questions (docs/extensions/silica.md). Off by default: with it off there is no tab and
+ * `/api/knowledge/` answers 404.
+ */
+export const SilicaConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  /** The /mcp address of a running `silica mcp --http`. */
+  url: z.string().default('http://127.0.0.1:8787/mcp'),
+  /** Its bearer token; empty for a loopback service started without one. */
+  token: z.string().default(''),
+  /** The store folder. Empty: `<Layman data dir>/silica/store`. */
+  storeDir: z.string().default(''),
+  /** Harness (agent type) → in the store. A harness not named is in. */
+  harnesses: z.record(z.boolean()).default({}),
+  /** Sessions whose origin is another host (multi-host sync). */
+  includeRemoteHosts: z.boolean().default(false),
+  /** Facts asked of Silica per search query. Silica's own ceiling is 20. */
+  facts: z.number().int().min(1).max(20).default(8),
+  /** max_tokens of the answer. The Models section's own maxTokens (400) is for explanations. */
+  maxAnswerTokens: z.number().int().min(100).max(8000).default(1200),
+  /** Let the model turn the question into search queries first. */
+  expandQueries: z.boolean().default(true),
+});
+
+/**
  * glove — passive monitoring of sandboxed harnesses (github.com/castellotti/glove).
  *
  * glove v3 only. A glove session is a directory the user chose; the only data
@@ -372,6 +397,7 @@ export const LaymanConfigSchema = z.object({
   activity: ActivityConfigSchema.default({}),
   glove: GloveConfigSchema.default({}),
   styx: StyxConfigSchema.default({}),
+  silica: SilicaConfigSchema.default({}),
   sync: SyncConfigSchema.default({}),
   tts: TtsConfigSchema.default({}),
   setupWizardComplete: z.boolean().default(false),
@@ -385,6 +411,7 @@ export type LiveTokensConfig = z.infer<typeof LiveTokensConfigSchema>;
 export type ActivityConfig = z.infer<typeof ActivityConfigSchema>;
 export type GloveConfig = z.infer<typeof GloveConfigSchema>;
 export type StyxConfig = z.infer<typeof StyxConfigSchema>;
+export type SilicaConfig = z.infer<typeof SilicaConfigSchema>;
 export type AnalysisConfigType = z.infer<typeof AnalysisConfigSchema>;
 export type TtsConfig = z.infer<typeof TtsConfigSchema>;
 export type AutoAllowRules = z.infer<typeof AutoAllowRulesSchema>;

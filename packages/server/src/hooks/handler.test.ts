@@ -62,6 +62,7 @@ const MOCK_CONFIG: LaymanConfig = {
   activity: { memoryPaths: [], memoryServers: [] },
   glove: { enabled: false, home: '~/.glove', showIpAddresses: false, network: { enabled: true, tabs: { network: true, map: true, topology: true, trace: true }, controlEnabled: true, geoipDbPath: '', vpnDomains: [] } },
   styx: { enabled: false, godotDir: '', matrix: true, gibson: true, tabs: { matrix: true, matrix2d: true, matrix3d: true, gibson: true, gibson2d: true, gibson3d: true } },
+  silica: { enabled: false, url: 'http://127.0.0.1:8787/mcp', token: '', storeDir: '', harnesses: {}, includeRemoteHosts: false, facts: 8, maxAnswerTokens: 1200, expandQueries: true },
   sync: {
     role: 'standalone',
     hostId: '',

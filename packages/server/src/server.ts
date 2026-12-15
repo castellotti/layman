@@ -5,7 +5,6 @@ import staticPlugin from '@fastify/static';
 import websocket from '@fastify/websocket';
 import { existsSync, readFileSync } from 'fs';
 import { join, dirname, resolve, isAbsolute } from 'path';
-import { homedir } from 'os';
 import { fileURLToPath } from 'url';
 
 import { PendingApprovalManager } from './hooks/pending.js';
@@ -45,7 +44,7 @@ import { registerTurnRoutes } from './routes/turns.js';
 import { NetObs } from './netobs/index.js';
 import { registerNetRoutes } from './netobs/routes.js';
 import { registerStyxRoutes } from './styx/routes.js';
-import { laymanDataDir } from './config/paths.js';
+import { expandHome, laymanDataDir } from './config/paths.js';
 import { SqliteNetHistory } from './netobs/persist.js';
 import { registerTtsRoutes } from './routes/tts.js';
 import { registerFsBrowseRoutes } from './routes/fs-browse.js';
@@ -163,16 +162,6 @@ export function createServer(config: LaymanConfig): LaymanServer {
       serverUrl: resolvedServerUrl(),
       hookTimeout: activeConfig.hookTimeout,
     });
-
-  /**
-   * Session cwds are stored PII-redacted, so `~` has to be expanded back.
-   * The PII filter redacts a cwd that is exactly the home directory to the
-   * bare string `~` (no trailing slash), so that case is handled alongside `~/`.
-   */
-  const expandHome = (dir: string): string => {
-    if (dir === '~') return homedir();
-    return dir.startsWith('~/') ? join(homedir(), dir.slice(2)) : dir;
-  };
 
   /**
    * Directories Layman is tracking, as absolute paths that exist.

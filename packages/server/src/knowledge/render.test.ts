@@ -1,0 +1,327 @@
+import { describe, expect, it } from 'vitest';
+import type { TimelineEvent } from '../events/types.js';
+import { deploymentConfig, pointer, renderIndexes, renderSession, safeName, toolsText, turnTitle, type StoreSession } from './render.js';
+import { storeTurns } from './source.js';
+
+const BASE = 'http://layman.example:8880';
+const T0 = Date.UTC(2026, 10, 2, 9, 14, 3);
+
+let seq = 0;
+function ev(type: TimelineEvent['type'], at: number, data: TimelineEvent['data'], id = `e${++seq}`): TimelineEvent {
+  return { id, type, timestamp: T0 + at, sessionId: 's1', agentType: 'pi', data };
+}
+
+function session(over: Partial<StoreSession> = {}): StoreSession {
+  return {
+    id: 's1', name: 'Garden notes', harness: 'pi', project: 'layman', host: '',
+    started: T0, lastActive: T0 + 60_000, turns: [], ...over,
+  };
+}
+
+describe('turns from events', () => {
+  it('takes the turn rule\'s answer, the other messages that said something, and the tool calls', () => {
+    const turns = storeTurns([
+      ev('user_prompt', 0, { prompt: 'How often should I water tomatoes?' }, 'p1'),
+      ev('agent_response', 1, { prompt: 'Let me check the notes.' }),
+      ev('agent_response', 2, { prompt: '', thinking: 'reasoning only' }),
+      ev('tool_call_completed', 3, { toolName: 'Read', toolInput: { file_path: '/home/me/garden/notes/tomatoes.md' } }),
+      ev('tool_call_completed', 4, { toolName: 'Bash', toolInput: { command: 'grep -r water .', description: 'Search notes' } }),
+      ev('tool_call_completed', 5, { toolName: 'Bash', toolInput: { command: 'grep -r mulch .', description: 'Search notes' } }),
+      ev('agent_response', 6, { prompt: 'Two to three times a week.' }),
+    ]);
+    expect(turns).toEqual([{
+      id: 'p1', n: 1, at: T0, prompt: 'How often should I water tomatoes?', response: 'Two to three times a week.',
+      interim: ['Let me check the notes.'],
+      tools: [
+        { name: 'Read', label: 'notes/tomatoes.md' },
+        { name: 'Bash', label: 'Search notes' },
+        { name: 'Bash', label: 'Search notes' },
+      ],
+    }]);
+    expect(toolsText(turns[0])).toBe('- Read: notes/tomatoes.md\n- Bash: Search notes ×2\n');
+  });
+
+  it('a task notification opens no turn, and a duplicate prompt joins the open one', () => {
+    const turns = storeTurns([
+      ev('user_prompt', 0, { prompt: 'first' }, 'p1'),
+      ev('user_prompt', 100, { prompt: 'first' }, 'p1-dup'),
+      ev('agent_response', 200, { prompt: 'one' }),
+      ev('user_prompt', 5000, { prompt: '<task-notification>\n<task-id>x</task-id>\n</task-notification>' }),
+      ev('agent_response', 5100, { prompt: 'background done' }),
+    ]);
+    expect(turns.map((t) => [t.id, t.response, t.interim])).toEqual([['p1', 'background done', ['one']]]);
+  });
+});
+
+describe('names, pointers and titles', () => {
+  it('keeps a plain id, and makes any other safe and distinct', () => {
+    expect(safeName('3f2a-b_c.d')).toBe('3f2a-b_c.d');
+    expect(safeName('a/b')).toMatch(/^a_b-[0-9a-f]{8}$/);
+    expect(safeName('a:b')).toMatch(/^a_b-[0-9a-f]{8}$/);
+    expect(safeName('a/b')).not.toBe(safeName('a:b'));
+    expect(safeName('.layman')).toMatch(/^_layman-[0-9a-f]{8}$/);
+    expect(safeName('x'.repeat(121))).toMatch(/^x{100}-[0-9a-f]{8}$/);
+  });
+
+  it('escapes ~ and / in a pointer segment', () => {
+    expect(pointer('turns', 'a/b~c', 'text')).toBe('/turns/a~1b~0c/text');
+  });
+
+  it('titles a turn by its first line that says something, cut at 80', () => {
+    expect(turnTitle('\n\n  Water?  \nmore')).toBe('Water?');
+    expect(turnTitle('')).toBe('(empty prompt)');
+    const long = 'w'.repeat(100);
+    expect(turnTitle(long)).toBe('w'.repeat(79) + '…');
+    expect(Array.from(turnTitle(long))).toHaveLength(80);
+  });
+});
+
+describe('a session\'s files', () => {
+  const garden = session({
+    turns: [
+      {
+        id: 'p1', n: 1, at: T0, prompt: 'key: "value" # not a comment\nsecond line',
+        response: '# Heading\n\n```yaml\na: 1\n```\n\n---\n\nSee the note.[^1]\n\n[^1]: The note.',
+        interim: ['Looking.'], tools: [{ name: 'Read', label: 'notes/tomatoes.md' }],
+      },
+      { id: 'p/2~x', n: 2, at: T0 + 30_000, prompt: "- it's a list?", response: '', interim: [], tools: [] },
+    ],
+  });
+  const { files, entry } = renderSession(garden, BASE);
+
+  it('writes exactly these files', () => {
+    expect([...files.keys()].sort()).toEqual([
+      'interim/s1/index.md',
+      'interim/s1/p1.md',
+      'sessions/s1.md',
+      'snapshots/s1.json',
+      'tools/s1/index.md',
+      'tools/s1/p1.md',
+      `turns/s1/${safeName('p/2~x')}.md`,
+      'turns/s1/index.md',
+      'turns/s1/p1.md',
+    ].sort());
+    expect(entry).toEqual({
+      dir: 's1', title: 'Garden notes', description: 'pi · layman · 2 turns from 2026-11-02',
+      turns: [
+        { id: 'p1', file: 'p1', at: T0, title: 'key: "value" # not a comment', interim: true, tools: true },
+        { id: 'p/2~x', file: safeName('p/2~x'), at: T0 + 30_000, title: "- it's a list?", interim: false, tools: false },
+      ],
+    });
+  });
+
+  it('the snapshot is the source of every fact', () => {
+    expect(files.get('snapshots/s1.json')).toMatchInlineSnapshot(`
+      "{
+       "v": 1,
+       "session": {
+        "id": "s1",
+        "name": "Garden notes",
+        "harness": "pi",
+        "project": "layman",
+        "host": "",
+        "started": "2026-11-02T09:14:03.000Z",
+        "last_active": "2026-11-02T09:15:03.000Z",
+        "turns": 2
+       },
+       "turns": {
+        "p1": {
+         "n": 1,
+         "at": "2026-11-02T09:14:03.000Z",
+         "text": "## Prompt\\n\\nkey: \\"value\\" # not a comment\\nsecond line\\n\\n## Response\\n\\n# Heading\\n\\n\`\`\`yaml\\na: 1\\n\`\`\`\\n\\n---\\n\\nSee the note.[^1]\\n\\n[^1]: The note.\\n",
+         "interim": "Looking.\\n",
+         "tools": "- Read: notes/tomatoes.md\\n"
+        },
+        "p/2~x": {
+         "n": 2,
+         "at": "2026-11-02T09:14:33.000Z",
+         "text": "## Prompt\\n\\n- it's a list?\\n\\n## Response\\n\\n_No response recorded._\\n"
+        }
+       }
+      }
+      "
+    `);
+  });
+
+  it('a turn concept: YAML-safe frontmatter, then the snapshot text byte for byte', () => {
+    expect(files.get('turns/s1/p1.md')).toMatchInlineSnapshot(`
+      "---
+      type: Turn
+      title: "key: \\"value\\" # not a comment"
+      description: "pi · layman · turn 1 of session Garden notes"
+      resource: "http://layman.example:8880/s/s1/t/p1"
+      tags: ["pi", "layman"]
+      timestamp: "2026-11-02T09:14:03.000Z"
+      layman: { session: "s1", turn: "p1", n: 1 }
+      sources:
+        - { id: record, resource: "snapshots/s1.json", title: "Layman's record of this session" }
+      x-silica:
+        v: 1
+        sources:
+          record: { kind: file, path: "snapshots/s1.json" }
+        facts:
+          - { id: turn, at: { body: true }, source: record, mode: derived, extract: { kind: json-pointer, pointer: "/turns/p1/text" } }
+      ---
+
+      ## Prompt
+
+      key: "value" # not a comment
+      second line
+
+      ## Response
+
+      # Heading
+
+      \`\`\`yaml
+      a: 1
+      \`\`\`
+
+      ---
+
+      See the note.[^1]
+
+      [^1]: The note.
+      "
+    `);
+    const snapshot = JSON.parse(files.get('snapshots/s1.json')!);
+    const text = files.get('turns/s1/p1.md')!;
+    expect(text.slice(text.indexOf('\n---\n\n') + 6)).toBe(snapshot.turns.p1.text);
+  });
+
+  it('a turn with no response says so, and its pointer escapes the id', () => {
+    const text = files.get(`turns/s1/${safeName('p/2~x')}.md`)!;
+    expect(text).toContain('pointer: "/turns/p~12~0x/text"');
+    expect(text).toContain('title: "- it\'s a list?"');
+    expect(text.endsWith("## Prompt\n\n- it's a list?\n\n## Response\n\n_No response recorded._\n")).toBe(true);
+  });
+
+  it('messages and tools are concepts of their own', () => {
+    expect(files.get('interim/s1/p1.md')).toMatchInlineSnapshot(`
+      "---
+      type: Turn messages
+      title: "Messages: key: \\"value\\" # not a comment"
+      description: "pi · layman · turn 1 of session Garden notes"
+      resource: "http://layman.example:8880/s/s1/t/p1"
+      tags: ["pi", "layman"]
+      timestamp: "2026-11-02T09:14:03.000Z"
+      layman: { session: "s1", turn: "p1", n: 1 }
+      sources:
+        - { id: record, resource: "snapshots/s1.json", title: "Layman's record of this session" }
+      x-silica:
+        v: 1
+        sources:
+          record: { kind: file, path: "snapshots/s1.json" }
+        facts:
+          - { id: interim, at: { body: true }, source: record, mode: derived, extract: { kind: json-pointer, pointer: "/turns/p1/interim" } }
+      ---
+
+      Looking.
+      "
+    `);
+    expect(files.get('tools/s1/p1.md')!.endsWith('---\n\n- Read: notes/tomatoes.md\n')).toBe(true);
+  });
+
+  it('the session concept: its fields as facts, and a link per turn', () => {
+    expect(files.get('sessions/s1.md')).toMatchInlineSnapshot(`
+      "---
+      type: Session
+      title: "Garden notes"
+      description: "pi · layman · 2 turns from 2026-11-02"
+      resource: "http://layman.example:8880/s/s1"
+      tags: ["pi", "layman"]
+      harness: "pi"
+      project: "layman"
+      started: "2026-11-02T09:14:03.000Z"
+      last_active: "2026-11-02T09:15:03.000Z"
+      turns: 2
+      layman: { session: "s1" }
+      sources:
+        - { id: record, resource: "snapshots/s1.json", title: "Layman's record of this session" }
+      x-silica:
+        v: 1
+        sources:
+          record: { kind: file, path: "snapshots/s1.json" }
+        facts:
+          - { id: harness, at: { field: harness }, source: record, mode: derived, extract: { kind: json-pointer, pointer: "/session/harness" } }
+          - { id: project, at: { field: project }, source: record, mode: derived, extract: { kind: json-pointer, pointer: "/session/project" } }
+          - { id: started, at: { field: started }, source: record, mode: derived, extract: { kind: json-pointer, pointer: "/session/started" } }
+          - { id: last-active, at: { field: last_active }, source: record, mode: derived, extract: { kind: json-pointer, pointer: "/session/last_active" } }
+          - { id: turns, at: { field: turns }, source: record, mode: derived, extract: { kind: json-pointer, pointer: "/session/turns" } }
+      ---
+
+      # Turns
+
+      * [key: "value" # not a comment](/turns/s1/p1.md)
+      * [- it's a list?](/turns/s1/p_2_x-9c5ff856.md)
+      "
+    `);
+  });
+
+  it('a session with no turn puts nothing in the store', () => {
+    expect(renderSession(session({ id: 's0' }), BASE).files.size).toBe(0);
+  });
+
+  it('an unnamed, remote session is titled by its harness and id and tagged with its host', () => {
+    const remote = renderSession(session({ id: 'abcdef0123456789', name: '', host: 'Odyssey', turns: garden.turns.slice(1) }), BASE);
+    expect(remote.entry.title).toBe('pi session abcdef01');
+    expect(remote.files.get('sessions/abcdef0123456789.md')).toContain('tags: ["pi", "layman", "Odyssey"]');
+    expect(remote.files.get(`turns/abcdef0123456789/${safeName('p/2~x')}.md`)).toContain(
+      'description: "pi · layman · on Odyssey · turn 2 of pi session abcdef01"',
+    );
+  });
+});
+
+describe('the store\'s indexes', () => {
+  it('lists the folders that hold something, and each session once', () => {
+    const a = renderSession(session({ id: 'b', name: 'B [x]', turns: [{ id: 'p', n: 1, at: T0, prompt: 'q', response: 'a', interim: [], tools: [] }] }), BASE);
+    const b = renderSession(session({ id: 'a', name: 'A', turns: [{ id: 'p', n: 1, at: T0, prompt: 'q', response: 'a', interim: ['m'], tools: [] }] }), BASE);
+    const empty = renderSession(session({ id: 'c' }), BASE);
+    const files = renderIndexes([a.entry, b.entry, empty.entry]);
+    expect(Object.fromEntries(files)).toMatchInlineSnapshot(`
+      {
+        "index.md": "---
+      okf_version: "0.2"
+      ---
+
+      # Subdirectories
+
+      * [Sessions](sessions/) - One concept per recorded session
+      * [Turns](turns/) - Each turn's prompt and final answer
+      * [Messages](interim/) - The agent's interim messages, per turn
+      ",
+        "interim/index.md": "# Subdirectories
+
+      * [A](a/) - pi · layman · 1 turn from 2026-11-02
+      ",
+        "sessions/index.md": "# Concepts
+
+      * [A](a.md) - pi · layman · 1 turn from 2026-11-02
+      * [B \\[x\\]](b.md) - pi · layman · 1 turn from 2026-11-02
+      ",
+        "turns/index.md": "# Subdirectories
+
+      * [A](a/) - pi · layman · 1 turn from 2026-11-02
+      * [B \\[x\\]](b/) - pi · layman · 1 turn from 2026-11-02
+      ",
+      }
+    `);
+  });
+
+  it('a store of no sessions has only its root index', () => {
+    expect([...renderIndexes([]).keys()]).toEqual(['index.md']);
+  });
+});
+
+describe('the deployment file', () => {
+  it('names the store and Silica\'s state folder', () => {
+    expect(deploymentConfig('store')).toMatchInlineSnapshot(`
+      "# Written by Layman. Start Silica with: silica mcp --http --config <this file>
+      stores:
+        - { id: layman, path: "store" }
+      state: state
+      server: { port: 8787 }
+      deadlineMs: 20000
+      "
+    `);
+  });
+});
