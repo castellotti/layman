@@ -11,13 +11,18 @@ describe('Settings sections', () => {
     expect(labelsIn('Automation')).toEqual(['Auto-explain', 'Auto-analysis', 'Auto-approve', 'Drift monitoring']);
   });
   it('Extensions: the optional integrations, Open WebUI among them', () => {
-    expect(labelsIn('Extensions')).toEqual(['Glove', 'Styx', 'Open WebUI']);
+    expect(labelsIn('Extensions')).toEqual(['Glove', 'Styx', 'Silica', 'Open WebUI']);
   });
   it('keeps the section keys, and every section is in a listed group', () => {
     expect(SECTIONS.find((s) => s.label === 'Models')?.key).toBe('model');
     expect(SECTIONS.find((s) => s.label === 'Harnesses')?.key).toBe('harness');
     expect(SECTIONS.find((s) => s.label === 'Open WebUI')?.key).toBe('webui');
+    expect(SECTIONS.find((s) => s.label === 'Silica')?.key).toBe('silica');
     for (const s of SECTIONS) expect(GROUP_ORDER).toContain(s.group);
+  });
+  it('"knowledge" and "OKF" find Silica', () => {
+    const silica = SECTIONS.find((s) => s.key === 'silica')!;
+    for (const q of ['knowledge', 'okf']) expect(silica.searchTerms.some((t) => t.toLowerCase().includes(q))).toBe(true);
   });
   it('the old name still finds Models', () => {
     const models = SECTIONS.find((s) => s.key === 'model')!;

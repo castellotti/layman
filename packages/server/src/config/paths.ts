@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, copyFileSync } from 'fs';
-import { join, dirname } from 'path';
+import { join, dirname, isAbsolute } from 'path';
 import { homedir } from 'os';
 
 /**
@@ -30,6 +30,36 @@ export function laymanDataDir(): string {
   if (xdg && xdg.trim()) return join(xdg, 'layman');
 
   return join(homedir(), '.local', 'share', 'layman');
+}
+
+/**
+ * `~` and `~/…` to the home folder. Session cwds are stored PII-redacted, and the PII filter
+ * redacts a cwd that is exactly the home directory to the bare `~`, so that case is handled
+ * alongside `~/`. Settings paths (glove home, Styx's Godot folder, the Silica store) take it too.
+ */
+export function expandHome(dir: string): string {
+  if (dir === '~') return homedir();
+  return dir.startsWith('~/') ? join(homedir(), dir.slice(2)) : dir;
+}
+
+/** Everything Layman keeps for Silica: the deployment file, Silica's state and (by default) the store. */
+export function silicaDir(): string {
+  return join(laymanDataDir(), 'silica');
+}
+
+/**
+ * A folder setting: as set when it is absolute after `~` expansion (a relative folder would
+ * resolve against wherever the server started), else `fallback`.
+ */
+export function settingDir(setting: string, fallback: string): string {
+  const d = setting.trim();
+  const dir = d ? expandHome(d) : '';
+  return dir && isAbsolute(dir) ? dir : fallback;
+}
+
+/** The knowledge store's folder: `silica.storeDir`, else `<data dir>/silica/store`. */
+export function silicaStoreDir(setting: string): string {
+  return settingDir(setting, join(silicaDir(), 'store'));
 }
 
 /** Ensure the data directory exists and return it. */

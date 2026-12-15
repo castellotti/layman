@@ -17,6 +17,16 @@ import type {
   HostStats,
 } from './types.js';
 import type { NetRange, NetServerMessage, RulesOp } from './netobs-types.js';
+import type { StoreOp, StoreProgress, StoreResult } from './knowledge-format.js';
+
+/** Mirrors `KnowledgeStoreMessage` in packages/server/src/knowledge/routes.ts. */
+export interface KnowledgeStoreMessage {
+  type: 'knowledge:store';
+  running: StoreProgress | null;
+  op?: StoreOp;
+  result?: StoreResult;
+  error?: string;
+}
 
 export interface SessionInfo {
   sessionId: string;
@@ -69,6 +79,8 @@ export type ServerMessage =
   | { type: 'drift:update'; sessionId: string; state: DriftState }
   | { type: 'stream:update'; sessionId: string; stream: LiveStream }
   | { type: 'stream:end'; sessionId: string }
+  /** The knowledge store's Generate / Update progress, then its end (a result or an error); also sent after Remove. */
+  | KnowledgeStoreMessage
   | { type: 'sync:status'; status: SyncStatus }
   | { type: 'sync:hosts'; hosts: HostStats[] }
   // Network views of glove sessions: list on connect, the rest per subscription.

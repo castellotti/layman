@@ -38,6 +38,7 @@ export function saveConfig(config: LaymanConfig): void {
     // Strip ephemeral keys before saving
     const toSave: Partial<LaymanConfig> = { ...config };
     for (const key of EPHEMERAL_KEYS) delete toSave[key];
+    toSave.silica = withoutEnvSilica(config.silica);
 
     writeFileSync(path, JSON.stringify(toSave, null, 2) + '\n', 'utf-8');
   } catch {
@@ -53,6 +54,19 @@ function loadRuntimeConfig(): Partial<LaymanConfig> {
   } catch {
     return {};
   }
+}
+
+/**
+ * `silica` as saved: a URL or token that came from `LAYMAN_SILICA_URL` / `LAYMAN_SILICA_TOKEN` is
+ * left out, or the first save would pin it (and a later change of the variable would do nothing,
+ * and the token would be on disk). A value the user set to something else is kept and wins.
+ */
+export function withoutEnvSilica(silica: LaymanConfig['silica'] | undefined): LaymanConfig['silica'] | undefined {
+  if (!silica) return silica;
+  const out: Partial<LaymanConfig['silica']> = { ...silica };
+  if (process.env.LAYMAN_SILICA_URL && out.url === process.env.LAYMAN_SILICA_URL) delete out.url;
+  if (process.env.LAYMAN_SILICA_TOKEN && out.token === process.env.LAYMAN_SILICA_TOKEN) delete out.token;
+  return out as LaymanConfig['silica'];
 }
 
 export async function loadConfig(
@@ -89,6 +103,13 @@ export async function loadConfig(
     if (raw === 'true' || raw === 'all') envConfig.autoApprove = 'all';
     else if (raw === 'false' || raw === 'none') envConfig.autoApprove = 'none';
     else if (raw === 'medium' || raw === 'low') envConfig.autoApprove = raw;
+  }
+  // Silica's service, for a container started beside it (the lowest layer: Settings wins).
+  if (process.env.LAYMAN_SILICA_URL || process.env.LAYMAN_SILICA_TOKEN) {
+    envConfig.silica = {
+      ...(process.env.LAYMAN_SILICA_URL ? { url: process.env.LAYMAN_SILICA_URL } : {}),
+      ...(process.env.LAYMAN_SILICA_TOKEN ? { token: process.env.LAYMAN_SILICA_TOKEN } : {}),
+    } as LaymanConfig['silica'];
   }
   if (process.env.ANTHROPIC_API_KEY && !envConfig.analysis) {
     envConfig.analysis = { provider: 'anthropic', model: 'sonnet', maxTokens: 400, temperature: 0.1 };
@@ -144,6 +165,20 @@ export async function loadConfig(
         ...fileConfig.styx?.tabs,
         ...runtimeFile.styx?.tabs,
         ...cliFlags.styx?.tabs,
+      },
+    },
+    // Deep-merge so a partial config (only `silica.enabled`) keeps `url`, and one harness's
+    // switch keeps the others'.
+    silica: {
+      ...envConfig.silica,
+      ...fileConfig.silica,
+      ...runtimeFile.silica,
+      ...cliFlags.silica,
+      harnesses: {
+        ...envConfig.silica?.harnesses,
+        ...fileConfig.silica?.harnesses,
+        ...runtimeFile.silica?.harnesses,
+        ...cliFlags.silica?.harnesses,
       },
     },
     appearance: mergeAppearance(envConfig.appearance, fileConfig.appearance, runtimeFile.appearance, cliFlags.appearance),
@@ -261,6 +296,13 @@ export function updateConfig(updates: ConfigUpdate): LaymanConfig {
     activity: { ...runtimeConfig.activity, ...updates.activity },
     // Deep-merge so an update carrying only `styx.enabled` keeps `godotDir`.
     styx: { ...runtimeConfig.styx, ...updates.styx, tabs: { ...runtimeConfig.styx.tabs, ...updates.styx?.tabs } },
+    // Deep-merge so an update carrying only `silica.enabled` keeps `url`, and one harness's
+    // switch keeps the others'.
+    silica: {
+      ...runtimeConfig.silica,
+      ...updates.silica,
+      harnesses: { ...runtimeConfig.silica.harnesses, ...updates.silica?.harnesses },
+    },
     // Deep-merge so an update carrying one appearance choice keeps the others, and one
     // carrying a value this version does not know keeps the current choice. `overrides` merge
     // per theme: a theme sent replaces that theme's map (so one colour can be removed, and an

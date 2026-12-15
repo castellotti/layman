@@ -55,7 +55,8 @@ Per-harness installation, activation, capabilities, and the architecture/impleme
 in **`docs/harnesses/<harness>.md`** (each has an "Architecture & implementation notes" section that
 holds the deep detail this file used to carry). The passive **glove** sandbox monitor — a read-only
 extension, not a harness — is documented in **`docs/extensions/glove.md`**, and the **Styx** Matrix
-views (an extension too, drawing the destinations a session reached) in **`docs/extensions/styx.md`**. **Open WebUI** is
+views (an extension too, drawing the destinations a session reached) in **`docs/extensions/styx.md`**. **Silica** (the knowledge store of the records, checked by a Silica service) is
+documented in **`docs/extensions/silica.md`**. **Open WebUI** is
 an extension as well (a chat front end, not a coding agent; Settings → Extensions), documented in
 **`docs/extensions/open-webui.md`**; its sessions keep `agent_type: 'open-webui'`, so recorded history never moves. Keep harness- and
 glove-specific detail in those files; this file keeps only the shared pipeline and cross-cutting
@@ -586,6 +587,80 @@ Changing the Gibson scheme restarts the engine: the build reads it at start-up o
 **Licence: neither renderer may be derived from styx-godot's shaders.** Two of them (the background and 3D
 rain) are Shadertoy ports under CC BY-NC-SA 3.0; Layman is MIT. They are not to be copied, ported or consulted
 for the 2D and 3D renderers.
+
+### Knowledge (Silica)
+
+An optional extension (`silica.enabled`, off by default): a **knowledge store** made from Layman's
+records, in the Open Knowledge Format (OKF), which [Silica](https://github.com/castellotti/silica)
+checks fact by fact against its source. Layman reaches Silica only as a service (`silica mcp --http`
+at `silica.url`); it never imports Silica's packages or runs its command.
+
+```
+packages/server/src/knowledge/render.ts       pure: a session's record → the exact text of its snapshot, concepts and indexes
+packages/server/src/knowledge/source.ts       reads recorded_sessions (+ origin host) and a session's turns by the turn rule
+packages/server/src/knowledge/store-files.ts  the folder: manifest, ensureInside, atomic writes, a session's file list
+packages/server/src/knowledge/generator.ts    Generate / Update / Remove / status, one at a time, with progress
+packages/server/src/knowledge/silica.test.ts  the store checked by Silica itself (check-store, verify --all)
+packages/server/src/knowledge/routes.ts       /api/knowledge/status, /store/{generate,update,remove}; knowledge:store frames
+packages/web/src/lib/knowledge-format.ts       the status types (mirror), harness labels, the state line's wording
+packages/web/src/hooks/useKnowledgeStatus.ts   the status, refetched when an operation ends; the frames' own small store
+packages/web/src/components/controls/settings/SilicaSection.tsx   Settings → Extensions → Silica
+```
+
+**Off means off**: with `silica.enabled` false there is no tab and every `/api/knowledge/` route answers
+404, checked per request (as Styx does). Generate and Update answer 202 and report through
+`knowledge:store` frames (at most every 250 ms, then one with the result or error; one after Remove too);
+a second operation gets 409, and a folder the operation would refuse gets 400 before anything starts
+(`preflight`). The only outbound calls the knowledge code may make are to `silica.url` and, through the
+analysis engine, the configured model (none exists yet); the no-network tests cover `knowledge/` on the
+server and `lib/knowledge-*`, `hooks/useKnowledge*` and `components/knowledge/` on the web. Settings opens
+at a section through `openSettings(key)` (`sessionStore.settingsSection`), so any view can send the user to
+one (the Silica section's link to Models).
+
+The store lives in `silica.storeDir`, default `<data dir>/silica/store` (`silicaStoreDir` in
+`config/paths.ts`), beside `silica.config.yaml`, the deployment file Layman writes for the service.
+Rules that must not be relaxed casually:
+
+- **Layman's database is the source of truth.** The store is derived, removable and rebuildable;
+  nothing is ever read from it back into Layman's records, and the generator never writes SQLite
+  or touches `EventStore`. Every fact's source is a JSON **snapshot** of its session inside the
+  store (`snapshots/<sid>.json`), because Silica's fetcher refuses http and non-public hosts.
+- **The store is a pure function of the records and the settings** (`render.ts`, no clock, no
+  disk), so Generate, Remove, Generate gives the same bytes. Only `.layman/manifest.json` holds
+  times. A turn concept's body is its snapshot's `text` byte for byte.
+- **Update renders every session in scope and writes only the files whose bytes differ.** That is
+  what restores a file Silica corrected (Silica adds a `verified` entry) and what lets "nothing
+  changed" write nothing. "Behind" (status, and in a later round query time) is the cheap
+  comparison: `last_seen` **and** the recorded event count per session against the manifest,
+  because `last_seen` is not moved by every event, plus the session's name and origin host name
+  (a rename moves neither) and the address base (`publicUrl`), which every concept holds.
+- **Only Layman writes the store, and only inside it**: every write and delete goes through
+  `ensureInside` (resolve + realpath containment) and is atomic (temp file, rename). Generate
+  refuses a folder that is neither empty nor a Layman store (no `.layman/manifest.json`) and writes
+  into a sibling temp folder renamed into place (over an old store, the old one is moved aside and
+  moved back if the swap fails); Remove deletes only a folder with a manifest. A store folder that
+  is `silica/` itself, holds it, or lies in Silica's `state/` is refused outright, since the swap
+  and Remove would take Silica's files with it. Every operation works on the folder's real path,
+  so a linked store is replaced where it is and the link survives. Deleting a store (Remove, and the
+  old one after Generate's swap) is the asynchronous `rm`: a real store is ~18,000 files, and `rmSync`
+  stalled the server, hooks included, for a second; `busy` covers Remove so nothing starts meanwhile.
+- **File names** (`safeName`): an id is used as is only when it is lower case `[a-z0-9._-]`, does
+  not start with `.` and is not `index`; anything else gets `_` for odd characters and a hash
+  suffix. Capitals count as odd because macOS and Windows disks ignore case (OpenCode's ids are
+  mixed case), and two ids that differ only in case must not share a file.
+- **The deployment file names `state: state`**: without it Silica keeps its state in its default
+  folder whatever `SILICA_STATE_DIR` says. The store path in it is relative when the store is
+  inside `<data dir>/silica`, so the file works for a host service and a containerized Layman alike.
+- The generator reads turns with `extractTurns` directly, not `TurnStore.listTurns`, whose memo
+  would keep every session's turns after a full Generate. It yields (`setImmediate`) between
+  sessions so hooks are not stalled.
+- Silica's fact ids are `[a-z0-9-]+`: the session field `last_active` is the fact `last-active`.
+  Silica warns of a repeated heading in any concept (it matters only to a section locus, which no
+  Layman fact uses); recorded answers repeat headings, so that one warning is expected.
+- `LAYMAN_SILICA_URL` / `LAYMAN_SILICA_TOKEN` are the lowest layer, and `saveConfig` leaves out
+  a value equal to them (`withoutEnvSilica`), or the first save would pin it in `layman.json`.
+- `silica.token` rides `session:config` like the other secrets (`analysis.apiKey`,
+  `openWebUiApiKey`); a redacted browser config would fix them all at once.
 
 ### Text to speech
 

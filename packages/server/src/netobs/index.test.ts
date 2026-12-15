@@ -324,12 +324,15 @@ describe('NetObs sockets and coalescing', () => {
  */
 describe('no-network guard (server netobs/)', () => {
   const root = dirname(fileURLToPath(import.meta.url));
-  // netobs/, the glove home reader it (and GloveSource) discovers sessions with, and styx/.
+  // netobs/, the glove home reader it (and GloveSource) discovers sessions with, styx/ and knowledge/.
   const files = [
     ...readdirSync(root).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts')),
     ...readdirSync(join(root, '..', 'glove')).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts')).map((f) => join('..', 'glove', f)),
     // The Styx feed reads the same records and must not look anything up either.
     ...readdirSync(join(root, '..', 'styx')).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts')).map((f) => join('..', 'styx', f)),
+    // The knowledge store is made from the same records. Its only outbound calls will be to the
+    // configured Silica service and, through the analysis engine, the model; none exists yet.
+    ...readdirSync(join(root, '..', 'knowledge')).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts')).map((f) => join('..', 'knowledge', f)),
   ];
   const banned: Array<[string, RegExp]> = [
     ["import from 'dns'", /from ['"](node:)?dns(\/promises)?['"]/],

@@ -1,0 +1,350 @@
+/**
+ * Generate, Update and Remove the knowledge store (docs/extensions/silica.md → "The store").
+ *
+ * Layman's database is the source of truth: the store is derived from it, can be removed and
+ * generated again to the same bytes, and nothing is ever read from it back into Layman's
+ * records. One operation runs at a time; each yields to the event loop between sessions so a
+ * thousand-session Generate does not stall the hooks.
+ */
+import { mkdirSync, mkdtempSync, renameSync, rmdirSync } from 'fs';
+import { rm } from 'fs/promises';
+import { basename, dirname, join, relative, sep } from 'path';
+import type { Database } from '../db/database.js';
+import type { TimelineEvent } from '../events/types.js';
+import { ROOT_FOLDERS, STORE_CONFIG, deploymentConfig, renderIndexes, renderSession, type RenderedEntry } from './render.js';
+import { inStore, listSessions, storeSession, type SessionSummary, type StoreSettings } from './source.js';
+import {
+  MANIFEST, StoreError, ensureInside, entryFiles, folderState, readManifest, realExisting, removeStoreFile, within, writeAtomic,
+  writeIfChanged, writeIfDiffers,
+  type Manifest, type ManifestSession,
+} from './store-files.js';
+
+export type StoreOp = 'generate' | 'update';
+
+export interface StoreProgress {
+  op: StoreOp;
+  done: number;
+  total: number;
+}
+
+export interface StoreResult {
+  /** Sessions in the store. */
+  sessions: number;
+  written: number;
+  removed: number;
+  unchanged: number;
+}
+
+export interface StoreStatus {
+  /** The store folder, absolute. */
+  dir: string;
+  exists: boolean;
+  /** The folder exists and holds something that is not a Layman store. */
+  foreign: boolean;
+  sessions: number;
+  turns: number;
+  files: number;
+  bytes: number;
+  generatedAt: number | null;
+  updatedAt: number | null;
+  /** Sessions whose records differ from what the store was made from (new, changed, gone or excluded). */
+  behind: number;
+  running: StoreProgress | null;
+}
+
+export interface GeneratorDeps {
+  db: Database;
+  /** A session's recorded events (`TurnStore.eventsFor`). */
+  eventsFor: (sessionId: string) => TimelineEvent[];
+  /** The store folder, absolute (`silicaStoreDir`). */
+  storeDir: () => string;
+  /** `<data dir>/silica`, where the deployment file goes. */
+  silicaDir: () => string;
+  settings: () => StoreSettings;
+  /** The base of the addresses written into concepts (`resolveInstanceUrl`). */
+  baseUrl: () => string;
+  now?: () => number;
+}
+
+export class StoreBusyError extends StoreError {}
+
+const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
+
+const foreignFolder = (dir: string): StoreError =>
+  new StoreError(`${dir} holds files that are not a Layman knowledge store; choose an empty folder.`);
+
+export class KnowledgeGenerator {
+  private running: StoreProgress | null = null;
+  /** Remove deletes thousands of files without blocking the event loop, and nothing else may start meanwhile. */
+  private removing = false;
+  private readonly now: () => number;
+
+  constructor(private readonly deps: GeneratorDeps) {
+    this.now = deps.now ?? Date.now;
+  }
+
+  get progress(): StoreProgress | null {
+    return this.running ? { ...this.running } : null;
+  }
+
+  /** What the Settings section shows. Reads the manifest and one grouped count; no session is read. */
+  status(): StoreStatus {
+    const dir = this.deps.storeDir();
+    const real = realExisting(dir);
+    const state = this.overlap(real) ? 'foreign' : folderState(real);
+    const manifest = state === 'store' ? readManifest(real) : null;
+    const entries = manifest ? Object.values(manifest.sessions).filter((e) => e.turns.length > 0) : [];
+    return {
+      dir,
+      exists: state === 'store',
+      foreign: state === 'foreign',
+      sessions: entries.length,
+      turns: entries.reduce((n, e) => n + e.turns.length, 0),
+      files: manifest?.files ?? 0,
+      bytes: manifest?.bytes ?? 0,
+      generatedAt: manifest?.generatedAt ?? null,
+      updatedAt: manifest?.updatedAt ?? null,
+      behind: manifest ? this.behind(manifest) : 0,
+      running: this.progress,
+    };
+  }
+
+  /** Sessions the store does not match: in scope and new or changed, or in the store and gone or excluded. */
+  private behind(manifest: Manifest): number {
+    const { scoped } = this.scoped();
+    const ids = new Set(scoped.map((s) => s.id));
+    const moved = manifest.baseUrl !== this.deps.baseUrl();
+    const changed = scoped.filter((s) => {
+      const e = manifest.sessions[s.id];
+      return moved || !e || e.lastSeen !== s.lastSeen || e.events !== s.events || e.name !== s.name || e.host !== s.host;
+    }).length;
+    return changed + Object.keys(manifest.sessions).filter((id) => !ids.has(id)).length;
+  }
+
+  /**
+   * The store folder to work on: its real path (a linked store is worked on where it is, not by
+   * renaming or deleting the link), refused when it is the silica folder, holds it, or lies in
+   * Silica's state, where Generate's swap and Remove would take Silica's own files with it.
+   */
+  private folder(): string {
+    const dir = this.deps.storeDir();
+    const real = realExisting(dir);
+    if (this.overlap(real)) throw new StoreError(`${dir} overlaps Layman's Silica folder (${this.deps.silicaDir()}); choose another store folder.`);
+    return real;
+  }
+
+  private overlap(real: string): boolean {
+    const silica = realExisting(this.deps.silicaDir());
+    const state = join(silica, 'state');
+    return silica === real || within(silica, real) || real === state || within(real, state);
+  }
+
+  /**
+   * Throws the `StoreError` Generate or Update would meet first (a folder that overlaps Silica's,
+   * or that holds something else), so a caller can refuse before starting one in the background.
+   */
+  preflight(): void {
+    const dir = this.folder();
+    if (folderState(dir) === 'foreign') throw foreignFolder(this.deps.storeDir());
+  }
+
+  /** Writes the whole store from nothing, into a sibling folder renamed into place at the end. */
+  async generate(onProgress?: (p: StoreProgress) => void): Promise<StoreResult> {
+    return this.exclusive('generate', onProgress, (report) => this.doGenerate(report));
+  }
+
+  /**
+   * Makes the store equal to the records: renders every session in scope and writes only what
+   * differs, so a file Silica corrected goes back to its canonical bytes; removes what sessions
+   * that are gone or excluded put there. With no store yet it is Generate.
+   */
+  async update(onProgress?: (p: StoreProgress) => void): Promise<StoreResult> {
+    const dir = this.folder();
+    const before = folderState(dir) === 'store' ? readManifest(dir) : null;
+    if (!before) return this.generate(onProgress);
+    return this.exclusive('update', onProgress, (report) => this.doUpdate(dir, before, report));
+  }
+
+  /** Deletes the store folder, only when it is a Layman store. Never `silica/` itself or Silica's state. */
+  async remove(): Promise<{ removed: boolean }> {
+    this.ensureIdle();
+    const dir = this.folder();
+    const state = folderState(dir);
+    if (state === 'absent') return { removed: false };
+    if (state !== 'store') throw new StoreError(`${dir} is not a Layman knowledge store; it was left alone.`);
+    this.removing = true;
+    try {
+      // Asynchronous: removing a real store (18,000 files) synchronously stalled the server for a second.
+      await rm(dir, { recursive: true, force: true });
+    } finally {
+      this.removing = false;
+    }
+    return { removed: true };
+  }
+
+  /** An operation is running (Generate, Update or Remove). */
+  get busy(): boolean {
+    return this.running !== null || this.removing;
+  }
+
+  private ensureIdle(): void {
+    if (this.removing) throw new StoreBusyError('The store is being removed.');
+    if (this.running) throw new StoreBusyError(`The store is being ${this.running.op === 'generate' ? 'generated' : 'updated'}.`);
+  }
+
+  private async exclusive(
+    op: StoreOp,
+    onProgress: ((p: StoreProgress) => void) | undefined,
+    run: (report: (done: number, total: number) => void) => Promise<StoreResult>,
+  ): Promise<StoreResult> {
+    this.ensureIdle();
+    this.running = { op, done: 0, total: 0 };
+    try {
+      return await run((done, total) => {
+        this.running = { op, done, total };
+        onProgress?.({ op, done, total });
+      });
+    } finally {
+      this.running = null;
+    }
+  }
+
+  /** The sessions in scope, rendered one at a time, yielding between them. */
+  private async *rendered(scoped: SessionSummary[], report: (done: number, total: number) => void) {
+    const baseUrl = this.deps.baseUrl();
+    report(0, scoped.length);
+    for (let i = 0; i < scoped.length; i++) {
+      const summary = scoped[i];
+      const { files, entry } = renderSession(storeSession(summary, this.deps.eventsFor(summary.id)), baseUrl);
+      yield { id: summary.id, files, entry: { ...entry, lastSeen: summary.lastSeen, events: summary.events, name: summary.name, host: summary.host } };
+      report(i + 1, scoped.length);
+      await tick();
+    }
+  }
+
+  private scoped(): { settings: StoreSettings; scoped: SessionSummary[] } {
+    const settings = this.deps.settings();
+    return { settings, scoped: listSessions(this.deps.db).filter((s) => inStore(s, settings)) };
+  }
+
+  private async doGenerate(report: (done: number, total: number) => void): Promise<StoreResult> {
+    const dir = this.folder();
+    const state = folderState(dir);
+    if (state === 'foreign') throw foreignFolder(dir);
+
+    const parent = dirname(dir);
+    mkdirSync(parent, { recursive: true });
+    const temp = mkdtempSync(join(parent, `.${basename(dir)}.generating-`));
+    const baseUrl = this.deps.baseUrl();
+    let result: StoreResult;
+    try {
+      const { settings, scoped } = this.scoped();
+      const sessions: Record<string, ManifestSession> = {};
+      let files = 0;
+      let bytes = 0;
+      const put = (rel: string, text: string) => {
+        writeAtomic(ensureInside(temp, rel), text);
+        files++;
+        bytes += Buffer.byteLength(text);
+      };
+      for await (const { id, files: rendered, entry } of this.rendered(scoped, report)) {
+        sessions[id] = entry;
+        for (const [rel, text] of rendered) put(rel, text);
+      }
+      for (const [rel, text] of storeRoot(Object.values(sessions))) put(rel, text);
+      const at = this.now();
+      writeAtomic(join(temp, MANIFEST), manifestText({ v: 1, generatedAt: at, updatedAt: at, settings, baseUrl, files, bytes, sessions }));
+      const old = swapInto(temp, dir, state);
+      if (old) await rm(old, { recursive: true, force: true });
+      result = { sessions: countKept(sessions), written: files, removed: 0, unchanged: 0 };
+    } catch (err) {
+      await rm(temp, { recursive: true, force: true });
+      throw err;
+    }
+    this.writeDeployment(dir);
+    return result;
+  }
+
+  private async doUpdate(dir: string, before: Manifest, report: (done: number, total: number) => void): Promise<StoreResult> {
+    const { settings, scoped } = this.scoped();
+    const sessions: Record<string, ManifestSession> = {};
+    const result: StoreResult = { sessions: 0, written: 0, removed: 0, unchanged: 0 };
+    let files = 0;
+    let bytes = 0;
+    const put = (rel: string, text: string) => {
+      if (writeIfChanged(dir, rel, text)) result.written++;
+      else result.unchanged++;
+      files++;
+      bytes += Buffer.byteLength(text);
+    };
+    const drop = (rels: Iterable<string>) => {
+      for (const rel of rels) if (removeStoreFile(dir, rel)) result.removed++;
+    };
+
+    for await (const { id, files: rendered, entry } of this.rendered(scoped, report)) {
+      sessions[id] = entry;
+      for (const [rel, text] of rendered) put(rel, text);
+      const old = before.sessions[id];
+      if (old) drop(entryFiles(old).filter((rel) => !rendered.has(rel)));
+    }
+    // Sessions that are gone, switched off, or from another host with that switch off.
+    for (const [id, old] of Object.entries(before.sessions)) if (!sessions[id]) drop(entryFiles(old));
+
+    const root = storeRoot(Object.values(sessions));
+    for (const [rel, text] of root) put(rel, text);
+    drop(ROOT_FOLDERS.map(({ folder }) => `${folder}/index.md`).filter((rel) => !root.has(rel)));
+
+    writeAtomic(join(dir, MANIFEST), manifestText({
+      v: 1, generatedAt: before.generatedAt, updatedAt: this.now(), settings, baseUrl: this.deps.baseUrl(), files, bytes, sessions,
+    }));
+    this.writeDeployment(dir);
+    result.sessions = countKept(sessions);
+    return result;
+  }
+
+  /** `<silica dir>/silica.config.yaml`: the deployment file the Silica service is started with. */
+  deploymentPath(): string {
+    return join(this.deps.silicaDir(), 'silica.config.yaml');
+  }
+
+  /** The deployment file, when its content would change. The store path is relative when it is inside. */
+  private writeDeployment(storeDir: string): void {
+    const real = realExisting(this.deps.silicaDir());
+    const text = deploymentConfig(within(storeDir, real) ? relative(real, storeDir).split(sep).join('/') : storeDir);
+    writeIfDiffers(this.deploymentPath(), text);
+  }
+}
+
+/** The root index, the folder indexes and Silica's store policy. */
+function storeRoot(entries: RenderedEntry[]): Map<string, string> {
+  const files = renderIndexes(entries);
+  files.set('.silica/config.yaml', STORE_CONFIG);
+  return files;
+}
+
+const countKept = (sessions: Record<string, ManifestSession>): number =>
+  Object.values(sessions).filter((e) => e.turns.length > 0).length;
+
+const manifestText = (m: Manifest): string => JSON.stringify(m, null, 1) + '\n';
+
+/**
+ * Puts a finished temp folder where the store goes. Over an old store, the old one is moved aside
+ * first and moved back if the new one cannot be put in place, so a failure never loses the store.
+ * Returns the old store's folder, for the caller to delete without blocking, or null.
+ */
+export function swapInto(temp: string, dir: string, state: 'absent' | 'empty' | 'store', rename = renameSync): string | null {
+  if (state !== 'store') {
+    if (state === 'empty') rmdirSync(dir);
+    rename(temp, dir);
+    return null;
+  }
+  const old = `${temp}-old`;
+  rename(dir, old);
+  try {
+    rename(temp, dir);
+  } catch (err) {
+    rename(old, dir);
+    throw err;
+  }
+  return old;
+}

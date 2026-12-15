@@ -277,6 +277,10 @@ export interface SessionState {
 
   // Settings
   settingsOpen: boolean;
+  /** The Settings section shown (a `SECTIONS` key), or null for the first. In the store so any view can open Settings at one. */
+  settingsSection: string | null;
+  /** Bumped by `openSettings`, so the drawer clears its search (a search could hide the section asked for). */
+  settingsJump: number;
   config: LaymanConfig | null;
 
   // Session status
@@ -426,6 +430,9 @@ export interface SessionState {
   addInvestigationQuestion: (eventId: string, question: string, answer: string, meta?: { tokens?: { input: number; output: number }; latencyMs?: number; model?: string }) => void;
   setInvestigationOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  /** Opens Settings at a section (a `SECTIONS` key). */
+  openSettings: (section: string) => void;
+  setSettingsSection: (section: string | null) => void;
   setConfig: (config: LaymanConfig) => void;
   setSessionStatus: (status: SessionStatus) => void;
   setSessions: (sessions: SessionInfo[]) => void;
@@ -560,6 +567,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   investigationState: {},
 
   settingsOpen: false,
+  settingsSection: null,
+  settingsJump: 0,
   config: null,
   sessionStatus: null,
 
@@ -812,6 +821,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   setInvestigationOpen: (open) => set({ investigationOpen: open }),
 
   setSettingsOpen: (open) => set({ settingsOpen: open }),
+  openSettings: (section) => set((s) => ({ settingsOpen: true, settingsSection: section, settingsJump: s.settingsJump + 1 })),
+  setSettingsSection: (section) => set({ settingsSection: section }),
 
   setConfig: (config) => set({ config }),
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useSessionStore } from '../stores/sessionStore.js';
 import { useNetStore } from '../stores/netStore.js';
+import { useKnowledgeFrames } from './useKnowledgeStatus.js';
 import type { ServerMessage, ClientMessage } from '../lib/ws-protocol.js';
 
 const WS_URL = `ws://${window.location.host}/ws`;
@@ -181,6 +182,10 @@ export function useWebSocket(): { send: (msg: ClientMessage) => void } {
 
         case 'sync:status':
           setSyncStatus(message.status);
+          break;
+
+        case 'knowledge:store':
+          useKnowledgeFrames.getState().apply(message);
           break;
 
         case 'sync:hosts':

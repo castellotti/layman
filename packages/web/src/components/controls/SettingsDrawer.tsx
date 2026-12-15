@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import type { ClientMessage } from '../../lib/ws-protocol.js';
 import type { LaymanConfig } from '../../lib/types.js';
@@ -6,6 +6,7 @@ import { HarnessSection } from './settings/HarnessSection.js';
 import { WebUISection } from './settings/WebUISection.js';
 import { GloveSection } from './settings/GloveSection.js';
 import { StyxSection } from './settings/StyxSection.js';
+import { SilicaSection } from './settings/SilicaSection.js';
 import { SyncSection } from './settings/SyncSection.js';
 import { AnalysisModelSection } from './settings/AnalysisModelSection.js';
 import { AutoExplainSection } from './settings/AutoExplainSection.js';
@@ -105,6 +106,11 @@ export const SECTIONS: SectionDef[] = [
     render: (config, onSend) => <StyxSection config={config} onSend={onSend} />,
   },
   {
+    key: 'silica', group: 'Extensions', label: 'Silica',
+    searchTerms: ['silica', 'knowledge', 'knowledge store', 'OKF', 'Open Knowledge Format', 'verify', 'generate', 'extension'],
+    render: (config, onSend) => <SilicaSection config={config} onSend={onSend} />,
+  },
+  {
     key: 'webui', group: 'Extensions', label: 'Open WebUI',
     searchTerms: ['Open WebUI', 'filter', 'extension'],
     render: (_config, onSend) => <WebUISection onSend={onSend} />,
@@ -118,9 +124,10 @@ interface SettingsDrawerProps {
 }
 
 export function SettingsDrawer({ onSend }: SettingsDrawerProps) {
-  const { settingsOpen, setSettingsOpen, config } = useSessionStore();
+  const { settingsOpen, setSettingsOpen, config, settingsSection: activeKey, setSettingsSection: setActiveKey, settingsJump } = useSessionStore();
   const [query, setQuery] = useState('');
-  const [activeKey, setActiveKey] = useState<string | null>(null);
+  // Opening Settings at a section clears the search, which could otherwise hide it.
+  useEffect(() => { if (settingsJump > 0) setQuery(''); }, [settingsJump]);
 
   const q = query.trim().toLowerCase();
   const visibleSections = useMemo(() => {

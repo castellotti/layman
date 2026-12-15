@@ -300,6 +300,27 @@ export interface SyncConfig {
   logRetentionDays: number;
 }
 
+/** Mirrors SilicaConfigSchema (packages/server/src/config/schema.ts). */
+export interface SilicaConfig {
+  enabled: boolean;
+  /** The /mcp address of a running `silica mcp --http`. */
+  url: string;
+  /** Its bearer token; empty for a loopback service started without one. */
+  token: string;
+  /** The store folder. Empty: `<Layman data dir>/silica/store`. */
+  storeDir: string;
+  /** Harness (agent type) → in the store. A harness not named is in. */
+  harnesses: Record<string, boolean>;
+  /** Sessions whose origin is another host (multi-host sync). */
+  includeRemoteHosts: boolean;
+  /** Facts asked of Silica per search query (1–20). */
+  facts: number;
+  /** max_tokens of the answer (100–8000). */
+  maxAnswerTokens: number;
+  /** Let the model turn the question into search queries first. */
+  expandQueries: boolean;
+}
+
 export interface LaymanConfig {
   port: number;
   host: string;
@@ -372,6 +393,8 @@ export interface LaymanConfig {
     gibson?: boolean;
     tabs?: { matrix?: boolean; matrix2d?: boolean; matrix3d?: boolean; gibson?: boolean; gibson2d?: boolean; gibson3d?: boolean };
   };
+  /** The knowledge store and the Knowledge tab. Mirrors SilicaConfigSchema on the server. */
+  silica: SilicaConfig;
   /** Multi-host sync. Mirrors SyncConfigSchema on the server. */
   sync: SyncConfig;
   driftMonitoring: DriftMonitoringConfig;
