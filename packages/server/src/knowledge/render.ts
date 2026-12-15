@@ -82,12 +82,19 @@ research: { inline: false }
 `;
 
 /**
+ * Most characters of one Silica answer, for the start command. Silica's default (32,000) cuts
+ * facts from the end of a lookup's list, and one long recorded answer can leave none: a turn's
+ * whole text is one fact, and the service sends each result twice (as data and as text).
+ */
+export const MAX_OUTPUT = 2_000_000;
+
+/**
  * The deployment file the Silica service is started with. `storePath` as Silica should read it
  * (relative paths are against this file's folder). `state` is named because a deployment file
  * without it puts Silica's state in its default folder, whatever `SILICA_STATE_DIR` says.
  */
 export function deploymentConfig(storePath: string): string {
-  return `# Written by Layman. Start Silica with: silica mcp --http --config <this file>
+  return `# Written by Layman. Start Silica with: silica mcp --http --max-output ${MAX_OUTPUT} --config <this file>
 stores:
   - { id: layman, path: ${JSON.stringify(storePath)} }
 state: state

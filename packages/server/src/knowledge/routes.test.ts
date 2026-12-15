@@ -3,7 +3,8 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { mkdirSync, readdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { AnalysisConfigSchema } from '../config/schema.js';
-import { modelState, registerKnowledgeRoutes, type KnowledgeStoreMessage } from './routes.js';
+import { registerKnowledgeRoutes, type KnowledgeStoreMessage } from './routes.js';
+import { modelState } from '../analysis/engine.js';
 import { makeDb, makeGenerator, seed } from './testing.js';
 
 let app: FastifyInstance;
@@ -119,6 +120,8 @@ describe('modelState', () => {
     expect(modelState(parse({ provider: 'anthropic', model: 'sonnet' }), {})).toEqual({ configured: false, name: '' });
     expect(modelState(parse({ provider: 'anthropic', model: 'sonnet' }), { ANTHROPIC_API_KEY: 'k' })).toEqual({ configured: true, name: 'sonnet (anthropic)' });
     expect(modelState(parse({ provider: 'openai', model: 'gpt', apiKey: 'k' }), {}).configured).toBe(true);
+    // The providers also read LAYMAN_API_KEY.
+    expect(modelState(parse({ provider: 'openai', model: 'gpt' }), { LAYMAN_API_KEY: 'k' }).configured).toBe(true);
   });
 
   it('needs an endpoint for a compatible server or LiteLLM, and a model always', () => {

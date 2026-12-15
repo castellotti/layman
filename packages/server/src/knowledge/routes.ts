@@ -6,6 +6,7 @@
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { AnalysisConfigType } from '../config/schema.js';
+import { modelState } from '../analysis/engine.js';
 import { StoreBusyError, type KnowledgeGenerator, type StoreOp, type StoreProgress, type StoreResult } from './generator.js';
 import { StoreError } from './store-files.js';
 
@@ -31,27 +32,6 @@ export interface KnowledgeDeps {
   showPath: (path: string) => string;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
-}
-
-export interface ModelState {
-  configured: boolean;
-  /** `<model> (<provider>)`, or empty when none is configured. */
-  name: string;
-}
-
-/**
- * Whether the Models section names a model Layman can call: a model, and the key (Anthropic,
- * OpenAI; from Settings or their usual environment variable) or endpoint its provider needs.
- */
-export function modelState(analysis: AnalysisConfigType, env: NodeJS.ProcessEnv = process.env): ModelState {
-  const model = analysis.model.trim();
-  const key = (name: string) => Boolean(analysis.apiKey?.trim() || env[name]?.trim());
-  const reachable =
-    analysis.provider === 'anthropic' ? key('ANTHROPIC_API_KEY')
-    : analysis.provider === 'openai' ? key('OPENAI_API_KEY')
-    : Boolean(analysis.endpoint?.trim());
-  const configured = model !== '' && reachable;
-  return { configured, name: configured ? `${model} (${analysis.provider})` : '' };
 }
 
 const PROGRESS_MS = 250;

@@ -15,8 +15,8 @@ The store is written in the
 
 The extension is optional and off by default. With it off, `/api/knowledge/` answers 404.
 
-> **Status.** This release builds the store and manages it from Settings. Asking questions (the
-> **Knowledge** tab) comes in a later release.
+> **Status.** This release builds the store, manages it from Settings and answers questions on the
+> server. The **Knowledge** tab comes in a later release.
 
 ## Turning it on
 
@@ -48,11 +48,17 @@ never runs Silica's command. Layman writes the file to start the service with, b
 generates or updates the store (so it exists after the first **Generate**):
 
 ```sh
-silica mcp --http --config ~/.local/share/layman/silica/silica.config.yaml
+silica mcp --http --max-output 2000000 --config ~/.local/share/layman/silica/silica.config.yaml
 ```
 
+**`--max-output` is needed.** Silica cuts an answer longer than 32,000 characters by default, dropping
+facts from the end of the list. A turn's whole text is one fact, and the service sends each result twice
+(as data and as text), so one long recorded answer can leave a lookup with no facts at all: on a real
+store, 8 facts about "theme colours" came back as none. Layman reports facts Silica cut this way in the
+lookup step.
+
 ```yaml
-# Written by Layman. Start Silica with: silica mcp --http --config <this file>
+# Written by Layman. Start Silica with: silica mcp --http --max-output 2000000 --config <this file>
 stores:
   - { id: layman, path: "store" }
 state: state
@@ -186,6 +192,38 @@ A session is **behind** when its records no longer match what the store was made
 
 For scale, Generate on a database of 1,264 sessions took about 11 seconds. It produced 906 sessions with
 turns (5,902 turns, 18,821 files, 88 MB), and `silica verify --all` re-derived all 19,185 facts.
+
+## How a question is answered
+
+A question is asked about a **scope**: all sessions or some, all time or a range, and whether to search
+the turns' interim messages and tool names as well as the turns. It goes through five steps:
+
+1. **Prepare** (Layman). The sessions in scope whose records are newer than the store, or that the store
+   does not hold yet, get their snapshot rewritten and their new turns added, with the index files and
+   the manifest: at most 200 sessions per question, newest first (the rest are reported; **Update** in
+   Settings catches them up). **An existing concept file is never rewritten here.** Finding that one no
+   longer matches its source is Silica's work, and the point of asking it. With no store the question
+   is refused: generate the store first.
+2. **Plan** (the model, only when one is set and `silica.expandQueries` is on). The model turns the
+   question into up to three keyword searches; the question itself is always the first. A reply that is
+   not the expected JSON falls back to the question as asked.
+3. **Lookup** (Silica). Each search is a `silica_lookup` confined to the scope with `within` (the turn
+   folders, or single turns when a time range cuts a session), one search at a time. Silica ranks the
+   facts and checks each against its source before returning it. The session concepts are searched
+   **separately**, at most 3 facts per question, listed after the turns: they hold small fields (harness,
+   project, turn count, dates) and a session whose name matches the question would otherwise fill every
+   slot with them. A Silica without `within` is refused rather than searched unconfined.
+4. **Repair** (Layman). When Silica found a concept out of date, it answered from the source and returned
+   the corrected file. Layman writes it, only when its path is an existing concept file inside the store
+   (no `..`, no link out, no new file, under 2 MB, starting with frontmatter), atomically. Anything else is
+   refused and reported.
+5. **Answer** (the model, only when one is set and a fact was found). The model is given the question and
+   the numbered facts, each cut at 6,000 characters and all at 60,000, and told to use only them and to
+   cite them as `[n]`. Facts Silica could not verify are marked so.
+
+Without a model the result is the checked facts themselves. A failed plan or answer leaves the facts
+standing; a failed prepare or lookup fails the question, with the reason (for an unreachable service, its
+address and the command that starts it).
 
 ## What goes in
 

@@ -20,6 +20,39 @@ const DEFAULT_CONFIG: AnalysisConfig = {
   temperature: 0.1,
 };
 
+export interface ModelState {
+  configured: boolean;
+  /** `<model> (<provider>)`, or empty when none is configured. */
+  name: string;
+}
+
+/**
+ * Whether the Models section names a model Layman can call: a model, and the key (Anthropic,
+ * OpenAI; from Settings or the environment variables the providers read) or the endpoint its
+ * provider needs. The one rule for "a model is configured" (the Knowledge pipeline and the
+ * Silica section use it).
+ */
+export function modelState(
+  analysis: Pick<AnalysisConfig, 'provider' | 'model' | 'apiKey' | 'endpoint'>,
+  env: NodeJS.ProcessEnv = process.env,
+): ModelState {
+  const model = analysis.model.trim();
+  const key = (name: string) => Boolean(analysis.apiKey?.trim() || env[name]?.trim() || env.LAYMAN_API_KEY?.trim());
+  const reachable =
+    analysis.provider === 'anthropic' ? key('ANTHROPIC_API_KEY')
+    : analysis.provider === 'openai' ? key('OPENAI_API_KEY')
+    : Boolean(analysis.endpoint?.trim());
+  const configured = model !== '' && reachable;
+  return { configured, name: configured ? `${model} (${analysis.provider})` : '' };
+}
+
+export interface Completion {
+  text: string;
+  tokens: { input: number; output: number };
+  latencyMs: number;
+  model: string;
+}
+
 // Allow 2 concurrent requests (Layman's Terms + Analysis in parallel)
 const MAX_CONCURRENT = 2;
 
@@ -136,6 +169,22 @@ export class AnalysisEngine {
     return this.callRaw(INVESTIGATION_SYSTEM_PROMPT, userMessage, {
       ...(context.modelOverride ? { model: context.modelOverride } : {}),
       maxTokens: 400,
+    }, priority);
+  }
+
+  /**
+   * A plain completion with the caller's prompts and length, through the same providers, queue
+   * and concurrency limit as everything else (the Knowledge pipeline's plan and answer steps).
+   */
+  async complete(
+    system: string,
+    user: string,
+    options: { maxTokens: number; temperature?: number },
+    priority: 'high' | 'normal' = 'normal',
+  ): Promise<Completion> {
+    return this.callRaw(system, user, {
+      maxTokens: options.maxTokens,
+      ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
     }, priority);
   }
 

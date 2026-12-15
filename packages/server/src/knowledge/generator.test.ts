@@ -5,22 +5,7 @@ import { tmpdir } from 'os';
 import { MANIFEST, StoreError, ensureInside, readManifest } from './store-files.js';
 import * as fs from 'fs';
 import { StoreBusyError, swapInto } from './generator.js';
-import { REMOTE, addTurn, makeDb, makeGenerator, seed } from './testing.js';
-
-/** Every file under a folder, path → bytes, without the manifest (the one file that holds times). */
-function tree(dir: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  const walk = (d: string) => {
-    for (const name of readdirSync(d).sort()) {
-      const p = join(d, name);
-      if (statSync(p).isDirectory()) walk(p);
-      else out[relative(dir, p)] = readFileSync(p, 'utf8');
-    }
-  };
-  walk(dir);
-  delete out[MANIFEST];
-  return out;
-}
+import { REMOTE, addTurn, makeDb, makeGenerator, seed, storeTree as tree } from './testing.js';
 
 function garden() {
   const db = makeDb();
