@@ -8,6 +8,7 @@
  *   /h/{highlightId}           a saved highlight
  *   /b/{bookmarkId}            a bookmarked session
  *   /f/{folderId}              a bookmark folder
+ *   /k/{queryId}               a kept Knowledge question (Silica)
  *
  * Query parameters (orthogonal): ?view=… ?play=1 ?t=<ms>
  *   ?glove=<token> ?dest=<host>   the glove session and selected destination on
@@ -40,7 +41,8 @@ export type LaymanRoute =
   | { kind: 'event'; sessionId: string; eventId: string }
   | { kind: 'highlight'; highlightId: string }
   | { kind: 'bookmark'; bookmarkId: string }
-  | { kind: 'folder'; folderId: string };
+  | { kind: 'folder'; folderId: string }
+  | { kind: 'knowledge'; queryId: string };
 
 export interface RouteOptions {
   view?: ViewName;
@@ -108,6 +110,8 @@ export function buildPath(route: LaymanRoute, opts?: RouteOptions): string {
       return `/b/${seg(route.bookmarkId)}${query}`;
     case 'folder':
       return `/f/${seg(route.folderId)}${query}`;
+    case 'knowledge':
+      return `/k/${seg(route.queryId)}${query}`;
   }
 }
 
@@ -184,6 +188,7 @@ export function parsePath(pathname: string, search = ''): ParsedRoute | null {
     if (head === 'h') return { route: { kind: 'highlight', highlightId: first }, opts };
     if (head === 'b') return { route: { kind: 'bookmark', bookmarkId: first }, opts };
     if (head === 'f') return { route: { kind: 'folder', folderId: first }, opts };
+    if (head === 'k') return { route: { kind: 'knowledge', queryId: first }, opts };
   }
 
   return null;

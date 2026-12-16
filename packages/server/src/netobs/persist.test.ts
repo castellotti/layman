@@ -93,7 +93,8 @@ describe('SqliteNetHistory', () => {
 
   it('is migrations 3 to 7, and never synced: no journal triggers on its tables', () => {
     const d = db();
-    expect(d.prepare('SELECT version FROM schema_migrations ORDER BY version').all()).toEqual([1, 2, 3, 4, 5, 6, 7].map((version) => ({ version })));
+    // 8 is the kept Knowledge questions (database.test.ts), also unsynced.
+    expect(d.prepare('SELECT version FROM schema_migrations WHERE version BETWEEN 3 AND 7 ORDER BY version').all()).toEqual([3, 4, 5, 6, 7].map((version) => ({ version })));
     const triggers = d.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name LIKE 'net_%'").all();
     expect(triggers).toEqual([]);
   });

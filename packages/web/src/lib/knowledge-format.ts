@@ -34,11 +34,23 @@ export interface StoreStatus {
   running: StoreProgress | null;
 }
 
+/** Mirrors `SilicaProbe` (`silica-client.ts`), with the URL tried and the start command. */
+export interface SilicaState {
+  url: string;
+  reachable: boolean;
+  /** New enough for scoped search. */
+  within: boolean;
+  /** Serves a store named `layman`, and can read it. */
+  layman: boolean;
+  error: string | null;
+  start: string;
+}
+
 /** `GET /api/knowledge/status`. */
 export interface KnowledgeStatus {
   store: StoreStatus;
-  /** Silica's own state: a later round. */
-  silica: null;
+  /** The Silica service: where requests go, what the probe found, and the command that starts it. */
+  silica: SilicaState;
   model: { configured: boolean; name: string };
   /** Recorded sessions per harness (agent type). */
   harnesses: Record<string, number>;
@@ -111,4 +123,11 @@ export function progressLine(p: StoreProgress): string {
 export function resultLine(op: StoreOp | undefined, r: StoreResult): string {
   if (op === 'generate') return `Generated: ${count(r.sessions, 'session')}, ${count(r.written, 'file')}.`;
   return `Updated: ${count(r.written, 'file')} written, ${r.removed.toLocaleString('en-US')} removed, ${r.unchanged.toLocaleString('en-US')} unchanged.`;
+}
+
+/** What a probe of the Silica service found, in words, and whether it is fit for questions. */
+export function silicaLine(s: SilicaState): { ok: boolean; text: string } {
+  if (!s.reachable) return { ok: false, text: s.error ?? `Silica is not reachable at ${s.url}.` };
+  if (!s.within || !s.layman) return { ok: false, text: `Silica answers at ${s.url}, but: ${s.error ?? 'it cannot serve questions.'}` };
+  return { ok: true, text: `Silica answers at ${s.url}, is new enough for scoped search, and serves Layman's store.` };
 }

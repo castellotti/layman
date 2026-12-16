@@ -610,6 +610,8 @@ packages/server/src/knowledge/apply.ts        a query's repair step: Silica's co
 packages/server/src/knowledge/prompts.ts      pure: the plan and answer prompts, lenient plan parsing, the 6,000/60,000 cut, citations
 packages/server/src/knowledge/pipeline.ts     runQuery: prepare, plan, lookup, repair, answer, each step reported as it runs
 packages/server/src/knowledge/pipeline.silica.test.ts   the pipeline against the real service (a stale concept found and corrected)
+packages/server/src/knowledge/queries.ts      kept questions: the knowledge_queries table (migration 8), at most 500, local only
+packages/web/src/lib/knowledge-types.ts        the scope, facts, steps and kept question (mirror of the server's)
 packages/web/src/lib/knowledge-format.ts       the status types (mirror), harness labels, the state line's wording
 packages/web/src/hooks/useKnowledgeStatus.ts   the status, refetched when an operation ends; the frames' own small store
 packages/web/src/components/controls/settings/SilicaSection.tsx   Settings → Extensions → Silica
@@ -686,6 +688,17 @@ Rules that must not be relaxed casually:
 - **The service must run with `--max-output`** (`MAX_OUTPUT`, in the start command and the deployment
   file's comment): Silica's default 32,000 characters dropped every fact of a lookup whose first turn was
   long. A cut (`truncated.omitted.facts`) is reported in the lookup step.
+- **Kept questions are local** (`knowledge_queries`, migration 8): no sync trigger and no
+  `SYNC_ENTITIES` entry, like the network rollups, because a row says what one person asked. The
+  question is passed through the PII string filter (`filterText`, honouring `piiFilter`) before it is
+  kept or sent anywhere. A question left `running` by a restart is marked failed at startup; at most
+  2 run at once (429 beyond). Its progress is `knowledge:query` frames, at most one per 100 ms per
+  question, and always the last. `/k/<id>` is a kept question's address (`export/urls.ts`; the web
+  copy comes with the tab), and `/api/resolve` looks in `knowledge_queries` only while
+  `silica.enabled` (`TurnStore.resolveKnowledge`). The status's probe of the service is reused 10 s
+  (`?probe=1`, Settings' Test, asks again): `silica_status` runs a store check.
+- The no-network test holds `knowledge/` to one `fetch`, in `silica-client.ts`, whose address is
+  `url()`, built in `server.ts` from `getConfig().silica.url` and nothing else.
 - The model is "configured" by `modelState` (`analysis/engine.ts`), the one rule; it plans and answers
   through `AnalysisEngine.complete()`, which shares the providers, queue and concurrency limit.
 - `LAYMAN_SILICA_URL` / `LAYMAN_SILICA_TOKEN` are the lowest layer, and `saveConfig` leaves out

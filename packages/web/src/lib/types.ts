@@ -665,7 +665,7 @@ export interface Turn extends TurnRef {
 
 /** What `GET /api/resolve?id=` returns — mirrors ResolvedId in turns/store.ts. */
 export interface ResolvedId {
-  kind: 'session' | 'event' | 'highlight' | 'bookmark' | 'folder' | 'highlight_folder';
+  kind: 'session' | 'event' | 'highlight' | 'bookmark' | 'folder' | 'highlight_folder' | 'knowledge';
   id: string;
   /** Present for events, bookmarks and highlights. */
   sessionId?: string;

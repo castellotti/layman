@@ -13,8 +13,8 @@ import type { Database } from '../db/database.js';
 import type { TimelineEvent } from '../events/types.js';
 import { ROOT_FOLDERS, deploymentConfig } from './render.js';
 import { inStore, listSessions, renderStored, type SessionSummary, type StoreSettings } from './source.js';
-import { isBehind, prepareStore, type PrepareResult } from './prepare.js';
-import type { KnowledgeScope } from './scope.js';
+import { behindInScope, isBehind, prepareStore, type PrepareResult } from './prepare.js';
+import { withinFor, type KnowledgeScope } from './scope.js';
 import { applyCorrections, type ApplyResult } from './apply.js';
 import type { SilicaFact } from './silica-types.js';
 import {
@@ -71,6 +71,17 @@ export interface GeneratorDeps {
 }
 
 export class StoreBusyError extends StoreError {}
+
+export interface ScopeInfo {
+  sessions: number;
+  turns: number;
+  /** Sessions in scope a question would refresh first. */
+  behind: number;
+  missing: number;
+  /** The most prefixes one lookup would carry. */
+  prefixes: number;
+  tooWide: boolean;
+}
 
 /** A query needs a store and there is none: Generate first. */
 export class NoStoreError extends StoreError {
@@ -208,6 +219,27 @@ export class KnowledgeGenerator {
         scope,
       ),
     );
+  }
+
+  /**
+   * What a scope holds in the store, for the scope bar and for refusing a question before it
+   * starts: sessions and turns in it, sessions a question would refresh, chosen sessions the store
+   * lacks, and the prefixes a lookup would carry. Reads the manifest and one grouped count.
+   */
+  scopeInfo(scope: KnowledgeScope): ScopeInfo {
+    const dir = this.folder();
+    const manifest = folderState(dir) === 'store' ? readManifest(dir) : null;
+    if (!manifest) throw new NoStoreError();
+    const p = withinFor(scope, manifest);
+    const { behind } = behindInScope(listSessions(this.deps.db), manifest, manifest.settings, scope);
+    return {
+      sessions: p.sessionCount,
+      turns: p.turnCount,
+      behind: behind.length,
+      missing: p.missing,
+      prefixes: Math.max(p.turns.length, p.sessions.length),
+      tooWide: p.tooWide,
+    };
   }
 
   /** A query's repair step (`apply.ts`): writes the corrections Silica returned, under the same turn-taking as prepare. */

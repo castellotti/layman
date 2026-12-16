@@ -17,6 +17,13 @@ export const ANSWER_SYSTEM =
   'VERIFIED could not be checked against the original and must be reported as unverified if you use them. ' +
   'Do not use knowledge from outside the records. Be brief.';
 
+/**
+ * The plan reply's token limit. The reply is a line of JSON, but a reasoning model thinks first and
+ * its thinking counts: at 200 a local thinking model ran out before writing any JSON. It stops by
+ * itself once it has answered (about 270 tokens there), so a roomy limit costs nothing.
+ */
+export const PLAN_MAX_TOKENS = 1_000;
+
 /** Most search queries per question, the question itself included. */
 export const MAX_QUERIES = 4;
 /** Most characters of one record sent to the model, and of all of them. */

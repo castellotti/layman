@@ -5,7 +5,7 @@ import type { TimelineEvent } from '../events/types.js';
 import { extractTurns } from './extract.js';
 import type { Turn } from './types.js';
 
-export type ResolvedKind = 'session' | 'event' | 'highlight' | 'bookmark' | 'folder' | 'highlight_folder';
+export type ResolvedKind = 'session' | 'event' | 'highlight' | 'bookmark' | 'folder' | 'highlight_folder' | 'knowledge';
 
 export interface ResolvedId {
   kind: ResolvedKind;
@@ -45,9 +45,14 @@ const RESOLVE_TABLES: Array<{ table: string; column: string; kind: ResolvedKind;
   { table: 'highlight_folders', column: 'id', kind: 'highlight_folder', extra: ['host_id'] },
 ];
 
+/** Kept Knowledge questions resolve only while Silica is on: off means off. */
+const KNOWLEDGE_TABLE = { table: 'knowledge_queries', column: 'id', kind: 'knowledge' as const };
+
 export class TurnStore {
   /** Memo keyed by sessionId → { lastTimestamp, count, turns }. Sessions are append-only. */
   private cache = new Map<string, { lastTimestamp: number; count: number; turns: Turn[] }>();
+  /** Whether `/api/resolve` looks in `knowledge_queries` (`silica.enabled`, read per call). */
+  private knowledge: () => boolean = () => false;
 
   constructor(
     private db: Database,
@@ -136,6 +141,11 @@ export class TurnStore {
    * entity it names.  Returns the candidate list rather than guessing when a
    * prefix matches more than one row.
    */
+  /** Lets `resolveId` find kept Knowledge questions while `enabled()` says so. */
+  resolveKnowledge(enabled: () => boolean): void {
+    this.knowledge = enabled;
+  }
+
   resolveId(idOrPrefix: string): ResolvedId | AmbiguousId | null {
     if (!idOrPrefix) return null;
 
@@ -154,7 +164,9 @@ export class TurnStore {
   private lookup(value: string, exact: boolean): ResolvedId[] {
     const results: ResolvedId[] = [];
 
-    for (const { table, column, kind, extra } of RESOLVE_TABLES) {
+    const tables: Array<{ table: string; column: string; kind: ResolvedKind; extra?: string[] }> =
+      this.knowledge() ? [...RESOLVE_TABLES, KNOWLEDGE_TABLE] : RESOLVE_TABLES;
+    for (const { table, column, kind, extra } of tables) {
       const columns = [`${column} AS id`, ...(extra ?? [])].join(', ');
       // Prefix matching uses a plain BINARY range (`>= prefix AND < successor`)
       // rather than `LIKE 'prefix%'`. SQLite's LIKE-to-index-range-scan optimization

@@ -39,6 +39,9 @@ export function useKnowledgeStatus(enabled: boolean): {
   last: KnowledgeFrames['last'];
   error: string | null;
   refresh: () => void;
+  /** Asks the Silica service again now (Settings' Test), rather than the probe the server reused. */
+  test: () => Promise<void>;
+  testing: boolean;
 } {
   const [status, setStatus] = useState<KnowledgeStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +68,19 @@ export function useKnowledgeStatus(enabled: boolean): {
     return () => clearInterval(t);
   }, [enabled, busy]);
   const refresh = useCallback(() => setTick((n) => n + 1), []);
-  return { status, running, last, error, refresh };
+  const [testing, setTesting] = useState(false);
+  const test = useCallback(async () => {
+    setTesting(true);
+    try {
+      setStatus(await getJson<KnowledgeStatus>('/api/knowledge/status?probe=1'));
+      setError(null);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setTesting(false);
+    }
+  }, []);
+  return { status, running, last, error, refresh, test, testing };
 }
 
 /** Starts Generate or Update, or runs Remove. Resolves with the server's refusal in words, or null. */

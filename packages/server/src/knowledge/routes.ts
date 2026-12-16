@@ -1,13 +1,19 @@
 /**
- * `/api/knowledge/`: the knowledge store's state and its Generate / Update / Remove
- * (docs/extensions/silica.md). Every route answers 404 while `silica.enabled` is off, checked per
- * request because the setting changes at runtime. Progress goes out as `knowledge:store` frames,
- * at most every 250 ms and once at the end.
+ * `/api/knowledge/`: the knowledge store's state and its Generate / Update / Remove, the scope of a
+ * question, and the questions themselves, asked and kept (docs/extensions/silica.md → "The API").
+ * Every route answers 404 while `silica.enabled` is off, checked per request because the setting
+ * changes at runtime. Store progress goes out as `knowledge:store` frames, at most every 250 ms and
+ * once at the end; a question's as `knowledge:query` frames, at most every 100 ms and once at the end.
  */
+import { randomUUID } from 'crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { AnalysisConfigType } from '../config/schema.js';
 import { modelState } from '../analysis/engine.js';
-import { StoreBusyError, type KnowledgeGenerator, type StoreOp, type StoreProgress, type StoreResult } from './generator.js';
+import { NoStoreError, StoreBusyError, type KnowledgeGenerator, type StoreOp, type StoreProgress, type StoreResult } from './generator.js';
+import { emptyOutcome, runQuery, type PipelineDeps } from './pipeline.js';
+import type { KnowledgeQuery, QueryStore } from './queries.js';
+import { TOO_WIDE, type KnowledgeScope } from './scope.js';
+import { startCommand, type SilicaProbe } from './silica-client.js';
 import { StoreError } from './store-files.js';
 
 /** The `knowledge:store` frame (mirrored in the web's ws-protocol.ts). */
@@ -19,13 +25,28 @@ export interface KnowledgeStoreMessage {
   error?: string;
 }
 
+/** The `knowledge:query` frame (mirrored in the web's ws-protocol.ts): a question as it runs and when it ends. */
+export interface KnowledgeQueryMessage {
+  type: 'knowledge:query';
+  query: KnowledgeQuery;
+}
+
+export type KnowledgeMessage = KnowledgeStoreMessage | KnowledgeQueryMessage;
+
 export interface KnowledgeDeps {
   /** `getConfig().silica.enabled`, read per request. */
   enabled: () => boolean;
   generator: KnowledgeGenerator;
   /** The Models section's settings: the model that will write answers. */
   analysis: () => AnalysisConfigType;
-  broadcast: (message: KnowledgeStoreMessage) => void;
+  broadcast: (message: KnowledgeMessage) => void;
+  /** The Silica service: its URL as requests go to it, and the probe. */
+  silica: { url: () => string; probe: () => Promise<SilicaProbe> };
+  queries: QueryStore;
+  /** What a question runs with (the service, the model, the settings), read when it is asked. */
+  pipeline: () => PipelineDeps;
+  /** The PII string filter, applied to a question before it is kept or sent anywhere. */
+  filterText: (text: string) => string;
   /** Recorded sessions per harness (agent type), for the "What goes in" switches. */
   recordedHarnesses: () => Record<string, number>;
   /** A path as the user's host names it (`tildeHostPath`), so it reads the same natively and in Docker. */
@@ -35,6 +56,36 @@ export interface KnowledgeDeps {
 }
 
 const PROGRESS_MS = 250;
+const QUERY_FRAME_MS = 100;
+/** How long a probe of the service is reused: `silica_status` runs a store check (2 s on a real store). */
+const PROBE_MS = 10_000;
+/** Questions running at once, at most; Silica answers one lookup at a time anyway. */
+export const MAX_RUNNING = 2;
+const MAX_QUESTION = 4_000;
+const MAX_CHOSEN = 10_000;
+
+/** A scope from a request body, or why it is not one. */
+export function parseScope(value: unknown): KnowledgeScope | string {
+  if (!value || typeof value !== 'object') return 'A scope is required.';
+  const v = value as Record<string, unknown>;
+  const time = (t: unknown) => t === null || t === undefined || (typeof t === 'number' && Number.isFinite(t) && t >= 0);
+  if (v.sessions !== null && v.sessions !== undefined) {
+    if (!Array.isArray(v.sessions) || v.sessions.length > MAX_CHOSEN || !v.sessions.every((s) => typeof s === 'string' && s !== '')) {
+      return 'sessions must be null or a list of session ids.';
+    }
+  }
+  if (!time(v.from) || !time(v.to)) return 'from and to must be times in ms, or null.';
+  const from = (v.from as number | null | undefined) ?? null;
+  const to = (v.to as number | null | undefined) ?? null;
+  if (from !== null && to !== null && to < from) return 'to must not be before from.';
+  return {
+    sessions: (v.sessions as string[] | null | undefined) ?? null,
+    from,
+    to,
+    interim: v.interim === true,
+    tools: v.tools === true,
+  };
+}
 
 export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: KnowledgeDeps): void {
   const now = deps.now ?? Date.now;
@@ -46,16 +97,25 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     throw err;
   };
 
-  fastify.get('/api/knowledge/status', async (_request, reply) => {
+  let probed: { at: number; url: string; value: SilicaProbe } | null = null;
+  const probe = async (force: boolean): Promise<SilicaProbe> => {
+    const url = deps.silica.url();
+    if (!force && probed && probed.url === url && now() - probed.at < PROBE_MS) return probed.value;
+    const value = await deps.silica.probe();
+    probed = { at: now(), url, value };
+    return value;
+  };
+
+  fastify.get<{ Querystring: { probe?: string } }>('/api/knowledge/status', async (request, reply) => {
     if (!deps.enabled()) return off(reply);
     const store = deps.generator.status();
+    const deployment = deps.showPath(deps.generator.deploymentPath());
     return {
       store: { ...store, dir: deps.showPath(store.dir) },
-      // Silica's own state comes with the client in a later round.
-      silica: null,
+      silica: { url: deps.silica.url(), ...(await probe(request.query.probe === '1')), start: startCommand(deployment) },
       model: modelState(deps.analysis(), deps.env),
       harnesses: deps.recordedHarnesses(),
-      deployment: deps.showPath(deps.generator.deploymentPath()),
+      deployment,
     };
   });
 
@@ -96,5 +156,114 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     } catch (err) {
       return refuse(reply, err);
     }
+  });
+
+  /** 409 for no store, 400 for a folder refused; anything else is not a refusal. */
+  const refuseQuery = (reply: FastifyReply, err: unknown) => {
+    if (err instanceof NoStoreError) return reply.code(409).send({ error: err.message });
+    return refuse(reply, err);
+  };
+
+  fastify.post<{ Body: unknown }>('/api/knowledge/scope', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    const scope = parseScope(request.body);
+    if (typeof scope === 'string') return reply.code(400).send({ error: scope });
+    try {
+      return deps.generator.scopeInfo(scope);
+    } catch (err) {
+      return refuseQuery(reply, err);
+    }
+  });
+
+  // ── Questions ────────────────────────────────────────────────────────────────
+  const running = new Set<string>();
+  /** Per question: when its last frame went, and the timer holding back a newer one. */
+  const frames = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> | null; latest: KnowledgeQuery }>();
+  const send = (query: KnowledgeQuery, final: boolean) => {
+    const f = frames.get(query.id) ?? { at: 0, timer: null, latest: query };
+    f.latest = query;
+    frames.set(query.id, f);
+    const flush = () => {
+      f.timer = null;
+      f.at = now();
+      deps.broadcast({ type: 'knowledge:query', query: f.latest });
+    };
+    if (final) {
+      if (f.timer) clearTimeout(f.timer);
+      flush();
+      frames.delete(query.id);
+    } else if (!f.timer) {
+      const wait = f.at + QUERY_FRAME_MS - now();
+      if (wait <= 0) flush();
+      else f.timer = setTimeout(flush, wait);
+    }
+  };
+
+  fastify.post<{ Body: { question?: unknown; scope?: unknown } }>('/api/knowledge/queries', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    const raw = typeof request.body?.question === 'string' ? request.body.question.trim() : '';
+    if (!raw) return reply.code(400).send({ error: 'Ask a question.' });
+    if (raw.length > MAX_QUESTION) return reply.code(400).send({ error: `A question is at most ${MAX_QUESTION.toLocaleString('en-US')} characters.` });
+    const scope = parseScope(request.body?.scope);
+    if (typeof scope === 'string') return reply.code(400).send({ error: scope });
+    if (running.size >= MAX_RUNNING) return reply.code(429).send({ error: `${MAX_RUNNING} questions are already running; wait for one to finish.` });
+    try {
+      if (deps.generator.scopeInfo(scope).tooWide) return reply.code(400).send({ error: TOO_WIDE });
+    } catch (err) {
+      return refuseQuery(reply, err);
+    }
+
+    // The question is filtered before it is kept or sent anywhere, as recorded text was.
+    const question = deps.filterText(raw);
+    const base = { id: randomUUID(), askedAt: now(), question, scope };
+    const record: KnowledgeQuery = { ...base, ...emptyOutcome() };
+    deps.queries.create(record);
+    running.add(record.id);
+    send(record, false);
+    const end = (query: KnowledgeQuery) => {
+      running.delete(query.id);
+      deps.queries.save(query);
+      send(query, true);
+    };
+    runQuery(question, scope, deps.pipeline(), (outcome) => {
+      const query = { ...base, ...outcome };
+      deps.queries.save(query);
+      send(query, false);
+    }).then(
+      (outcome) => end({ ...base, ...outcome }),
+      (err: unknown) => end({ ...base, ...emptyOutcome(), status: 'failed', error: (err as Error).message || String(err) }),
+    );
+    return reply.code(202).send({ id: record.id });
+  });
+
+  fastify.get<{ Querystring: { limit?: string; before?: string } }>('/api/knowledge/queries', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    const limit = Math.min(Math.max(Number.parseInt(request.query.limit ?? '50', 10) || 50, 1), 500);
+    const before = request.query.before !== undefined ? Number(request.query.before) : null;
+    if (before !== null && !Number.isFinite(before)) return reply.code(400).send({ error: 'before must be a time in ms.' });
+    return { queries: deps.queries.list(limit, before) };
+  });
+
+  fastify.get<{ Params: { id: string } }>('/api/knowledge/queries/:id', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    const found = deps.queries.find(request.params.id);
+    if (!found) return reply.code(404).send({ error: 'No such question.' });
+    if ('ambiguous' in found) return reply.code(409).send({ error: 'Ambiguous id prefix', candidates: found.ambiguous });
+    return found;
+  });
+
+  fastify.delete<{ Params: { id: string } }>('/api/knowledge/queries/:id', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    if (running.has(request.params.id)) return reply.code(409).send({ error: 'The question is still running.' });
+    if (!deps.queries.delete(request.params.id)) return reply.code(404).send({ error: 'No such question.' });
+    return { deleted: 1 };
+  });
+
+  fastify.delete('/api/knowledge/queries', async (_request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    // Running questions stay: they would be written again by their next step.
+    const ids = deps.queries.list(500, null).filter((q) => !running.has(q.id)).map((q) => q.id);
+    for (const id of ids) deps.queries.delete(id);
+    return { deleted: ids.length };
   });
 }

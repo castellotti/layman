@@ -13,7 +13,7 @@
 import type { Completion } from '../analysis/engine.js';
 import type { ApplyResult } from './apply.js';
 import type { PrepareResult } from './prepare.js';
-import { ANSWER_SYSTEM, PLAN_SYSTEM, answerMessage, citedNumbers, parsePlan, searchQueries } from './prompts.js';
+import { ANSWER_SYSTEM, PLAN_MAX_TOKENS, PLAN_SYSTEM, answerMessage, citedNumbers, parsePlan, searchQueries } from './prompts.js';
 import { TOO_WIDE, withinFor, type KnowledgeScope } from './scope.js';
 import { SilicaError, TOO_OLD, takesWithin, type SilicaTool } from './silica-client.js';
 import type { SilicaFact, SilicaLookup } from './silica-types.js';
@@ -214,13 +214,25 @@ export async function runQuery(
   if (prefixes.tooWide) return fail(new Error(TOO_WIDE));
   const empty = prefixes.turns.length === 0;
 
+  // Silica is asked whether it can answer before the model is asked anything: a plan made for a
+  // service that is down, or too old to confine a lookup, is the model's time wasted. A failure here
+  // is the lookup step's.
+  if (!empty) {
+    try {
+      if (!takesWithin(await deps.silica.tools())) throw new Error(TOO_OLD);
+    } catch (err) {
+      await step('lookup', async () => { throw err; }).catch(() => undefined);
+      return fail(err);
+    }
+  }
+
   // 2. plan
   const model = deps.model();
   let planned: string[] = [];
   if (model && settings.expandQueries && !empty) {
     await step('plan', async (s) => {
       try {
-        const reply = await model.complete(PLAN_SYSTEM, question, { maxTokens: 200, temperature: 0 });
+        const reply = await model.complete(PLAN_SYSTEM, question, { maxTokens: PLAN_MAX_TOKENS, temperature: 0 });
         const queries = parsePlan(reply.text);
         if (queries) {
           planned = queries;
@@ -243,7 +255,6 @@ export async function runQuery(
         s.detail = 'No turns in this scope';
         return [];
       }
-      if (!takesWithin(await deps.silica.tools())) throw new Error(TOO_OLD);
       const turnLists: SilicaFact[][] = [];
       const sessionLists: SilicaFact[][] = [];
       let cut = 0;

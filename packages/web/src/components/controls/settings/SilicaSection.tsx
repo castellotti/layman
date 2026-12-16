@@ -3,9 +3,9 @@ import type { ClientMessage } from '../../../lib/ws-protocol.js';
 import type { LaymanConfig, SilicaConfig } from '../../../lib/types.js';
 import { SectionTitle, SectionIntro, ToggleRow, FieldRow, ActionRow, CustomRow, SubRows, Code } from './primitives.js';
 import { PathRow } from './PathRow.js';
-import { ConfirmDialog } from '../../primitives/index.js';
+import { ConfirmDialog, CopyButton } from '../../primitives/index.js';
 import { useKnowledgeStatus, storeAction } from '../../../hooks/useKnowledgeStatus.js';
-import { progressLine, recordedHarnesses, resultLine, storeLine } from '../../../lib/knowledge-format.js';
+import { progressLine, recordedHarnesses, resultLine, silicaLine, storeLine } from '../../../lib/knowledge-format.js';
 import { useSessionStore } from '../../../stores/sessionStore.js';
 import { sp, rad } from '../../../lib/density.js';
 
@@ -54,7 +54,7 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
   const silica = { ...DEFAULTS, ...config.silica };
   // The server deep-merges silica and silica.harnesses, so only the changed field is sent.
   const update = (changes: Partial<SilicaConfig>) => onSend({ type: 'config:update', config: { silica: changes } as Partial<LaymanConfig> });
-  const { status, running, last, error, refresh } = useKnowledgeStatus(silica.enabled);
+  const { status, running, last, error, refresh, test, testing } = useKnowledgeStatus(silica.enabled);
   const openSettings = useSessionStore((s) => s.openSettings);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -69,6 +69,8 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
   const store = status?.store;
   const busy = running !== null;
   const harnesses = recordedHarnesses(status?.harnesses ?? {});
+  const service = status ? silicaLine(status.silica) : null;
+  const start = status?.silica.start ?? 'silica mcp --http --max-output 2000000 --config <data dir>/silica/silica.config.yaml';
 
   return (
     <>
@@ -92,11 +94,19 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
           <div style={subhead}>Silica service</div>
           <FieldRow label="URL" value={silica.url} placeholder={DEFAULTS.url} onChange={(v) => update({ url: v })} />
           <FieldRow label="Token" type="password" value={silica.token} placeholder="None (a loopback service needs none)" onChange={(v) => update({ token: v })} />
+          <ActionRow label={testing ? 'Testing…' : 'Test'} hint="Asks the service now whether it answers, is new enough, and serves Layman's store." disabled={testing} onClick={() => void test()} />
           <CustomRow>
-            <span style={help}>
-              Start it with <Code>silica mcp --http --config {status?.deployment ?? '<data dir>/silica/silica.config.yaml'}</Code>,
-              the file Layman writes beside the store when it generates or updates it. Bound to anything but loopback, Silica asks for a token of 16 characters or more.
-            </span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: sp(4) }} aria-live="polite">
+              {service && <span style={{ fontSize: 11.5, color: service.ok ? 'var(--text-body)' : 'var(--warn)' }}>{service.text}</span>}
+              <span style={help}>
+                {service && !status?.silica.reachable ? 'Start it with:' : 'Started with:'}{' '}
+                <Code>{start}</Code> <CopyButton text={start} title="Copy the command" />
+              </span>
+              <span style={help}>
+                The file is the one Layman writes beside the store when it generates or updates it. <Code>--max-output</Code> lets an
+                answer hold long turns whole. Bound to anything but loopback, Silica asks for a token of 16 characters or more.
+              </span>
+            </div>
           </CustomRow>
 
           <div style={subhead}>Store</div>

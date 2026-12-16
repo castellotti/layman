@@ -220,11 +220,12 @@ describe('runQuery', () => {
     expect(out.steps.at(-1)).toMatchObject({ kind: 'lookup', ok: false });
   });
 
-  it('refuses to search a Silica that cannot confine a lookup', async () => {
+  it('refuses to search a Silica that cannot confine a lookup, before asking the model anything', async () => {
     const { generator } = await setup();
-    const { deps: d, lookups } = deps(generator, { within: false });
+    const { deps: d, lookups, prompts } = deps(generator, { within: false, model: () => '{"queries": ["x"]}' });
     const out = await runQuery('q', ALL, d);
-    expect([out.status, out.error, lookups.length]).toEqual(['failed', TOO_OLD, 0]);
+    expect([out.status, out.error, lookups.length, prompts.length]).toEqual(['failed', TOO_OLD, 0, 0]);
+    expect(out.steps.map((s) => [s.kind, s.ok])).toEqual([['prepare', true], ['lookup', false]]);
   });
 
   it('fails when there is no store', async () => {

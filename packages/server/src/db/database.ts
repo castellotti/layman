@@ -174,6 +174,35 @@ export function applyMigrations(db: Database): void {
   // Rows kept before this have none; the store infers it from the tool where only one gate fits.
   addColumn(db, 'net_destinations', 'service', 'service TEXT');
   recordMigration(db, 7);
+
+  applyKnowledgeMigration(db);
+  recordMigration(db, 8);
+}
+
+/**
+ * Migration 8 — the questions asked in the Knowledge tab, kept (`knowledge/queries.ts`).
+ * **Deliberately not synced**, like the network rollups (migrations 3 and 6): no triggers and no
+ * SYNC_ENTITIES entry. A row says what one person asked and what came back; it must not travel to
+ * a central instance or any other host.
+ */
+export function applyKnowledgeMigration(db: Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS knowledge_queries (
+      id          TEXT PRIMARY KEY,
+      asked_at    INTEGER NOT NULL,
+      question    TEXT NOT NULL,
+      scope_json  TEXT NOT NULL,
+      status      TEXT NOT NULL,          -- running | done | failed
+      answer      TEXT,
+      model       TEXT,
+      tokens_in   INTEGER,
+      tokens_out  INTEGER,
+      latency_ms  INTEGER,
+      trace_json  TEXT NOT NULL,          -- { steps, facts, queries, coverage, left, missing }
+      error       TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_knowledge_queries_asked ON knowledge_queries(asked_at DESC);
+  `);
 }
 
 /**
