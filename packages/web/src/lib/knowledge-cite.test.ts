@@ -49,3 +49,19 @@ describe('a fact’s address and the Copy text', () => {
       .toBe('Q?\n\nA [1][2].\n\n[1] Watering http://h:8880/s/s/t/p1\n[2] Mulch http://h:8880/s/s/t/p2\n');
   });
 });
+
+describe('indented code', () => {
+  it('a block indented 4 spaces after a blank line is code', () => {
+    expect(citationParts('Run it:\n\n    x = arr[1]\n\nas in [1].', known(1))).toEqual([
+      { text: 'Run it:\n\n    x = arr[1]\n\nas in [' }, { cite: 1 }, { text: '].' },
+    ]);
+  });
+  it('a list item’s indented continuation is not', () => {
+    expect(citationParts('- water deeply\n\n    twice a week [1]', known(1))).toEqual([
+      { text: '- water deeply\n\n    twice a week [' }, { cite: 1 }, { text: ']' },
+    ]);
+  });
+  it('an indented line right under prose is not code either', () => {
+    expect(citationParts('mulch\n    with straw [1]', known(1))).toEqual([{ text: 'mulch\n    with straw [' }, { cite: 1 }, { text: ']' }]);
+  });
+});

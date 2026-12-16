@@ -27,7 +27,7 @@ const scopeButton: React.CSSProperties = {
 };
 const label: React.CSSProperties = { fontSize: 10.5, color: 'var(--text-faint)', textTransform: 'uppercase', letterSpacing: '0.06em' };
 
-export function ScopeBar({ scope, name, recorded, gloveToken, info, infoError, status, onProbe, probing }: {
+export function ScopeBar({ scope, name, recorded, gloveToken, info, stale, infoError, status, onProbe, probing }: {
   scope: KnowledgeScope;
   /** A session's display name by id. */
   name: (id: string) => string;
@@ -35,6 +35,8 @@ export function ScopeBar({ scope, name, recorded, gloveToken, info, infoError, s
   /** The glove session when the scope is one gloved session: its runs are offered as ranges. */
   gloveToken: string | null;
   info: KnowledgeScopeInfo | null;
+  /** `info` is the previous scope's, until this one's counts arrive. */
+  stale: boolean;
   infoError: string | null;
   status: KnowledgeStatus | null;
   onProbe: () => void;
@@ -54,7 +56,8 @@ export function ScopeBar({ scope, name, recorded, gloveToken, info, infoError, s
   const silica = status ? silicaLine(status.silica) : null;
   const behind = info?.behind ?? 0;
   return (
-    <div style={{
+    // Not printed: the answer states the scope it was asked about, in words.
+    <div data-print-hide="" style={{
       display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: sp('6px 14px'), padding: sp('7px 16px'), flexShrink: 0,
       borderBottom: 'var(--stroke) solid var(--border)', background: 'var(--bg)', fontFamily: 'var(--font-ui)',
     }}>
@@ -87,7 +90,7 @@ export function ScopeBar({ scope, name, recorded, gloveToken, info, infoError, s
 
       <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: sp(10), fontSize: 11.5, color: 'var(--text-muted)' }}>
         <span aria-live="polite" style={{ fontFamily: 'var(--font-mono)' }}>
-          {infoError ? '' : info ? `${count(info.turns, 'turn')} in ${count(info.sessions, 'session')}` : '…'}
+          {infoError ? '' : info && !stale ? `${count(info.turns, 'turn')} in ${count(info.sessions, 'session')}` : '…'}
         </span>
         {info && (behind > 0 ? (
           <button type="button" onClick={() => store.openSettings('silica')} style={{ ...buttonStyle('plain'), height: 22, fontSize: 11 }}

@@ -339,7 +339,8 @@ All under `/api/knowledge/`, all 404 while the extension is off.
 | `GET /queries/:id` | One, whole; an unambiguous id prefix of 8 or more characters works |
 | `DELETE /queries/:id`, `DELETE /queries` | Delete one, or all that are not running |
 
-A scope is `{ sessions: string[] | null, from: ms | null, to: ms | null, interim: boolean, tools: boolean }`.
+A scope is `{ sessions: string[] | null, from: ms | null, to: ms | null, interim: boolean, tools: boolean }`;
+`to` is exclusive (a day ends at the next midnight, as the Calendar writes it), and null runs until now.
 A question's progress arrives as `knowledge:query` frames (at most every 100 ms, and once when it ends).
 `GET /api/resolve?id=` finds a kept question as the kind `knowledge` while the extension is on.
 

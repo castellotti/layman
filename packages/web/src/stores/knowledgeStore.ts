@@ -6,15 +6,19 @@
 import { create } from 'zustand';
 import type { KnowledgeQuery } from '../lib/knowledge-types.js';
 
-/** How far a question has got: ended beats running, then more finished steps beat fewer. */
-function progress(q: KnowledgeQuery): [number, number, number] {
-  return [q.status === 'running' ? 0 : 1, q.steps.filter((s) => s.ok !== null).length, q.steps.length];
+/**
+ * How far a question has got: ended beats running, then more finished steps beat fewer, then more
+ * facts (they are filled in after the repair step, with no step of their own, so a read that crossed
+ * that frame has the same steps and none of the facts).
+ */
+function progress(q: KnowledgeQuery): [number, number, number, number] {
+  return [q.status === 'running' ? 0 : 1, q.steps.filter((s) => s.ok !== null).length, q.steps.length, q.facts.length];
 }
 
 /**
  * Whether `next` may replace `cur`. A frame and a read can cross (a read answered before the last
  * frame went, a frame delayed behind a newer one): an older state must never replace a newer one.
- * Equal progress replaces, so the facts filled in after a step (with no step of their own) land.
+ * Equal progress replaces.
  */
 export function isNewer(next: KnowledgeQuery, cur: KnowledgeQuery | undefined): boolean {
   if (!cur) return true;

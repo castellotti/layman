@@ -2,8 +2,8 @@
  * An answer's citations: `[3]`, `[1, 4]`, `[2][5]` (the forms the server counts as cited,
  * `citedNumbers` in `knowledge/prompts.ts`), turned into links to the sources. Pure.
  *
- * A number with no such fact stays text, and nothing inside code (a fenced block or an inline span)
- * is a citation: `arr[1]` in an answer's code is an index.
+ * A number with no such fact stays text, and nothing inside code (a fenced or indented block, or an
+ * inline span) is a citation: `arr[1]` in an answer's code is an index.
  */
 import type { KnowledgeFact } from './knowledge-types.js';
 import { buildPath, buildUrl, type LaymanRoute } from './layman-url.js';
@@ -16,12 +16,35 @@ const GROUP = /\[(\d+(?:\s*,\s*\d+)*)\](?!\()/g;
 
 type Segment = { text: string } | { group: number[] };
 
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
+const INDENTED = /^(?: {4}|\t)/;
+
+/**
+ * Text outside fences and inline spans, cut into prose and indented code blocks, alternating
+ * (prose first). A line indented 4 spaces or a tab opens a code block after a blank line, unless the
+ * text above is a list, whose continuation lines are indented too.
+ */
+function splitIndented(text: string): string[] {
+  const out: string[] = [''];
+  let code = false;
+  let blank = true;
+  let inList = false;
+  for (const line of text.split(/(?<=\n)/)) {
+    const empty = line.trim() === '';
+    const indented = !empty && INDENTED.test(line);
+    if (code && !empty && !indented) { code = false; out.push(''); }
+    else if (!code && indented && blank && !inList) { code = true; out.push(''); }
+    out[out.length - 1] += line;
+    if (!empty && !indented) inList = LIST_ITEM.test(line);
+    blank = empty;
+  }
+  return out;
+}
+
 /** The text as plain runs and citation groups (`[1, 4]`) naming at least one known fact. */
 function segments(text: string, known: (n: number) => boolean): Segment[] {
   const out: Segment[] = [];
-  text.split(CODE).forEach((chunk, i) => {
-    // split() with one capture group: odd chunks are the code.
-    if (i % 2 === 1) { out.push({ text: chunk }); return; }
+  const prose = (chunk: string) => {
     let at = 0;
     for (const m of chunk.matchAll(GROUP)) {
       const numbers = m[1].split(',').map((x) => Number(x.trim()));
@@ -30,6 +53,11 @@ function segments(text: string, known: (n: number) => boolean): Segment[] {
       at = m.index! + m[0].length;
     }
     out.push({ text: chunk.slice(at) });
+  };
+  text.split(CODE).forEach((chunk, i) => {
+    // split() with one capture group: odd chunks are fences and inline spans; within the rest, odd parts are indented code.
+    if (i % 2 === 1) out.push({ text: chunk });
+    else splitIndented(chunk).forEach((part, j) => (j % 2 === 1 ? out.push({ text: part }) : prose(part)));
   });
   return out;
 }

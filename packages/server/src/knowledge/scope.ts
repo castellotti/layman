@@ -6,7 +6,10 @@
  */
 import type { Manifest, ManifestSession } from './store-files.js';
 
-/** What a question is asked about. Times are ms; `sessions: null` is all of them; `to: null` is now. */
+/**
+ * What a question is asked about. Times are ms; `sessions: null` is all of them; `to: null` is now.
+ * `to` is exclusive: the Calendar ends a day at the next midnight, which belongs to the next day.
+ */
 export interface KnowledgeScope {
   sessions: string[] | null;
   from: number | null;
@@ -41,7 +44,7 @@ export interface ScopePrefixes {
 export const isWhole = (scope: KnowledgeScope): boolean => scope.sessions === null && scope.from === null && scope.to === null;
 
 export const inRange = (at: number, scope: Pick<KnowledgeScope, 'from' | 'to'>): boolean =>
-  (scope.from === null || at >= scope.from) && (scope.to === null || at <= scope.to);
+  (scope.from === null || at >= scope.from) && (scope.to === null || at < scope.to);
 
 /** The kinds a scope searches, with whether a turn has one (a turn's messages and tools are files only when it has any). */
 function kinds(scope: KnowledgeScope): Array<{ folder: string; has: (t: ManifestSession['turns'][number]) => boolean }> {

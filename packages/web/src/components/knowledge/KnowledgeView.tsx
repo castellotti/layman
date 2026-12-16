@@ -97,7 +97,7 @@ function KnowledgePane() {
     setBump((n) => n + 1);
     refresh();
   }, [ended, query?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { info, error: infoError } = useKnowledgeScopeInfo(ready, scope, bump + (status?.store.updatedAt ?? 0));
+  const { info, error: infoError, stale } = useKnowledgeScopeInfo(ready, scope, bump + (status?.store.updatedAt ?? 0));
 
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
@@ -106,8 +106,8 @@ function KnowledgePane() {
   const blocked = !ready ? 'Generate the store first'
     : silica && !silica.ok ? 'Silica is not reachable: start it, then ask'
       : isEmptyScope(scope) ? (sel.awaitingGlove ? 'This glove session has no prompt yet' : 'Choose a session to ask about')
-        : info?.tooWide ? 'Narrow the time range or choose fewer sessions'
-          : info && info.turns === 0 ? 'No turns in this scope: widen it'
+        : !stale && info?.tooWide ? 'Narrow the time range or choose fewer sessions'
+          : !stale && info && info.turns === 0 ? 'No turns in this scope: widen it'
             : null;
   const ask = async () => {
     const q = question.trim();
@@ -183,7 +183,8 @@ function KnowledgePane() {
       );
     }
     return (
-      <div data-print-stack="" style={{
+      // data-print-stream: the print rules un-clip it and its panes, so the whole answer and every source print.
+      <div data-print-stack="" data-print-stream="" style={{
         flex: 1, minHeight: 0, display: 'flex', flexDirection: stacked ? 'column' : 'row', overflow: stacked ? 'auto' : 'hidden',
       }}>
         <div style={{ flex: stacked ? 'none' : '3 1 0', minWidth: 0, overflowY: stacked ? 'visible' : 'auto', padding: sp('16px 20px') }}>
@@ -202,7 +203,7 @@ function KnowledgePane() {
 
   return (
     <div style={{ flex: 1, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
-      <ScopeBar scope={scope} name={name} recorded={recorded} gloveToken={gloveToken} info={ready ? info : null}
+      <ScopeBar scope={scope} name={name} recorded={recorded} gloveToken={gloveToken} info={ready ? info : null} stale={stale}
         infoError={infoError} status={status} onProbe={() => void test()} probing={testing} />
       <form data-print-hide="" onSubmit={(e) => { e.preventDefault(); void ask(); }} style={{
         display: 'flex', alignItems: 'center', gap: sp(8), padding: sp('8px 16px'), flexShrink: 0, borderBottom: 'var(--stroke) solid var(--border)',

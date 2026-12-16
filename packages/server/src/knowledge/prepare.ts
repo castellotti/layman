@@ -74,7 +74,7 @@ export function behindInScope(
       continue;
     }
     // A session overlaps a time range when it started before the end and was active after the start.
-    if (scope.to !== null && s.started > scope.to) continue;
+    if (scope.to !== null && s.started >= scope.to) continue;
     if (scope.from !== null && lastActive(s) < scope.from) continue;
     if (isBehind(s, manifest.sessions[s.id])) behind.push(s);
   }

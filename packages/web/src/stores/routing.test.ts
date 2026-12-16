@@ -768,6 +768,27 @@ describe('Knowledge (Silica)', () => {
     expect(read()).toBe('/?view=knowledge');
   });
 
+  it('picking a glove lets go of the several sessions too', () => {
+    useSessionStore.setState({ knowledgeSessions: ['a', 'b'] });
+    useSessionStore.getState().pickGlove('pi-x-abc123');
+    expect(useSessionStore.getState().knowledgeSessions).toBeNull();
+  });
+
+  it('All sessions stays all: no session is chosen for it by default', () => {
+    useSessionStore.setState({ viewMode: 'knowledge', activeSessionId: null, config: { switchToNewestSession: true } as unknown as LaymanConfig });
+    useSessionStore.getState().setSessions([{ sessionId: 'only', cwd: '', lastSeen: 1 } as never]);
+    expect(useSessionStore.getState().activeSessionId).toBeNull();
+    // Arriving from the network tabs does not take their glove either.
+    useSessionStore.setState({ viewMode: 'network', netToken: 'pi-x-abc123', activeSessionId: null });
+    useSessionStore.getState().setViewMode('knowledge');
+    expect(useSessionStore.getState().activeSessionId).toBeNull();
+  });
+
+  it('a range change on an awaited glove replaces, as on a session', () => {
+    const cur = parsePath('/', '?view=knowledge&glove=g');
+    expect(historyModeFor(cur, { kind: 'dashboard' }, { view: 'knowledge', glove: 'g', range: RANGE })).toBe('replace');
+  });
+
   it('an awaited glove keeps its name in the address', () => {
     useSessionStore.setState({ viewMode: 'knowledge', awaitingGlove: 'pi-x-abc123' });
     expect(read()).toBe('/?view=knowledge&glove=pi-x-abc123');

@@ -25,7 +25,7 @@ async function send<T>(url: string, method: 'POST' | 'DELETE', body?: unknown): 
  * pause) and when `bump` does (a question ended, the store changed). Null while there is no answer
  * for this scope; `error` is the server's refusal in words (no store, a folder refused).
  */
-export function useKnowledgeScopeInfo(enabled: boolean, scope: KnowledgeScope, bump: number): { info: KnowledgeScopeInfo | null; error: string | null } {
+export function useKnowledgeScopeInfo(enabled: boolean, scope: KnowledgeScope, bump: number): { info: KnowledgeScopeInfo | null; error: string | null; stale: boolean } {
   const key = scopeKey(scope);
   const [state, setState] = useState<{ key: string; info: KnowledgeScopeInfo | null; error: string | null }>({ key, info: null, error: null });
   useEffect(() => {
@@ -39,8 +39,8 @@ export function useKnowledgeScopeInfo(enabled: boolean, scope: KnowledgeScope, b
     return () => { live = false; clearTimeout(t); };
     // The scope is read through its key: a new object with the same contents asks nothing.
   }, [enabled, key, bump]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Another scope's counts are kept on screen until this one's arrive (no flicker), flagged stale.
-  return state.key === key ? { info: state.info, error: state.error } : { info: state.info, error: null };
+  // Another scope's counts are kept until this one's arrive (no flicker), flagged stale: nothing may be decided on them.
+  return state.key === key ? { info: state.info, error: state.error, stale: false } : { info: state.info, error: null, stale: true };
 }
 
 /**

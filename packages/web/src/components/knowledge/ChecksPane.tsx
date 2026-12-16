@@ -4,13 +4,13 @@
  */
 import React, { useEffect, useRef } from 'react';
 import type { KnowledgeFact, KnowledgeQuery } from '../../lib/knowledge-types.js';
-import { harnessLabel, orderedFacts, seconds, shortTime, stateSentence, stepRows, verdictState, type StepState } from '../../lib/knowledge-format.js';
+import { harnessLabel, KNOWLEDGE_LEGEND, orderedFacts, seconds, shortTime, stateSentence, stepRows, verdictState, type StepState } from '../../lib/knowledge-format.js';
 import { factRoute } from '../../lib/knowledge-cite.js';
 import { buildPath } from '../../lib/layman-url.js';
 import { usePrinting } from '../../hooks/usePrinting.js';
 import { PlainBlock } from '../shared/PlainBlock.js';
+import { asButton } from '../primitives/index.js';
 import { StateChip } from './kui.js';
-import { useSessionStore } from '../../stores/sessionStore.js';
 import { tokenColor } from '../../lib/tokens.js';
 import { rad, sp } from '../../lib/density.js';
 
@@ -38,7 +38,9 @@ function OpenFact({ fact }: { fact: KnowledgeFact }) {
       onClick={(e) => {
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        void useSessionStore.getState().hydrateFromRoute(route, {});
+        // Through the router, as Back would: the address changes first, so a missing turn's error names it.
+        window.history.pushState(null, '', buildPath(route));
+        window.dispatchEvent(new PopStateEvent('popstate'));
       }}
       style={{
         alignSelf: 'flex-start', padding: sp('3px 9px'), borderRadius: rad(5), fontSize: 11, textDecoration: 'none',
@@ -60,9 +62,10 @@ function SourceRow({ fact, open, lit, dim, onToggle }: { fact: KnowledgeFact; op
       background: lit ? tokenColor('accent', '12%') : open ? 'var(--bg-raised)' : 'transparent',
       border: `var(--stroke) solid ${lit ? tokenColor('accent', '45%') : 'transparent'}`,
     }}>
-      <button type="button" aria-expanded={open} onClick={onToggle} style={{
+      {/* A role=button div, not a <button>: print hides buttons, and the number, state and title are content. */}
+      <div {...asButton(`${fact.n}: ${KNOWLEDGE_LEGEND[state].word}, ${fact.title || fact.key}`, onToggle)} aria-expanded={open} style={{
         display: 'flex', flexDirection: 'column', gap: sp(3), width: '100%', textAlign: 'left', padding: sp('6px 8px'),
-        background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text)', fontFamily: 'var(--font-ui)',
+        cursor: 'pointer', color: 'var(--text)', fontFamily: 'var(--font-ui)',
       }}>
         <span style={{ display: 'flex', alignItems: 'center', gap: sp(8), minWidth: 0, width: '100%' }}>
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-muted)', minWidth: sp(14), textAlign: 'right' }}>{fact.n}</span>
@@ -72,7 +75,7 @@ function SourceRow({ fact, open, lit, dim, onToggle }: { fact: KnowledgeFact; op
         <span style={{ paddingLeft: sp(22), fontSize: 10.5, color: 'var(--text-faint)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {[harnessLabel(fact.harness), fact.sessionName, when].filter(Boolean).join(' · ')}
         </span>
-      </button>
+      </div>
       {open && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: sp(6), padding: sp('0 10px 10px 30px'), fontSize: 11.5, color: 'var(--text-body)' }}>
           {state === 'updated' && (

@@ -43,7 +43,8 @@ function entityKey(route: LaymanRoute, opts: RouteOptions = {}): string {
     // selected destination are view state (they replace).
     case 'dashboard': {
       if (!opts.glove) return 'dashboard';
-      const range = opts.range ? `:range:${rangeKey(opts.range)}` : '';
+      // Knowledge's range is its scope, which replaces (as on /s/<id>?view=knowledge); a network range pushes.
+      const range = opts.range && opts.view !== 'knowledge' ? `:range:${rangeKey(opts.range)}` : '';
       return `dashboard:glove:${opts.glove}${range}`;
     }
     case 'session':   return `s:${route.sessionId}`;

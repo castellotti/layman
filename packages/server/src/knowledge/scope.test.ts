@@ -63,6 +63,10 @@ describe('withinFor', () => {
     expect(withinFor(scope({ to: 150 }), store).turns).toEqual(['turns/a/a1']);
   });
 
+  it('ends a range before its end: a day picked in the Calendar ends at the next midnight, which is the next day', () => {
+    expect(withinFor(scope({ from: 100, to: 200 }), store).turns).toEqual(['turns/a/a1']);
+  });
+
   it('counts a chosen session the store does not hold as missing, and searches nothing for an empty scope', () => {
     expect(withinFor(scope({ sessions: ['nope', 'empty'] }), store)).toEqual({
       turns: [], sessions: [], sessionCount: 0, turnCount: 0, missing: 1, tooWide: false,

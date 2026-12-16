@@ -881,6 +881,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         const id = gloveLaymanSession(state.awaitingGlove, merged);
         if (id) return { sessions: merged, activeSessionId: id, awaitingGlove: null };
       }
+      // In Knowledge no session chosen means every session, asked for on purpose: neither default below may narrow it.
+      if (state.viewMode === 'knowledge') return { sessions: merged, activeSessionId: state.activeSessionId };
       // Auto-select when transitioning to exactly 1 session and none is currently selected
       if (merged.length === 1 && state.activeSessionId === null && state.awaitingGlove === null) {
         return { sessions: merged, activeSessionId: merged[0].sessionId };
@@ -903,7 +905,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     activeSessionId, awaitingGlove: null, knowledgeSessions: null,
     ...netTokenFor(s, sessionNameOf(activeSessionId, s.sessions)),
   })),
-  pickGlove: (token) => set((s) => ({ ...gloveChoice(s, token), ...netTokenChange(s, token) })),
+  pickGlove: (token) => set((s) => ({ ...gloveChoice(s, token), ...netTokenChange(s, token), knowledgeSessions: null })),
 
   setSetupStatus: (setupStatus) => set({ setupStatus }),
 
@@ -947,7 +949,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     // Leaving the network tabs with nothing chosen for the session tabs (they would show the newest live
     // session, often another one): the glove the network tabs showed, however it got there. A session
     // chosen on purpose is never replaced by a default.
-    ...(isSessionView(mode) && isNetworkView(s.viewMode) && s.netToken && !s.activeSessionId && !s.awaitingGlove
+    // Not for Knowledge, where nothing chosen is every session rather than a default to fill in.
+    ...(isSessionView(mode) && mode !== 'knowledge' && isNetworkView(s.viewMode) && s.netToken && !s.activeSessionId && !s.awaitingGlove
       ? gloveChoice(s, s.netToken) : {}),
   })),
 

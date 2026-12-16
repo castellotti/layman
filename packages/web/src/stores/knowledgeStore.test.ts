@@ -30,6 +30,12 @@ describe('knowledgeStore', () => {
     const a = q({ steps: [step('prepare', true)] });
     expect(isNewer(q({ steps: [step('prepare', true)], facts: [] }), a)).toBe(true);
   });
+  it('a read that crossed the frame filling in the facts does not take them away', () => {
+    const steps = [step('prepare', true), step('lookup', true), step('repair', true)];
+    const withFacts = q({ steps, facts: [{ n: 1 } as KnowledgeQuery['facts'][number]] });
+    expect(isNewer(q({ steps }), withFacts)).toBe(false);
+    expect(isNewer(withFacts, q({ steps }))).toBe(true);
+  });
   it('removes one, or every ended one', () => {
     const s = useKnowledgeStore.getState();
     s.put(q({ id: 'a', status: 'done' }));

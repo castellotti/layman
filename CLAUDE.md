@@ -635,10 +635,16 @@ The **Knowledge tab** (`ViewMode` `'knowledge'`, `K`, listed last while `silica.
   frame per step, so they have their own store (as `netStore`), and `isNewer` keeps a frame that arrives
   late from replacing a later state (ended beats running, then finished steps).
 - **The scope follows the header** (`scopeOf`): `activeSessionId` (or all), unless several were chosen
-  in the tab; one chosen there goes through `setActiveSession`, which also lets go of the several. An
-  awaited glove is an empty scope, never all sessions. `/?view=knowledge` clears `activeSessionId` on
-  arrival (here null means all, not "newest live"); the several sessions and the switches are never in
-  the address, and a kept question's scope is in its record.
+  in the tab; one chosen there goes through `setActiveSession` (and a glove through `pickGlove`), both of
+  which let go of the several. An awaited glove is an empty scope, never all sessions. Here null means
+  **all**, not "newest live": `/?view=knowledge` clears `activeSessionId` on arrival, and while the tab is
+  shown `setSessions` neither auto-selects a lone session nor follows `switchToNewestSession`, and
+  `setViewMode` does not take the network tabs' glove. The several sessions and the switches are never in
+  the address, and a kept question's scope is in its record. A scope's `to` is **exclusive** on the
+  server (`inRange`, `prepare.ts`): the Calendar ends a day at the next midnight.
+- **Print**: the scope bar is not printed (the answer states its scope in words); the panes are
+  `data-print-stream`, so the print rules un-clip them; a citation and a source's heading are content,
+  so they are `asButton` elements, never `<button>`, which print hides.
 - **`KNOWLEDGE_LEGEND` is the only place a fact's state gets its word, glyph, token and sentence**, and
   `verdictState` the only mapping from Silica's verdict (Updated only for a correction Layman wrote:
   `repaired`). Every chip carries its word as text.

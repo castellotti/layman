@@ -11,7 +11,7 @@ import { answerCopyText, citeOf, linkCitations } from '../../lib/knowledge-cite.
 import { scopeWords } from '../../lib/knowledge-scope.js';
 import { MARKDOWN_PROSE, REMARK_PLUGINS } from '../../lib/markdown.js';
 import { instanceUrlOf, useSessionStore } from '../../stores/sessionStore.js';
-import { CopyButton, CopyLinkButton } from '../primitives/index.js';
+import { asButton, CopyButton, CopyLinkButton } from '../primitives/index.js';
 import { SpeakButton } from '../tts/SpeakButton.js';
 import { linkButton } from './kui.js';
 import { rad, sp } from '../../lib/density.js';
@@ -20,19 +20,21 @@ function Quiet({ children }: { children: React.ReactNode }) {
   return <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.6, margin: sp('8px 0') }}>{children}</p>;
 }
 
-/** A cited number in the answer: hovering or focusing it lights its source, activating it opens it. */
+/**
+ * A cited number in the answer: hovering or focusing it lights its source, activating it opens it.
+ * A `role=button` span, not a `<button>`: print hides buttons, and the number is content.
+ */
 function Cite({ n, onHover, onOpen }: { n: number; onHover: (n: number | null) => void; onOpen: (n: number) => void }) {
   return (
-    <button type="button" aria-label={`Source ${n}`}
+    <span {...asButton(`Source ${n}`, () => onOpen(n))}
       onMouseEnter={() => onHover(n)} onMouseLeave={() => onHover(null)} onFocus={() => onHover(n)} onBlur={() => onHover(null)}
-      onClick={() => onOpen(n)}
       style={{
         display: 'inline', padding: sp('0 1px'), margin: 0, borderRadius: rad(2), cursor: 'pointer', fontSize: 'inherit', fontFamily: 'var(--font-mono)',
         color: 'var(--accent)', background: 'transparent', border: 'none', lineHeight: 'inherit', verticalAlign: 'baseline',
         textDecoration: 'underline', textDecorationColor: 'var(--border-strong)', textUnderlineOffset: '0.2em',
       }}>
       {n}
-    </button>
+    </span>
   );
 }
 

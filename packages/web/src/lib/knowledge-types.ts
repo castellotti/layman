@@ -7,7 +7,7 @@
 export interface KnowledgeScope {
   /** Null: every session. */
   sessions: string[] | null;
-  /** ms; null: open. */
+  /** ms; null: open. `to` is exclusive (a day ends at the next midnight). */
   from: number | null;
   to: number | null;
   interim: boolean;

@@ -8,6 +8,7 @@ import { agoWords } from '../../lib/knowledge-format.js';
 import { scopeWords } from '../../lib/knowledge-scope.js';
 import { deleteAllQuestions, deleteQuestion, listQuestions } from '../../hooks/useKnowledge.js';
 import { ConfirmDialog } from '../primitives/index.js';
+import { useSessionStore } from '../../stores/sessionStore.js';
 import { buttonStyle, Popover } from './kui.js';
 import { rad, sp } from '../../lib/density.js';
 
@@ -43,6 +44,8 @@ export function HistoryPopover({ anchor, name, current, onOpen, onClose }: {
     try {
       await deleteQuestion(id);
       setItems((xs) => xs?.filter((x) => x.id !== id) ?? null);
+      // The question on screen is gone: the tab shows none, rather than failing to read it again.
+      if (id === current) useSessionStore.getState().showKnowledgeQuery(null);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -51,8 +54,10 @@ export function HistoryPopover({ anchor, name, current, onOpen, onClose }: {
     setConfirmAll(false);
     try {
       await deleteAllQuestions();
-      // Running questions stay (the server keeps them).
+      // Running questions stay (the server keeps them), and so does the one on screen if it runs.
+      const shownRuns = items?.some((x) => x.id === current && x.status === 'running') ?? false;
       setItems((xs) => xs?.filter((x) => x.status === 'running') ?? null);
+      if (current && !shownRuns) useSessionStore.getState().showKnowledgeQuery(null);
     } catch (e) {
       setError((e as Error).message);
     }
