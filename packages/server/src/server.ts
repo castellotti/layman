@@ -15,7 +15,7 @@ import { HookInstaller, findOrphanedProjectHooks, repairOrphanedProjectHooks } f
 import { registerHookHandler } from './hooks/handler.js';
 import { registerClineHookHandler } from './cline/handler.js';
 import { registerOpenWebUIHookHandler } from './openwebui/handler.js';
-import { AnalysisEngine } from './analysis/engine.js';
+import { AnalysisEngine, modelState } from './analysis/engine.js';
 import { DriftMonitor } from './drift/monitor.js';
 import { LiveStreamStore, type LiveStream } from './stream/live.js';
 import { resolveEndpoint } from './analysis/providers/openai-compat.js';
@@ -47,6 +47,8 @@ import { registerStyxRoutes } from './styx/routes.js';
 import { expandHome, laymanDataDir, settingDir, silicaDir, silicaStoreDir } from './config/paths.js';
 import { KnowledgeGenerator } from './knowledge/generator.js';
 import { registerKnowledgeRoutes } from './knowledge/routes.js';
+import { QueryStore } from './knowledge/queries.js';
+import { SilicaClient, startCommand } from './knowledge/silica-client.js';
 import { resolveInstanceUrl } from './export/urls.js';
 import { tildeHostPath } from './netobs/discovery.js';
 import { SqliteNetHistory } from './netobs/persist.js';
@@ -714,24 +716,46 @@ export function createServer(config: LaymanConfig): LaymanServer {
       },
     });
 
-    // Silica: the knowledge store made from Layman's records (docs/extensions/silica.md).
+    // Silica: the knowledge store made from Layman's records, and questions asked of it (docs/extensions/silica.md).
+    const knowledgeGenerator = new KnowledgeGenerator({
+      db,
+      eventsFor: (id) => turnStore.eventsFor(id),
+      storeDir: () => silicaStoreDir(getConfig().silica.storeDir),
+      silicaDir,
+      settings: () => {
+        const { harnesses, includeRemoteHosts } = getConfig().silica;
+        return { harnesses, includeRemoteHosts };
+      },
+      baseUrl: () => resolveInstanceUrl(getConfig()),
+    });
+    // The only address the knowledge code sends a request to is `silica.url`.
+    const silicaClient = new SilicaClient(() => ({ url: getConfig().silica.url, token: getConfig().silica.token }));
+    const knowledgeQueries = new QueryStore(db);
+    knowledgeQueries.failRunning('Layman restarted while this question was running.');
+    turnStore.resolveKnowledge(() => getConfig().silica.enabled);
     registerKnowledgeRoutes(fastify, {
       enabled: () => getConfig().silica.enabled,
-      generator: new KnowledgeGenerator({
-        db,
-        eventsFor: (id) => turnStore.eventsFor(id),
-        storeDir: () => silicaStoreDir(getConfig().silica.storeDir),
-        silicaDir,
-        settings: () => {
-          const { harnesses, includeRemoteHosts } = getConfig().silica;
-          return { harnesses, includeRemoteHosts };
-        },
-        baseUrl: () => resolveInstanceUrl(getConfig()),
-      }),
+      generator: knowledgeGenerator,
       analysis: () => getConfig().analysis,
       broadcast,
       showPath: tildeHostPath,
       recordedHarnesses: () => countRecordedSessionsByAgentType(db),
+      silica: { url: () => silicaClient.url(), probe: () => silicaClient.probe() },
+      queries: knowledgeQueries,
+      filterText: (text) => (getConfig().piiFilter ? redactString(text) : text),
+      pipeline: () => {
+        const { facts, maxAnswerTokens, expandQueries } = getConfig().silica;
+        return {
+          store: { prepare: (scope) => knowledgeGenerator.prepare(scope), repair: (found) => knowledgeGenerator.repair(found) },
+          silica: silicaClient,
+          // A question is asked by the person in front of the page: it goes ahead of background analysis.
+          model: () => (modelState(getConfig().analysis).configured
+            ? { complete: (system, user, options) => analysisEngine.complete(system, user, options, 'high') }
+            : null),
+          settings: () => ({ facts, maxAnswerTokens, expandQueries }),
+          startCommand: () => startCommand(tildeHostPath(knowledgeGenerator.deploymentPath())),
+        };
+      },
     });
 
     // Text-to-speech pass-through to speaches (speaches has CORS off by default)

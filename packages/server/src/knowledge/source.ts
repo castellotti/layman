@@ -7,7 +7,8 @@ import type { TimelineEvent } from '../events/types.js';
 import { getEffectiveAgentContent } from '../events/agent-content.js';
 import { safeLabel } from '../events/station.js';
 import { extractTurns, TOOL_CALL_TYPES } from '../turns/extract.js';
-import { projectOf, type StoreSession, type StoreTurn } from './render.js';
+import { projectOf, renderSession, type StoreSession, type StoreTurn } from './render.js';
+import type { ManifestSession } from './store-files.js';
 
 /** A recorded session as the store's bookkeeping sees it, without reading its events. */
 export interface SessionSummary {
@@ -129,4 +130,10 @@ export function storeSession(s: SessionSummary, events: TimelineEvent[]): StoreS
     lastActive: Math.max(s.lastSeen, s.lastEvent ?? 0),
     turns: storeTurns(events),
   };
+}
+
+/** A session's files and its manifest entry, rendered from its summary and its events. */
+export function renderStored(s: SessionSummary, events: TimelineEvent[], baseUrl: string): { files: Map<string, string>; entry: ManifestSession } {
+  const { files, entry } = renderSession(storeSession(s, events), baseUrl);
+  return { files, entry: { ...entry, lastSeen: s.lastSeen, events: s.events, name: s.name, host: s.host } };
 }

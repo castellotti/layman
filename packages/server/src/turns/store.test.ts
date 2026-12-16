@@ -187,6 +187,16 @@ describe('TurnStore.resolveId', () => {
     });
   });
 
+  it('finds a kept Knowledge question only while Silica is on', () => {
+    const withQuery = makeStore({ knowledge_queries: [{ id: 'kq-12345678-aaaa' }] });
+    expect(withQuery.resolveId('kq-12345678-aaaa')).toBeNull();
+    let on = true;
+    withQuery.resolveKnowledge(() => on);
+    expect(withQuery.resolveId('kq-12345678')).toEqual({ kind: 'knowledge', id: 'kq-12345678-aaaa' });
+    on = false;
+    expect(withQuery.resolveId('kq-12345678-aaaa')).toBeNull();
+  });
+
   it('reports the session a bookmark belongs to', () => {
     expect(store.resolveId('bookmark-1234-5678')).toEqual({
       kind: 'bookmark', id: 'bookmark-1234-5678', sessionId: 'sess-bm',

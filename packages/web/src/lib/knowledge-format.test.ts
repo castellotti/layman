@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { progressLine, recordedHarnesses, resultLine, shortTime, storeLine, type StoreStatus } from './knowledge-format.js';
+import { progressLine, recordedHarnesses, resultLine, shortTime, silicaLine, storeLine, type StoreStatus } from './knowledge-format.js';
 
 const GEN = Date.UTC(2026, 11, 12, 14, 2);
 const base: StoreStatus = {
@@ -53,5 +53,16 @@ describe('recorded harnesses', () => {
       { id: 'open-webui', label: 'Open WebUI', sessions: 88 },
       { id: 'other', label: 'other', sessions: 2 },
     ]);
+  });
+});
+
+describe('silicaLine', () => {
+  const base = { url: 'http://127.0.0.1:8787/mcp', reachable: true, within: true, layman: true, error: null, start: 'silica mcp' };
+  it('says the service is fit, or why not, with its address', () => {
+    expect(silicaLine(base)).toEqual({ ok: true, text: "Silica answers at http://127.0.0.1:8787/mcp, is new enough for scoped search, and serves Layman's store." });
+    expect(silicaLine({ ...base, reachable: false, within: false, layman: false, error: 'Silica is not reachable at http://127.0.0.1:8787/mcp.' }))
+      .toEqual({ ok: false, text: 'Silica is not reachable at http://127.0.0.1:8787/mcp.' });
+    expect(silicaLine({ ...base, within: false, error: 'This Silica is too old for scoped search: update and rebuild it.' }))
+      .toEqual({ ok: false, text: 'Silica answers at http://127.0.0.1:8787/mcp, but: This Silica is too old for scoped search: update and rebuild it.' });
   });
 });

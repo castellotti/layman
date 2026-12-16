@@ -15,8 +15,8 @@ The store is written in the
 
 The extension is optional and off by default. With it off, `/api/knowledge/` answers 404.
 
-> **Status.** This release builds the store and manages it from Settings. Asking questions (the
-> **Knowledge** tab) comes in a later release.
+> **Status.** This release builds the store, manages it from Settings and answers questions through
+> the API. The **Knowledge** tab comes in a later release.
 
 ## Turning it on
 
@@ -48,11 +48,17 @@ never runs Silica's command. Layman writes the file to start the service with, b
 generates or updates the store (so it exists after the first **Generate**):
 
 ```sh
-silica mcp --http --config ~/.local/share/layman/silica/silica.config.yaml
+silica mcp --http --max-output 2000000 --config ~/.local/share/layman/silica/silica.config.yaml
 ```
 
+**`--max-output` is needed.** Silica cuts an answer longer than 32,000 characters by default, dropping
+facts from the end of the list. A turn's whole text is one fact, and the service sends each result twice
+(as data and as text), so one long recorded answer can leave a lookup with no facts at all: on a real
+store, 8 facts about "theme colours" came back as none. Layman reports facts Silica cut this way in the
+lookup step.
+
 ```yaml
-# Written by Layman. Start Silica with: silica mcp --http --config <this file>
+# Written by Layman. Start Silica with: silica mcp --http --max-output 2000000 --config <this file>
 stores:
   - { id: layman, path: "store" }
 state: state
@@ -66,6 +72,11 @@ Two settings in this file matter:
   for a Silica on the host and a Layman in Docker. Otherwise it is absolute.
 - **`state: state`** keeps Silica's own state in `<data dir>/silica/state`. A deployment file without it
   makes Silica use its default state folder, whatever `SILICA_STATE_DIR` says.
+
+Settings → Extensions → Silica says whether the service answers at the URL, whether it is new enough
+(it needs scoped search, `within`, from Silica's lookup) and whether it serves Layman's store, and shows
+the start command with a Copy button. **Test** asks again at once; otherwise the answer is reused for
+10 seconds, because asking runs a check of the whole store (about 2 seconds on a large one).
 
 ## The store
 
@@ -187,6 +198,98 @@ A session is **behind** when its records no longer match what the store was made
 For scale, Generate on a database of 1,264 sessions took about 11 seconds. It produced 906 sessions with
 turns (5,902 turns, 18,821 files, 88 MB), and `silica verify --all` re-derived all 19,185 facts.
 
+## How a question is answered
+
+A question is asked about a **scope**: all sessions or some, all time or a range, and whether to search
+the turns' interim messages and tool names as well as the turns. It goes through five steps:
+
+1. **Prepare** (Layman). The sessions in scope whose records are newer than the store, or that the store
+   does not hold yet, get their snapshot rewritten and their new turns added, with the index files and
+   the manifest: at most 200 sessions per question, newest first (the rest are reported; **Update** in
+   Settings catches them up). The settings used are those the store was made with: a change of
+   harnesses or hosts takes effect at the next Update. **An existing concept file is never rewritten here.** Finding that one no
+   longer matches its source is Silica's work, and the point of asking it. Settings counts a session
+   refreshed this way as behind until the next Update, which makes every file canonical again. With no
+   store the question is refused: generate the store first.
+2. **Plan** (the model, only when one is set and `silica.expandQueries` is on). Before it, Layman asks
+   Silica for its tools (`tools/list`, milliseconds): a service that is down, or too old to take `within`,
+   fails the question here, before the model is asked anything. The model then turns the question into up
+   to three keyword searches; the question itself is always the first. It may use 1,000 tokens, because a
+   model that reasons before it answers spends most of a smaller allowance thinking and returns nothing. A
+   reply that is not the expected JSON falls back to the question as asked.
+3. **Lookup** (Silica). Each search is a `silica_lookup` confined to the scope with `within` (the turn
+   folders, or single turns when a time range cuts a session), one search at a time. Silica ranks the
+   facts and checks each against its source before returning it. The session concepts are searched
+   **separately**, at most 3 facts per question, listed after the turns: they hold small fields (harness,
+   project, turn count, dates) and a session whose name matches the question would otherwise fill every
+   slot with them. A Silica without `within` is refused (in the check before the plan) rather than
+   searched unconfined.
+4. **Repair** (Layman). When Silica found a concept out of date, it answered from the source and returned
+   the corrected file. Layman writes it, only when its path is an existing concept file inside the store
+   (no `..`, no link out, no new file, under 2 MB, starting with frontmatter), atomically. Anything else is
+   refused and reported.
+5. **Answer** (the model, only when one is set and a fact was found). The model is given the question and
+   the numbered facts, each cut at 6,000 characters and all at 60,000, and told to use only them and to
+   cite them as `[n]`. Facts Silica could not verify are marked so.
+
+Without a model the result is the checked facts themselves. A failed plan or answer leaves the facts
+standing; a failed prepare or lookup fails the question, with the reason (for an unreachable service, its
+address and the command that starts it).
+
+### What the checks mean
+
+Each fact comes back with Silica's verdict, which the Knowledge tab shows as a chip:
+
+| Silica says | Shown as | Meaning |
+|---|---|---|
+| `re-derived`, no correction | **Verified** | The fact matches Layman's record now |
+| `re-derived`, with a correction | **Updated** | The store was out of date; Silica answered from the record and Layman wrote the correction |
+| `unchanged` | **Unchanged** | Not changed since it was last checked |
+| `terms-present` or `unverified` | **Not verified** | The check could not be completed; Silica says why |
+
+A check shows that the store matches **Layman's record**, not that the record is true: an assistant's
+answer is checked against what the assistant said, which may have been wrong. Silica's own
+[limitations](https://github.com/castellotti/silica/blob/main/docs/limitations.md) say more.
+
+### Kept questions
+
+Every question is kept, with its scope, steps, facts and answer, in Layman's database (the
+`knowledge_queries` table), at most 500, the oldest going first. They are **local**: never synced to
+another host, as they say what one person asked. Each has an address, `/k/<id>`, which `/api/resolve` knows (the browser opens it once the Knowledge tab is there), and can be deleted. A
+question that was running when Layman stopped is marked failed at the next start.
+
+### What is sent where
+
+- To the **Silica service** (`silica.url`): the search queries, the scope as folder names, and nothing
+  else. Silica reads the store from disk.
+- To the **model** (Settings → Models), when one is set: the question (to plan searches), and the
+  question with the facts found (to answer). The facts are recorded text, already through the PII filter
+  when they were recorded; the question goes through the same filter before it is kept or sent.
+
+## The API
+
+All under `/api/knowledge/`, all 404 while the extension is off.
+
+| Route | |
+|---|---|
+| `GET /status` | The store, the Silica service (`silica: { url, reachable, within, layman, error, start }`, reused for 10 s and while the store is being written; `?probe=1` asks again), the model, the harnesses |
+| `POST /store/generate`, `/store/update`, `/store/remove` | The store's operations; progress as `knowledge:store` frames |
+| `POST /scope` | Body: a scope. Answers `{ sessions, turns, behind, missing, prefixes, tooWide }` |
+| `POST /queries` | Body: `{ question, scope }`. Answers `202 { id }` and runs in the background; 400 for an empty question or a scope too wide, 409 with no store, 429 with 2 already running |
+| `GET /queries?limit=&before=<id>` | Kept questions, newest first, without their steps and facts; `before` is the last id of the page before |
+| `GET /queries/:id` | One, whole; an unambiguous id prefix of 8 or more characters works |
+| `DELETE /queries/:id`, `DELETE /queries` | Delete one, or all that are not running |
+
+A scope is `{ sessions: string[] | null, from: ms | null, to: ms | null, interim: boolean, tools: boolean }`.
+A question's progress arrives as `knowledge:query` frames (at most every 100 ms, and once when it ends).
+`GET /api/resolve?id=` finds a kept question as the kind `knowledge` while the extension is on.
+
+```sh
+curl -s -X POST localhost:8880/api/knowledge/queries -H 'content-type: application/json' \
+  -d '{"question": "How often should the tomatoes be watered?", "scope": {"sessions": null, "from": null, "to": null}}'
+curl -s localhost:8880/api/knowledge/queries/<id>
+```
+
 ## What goes in
 
 - **Harnesses:** a checkbox per harness with recorded sessions. Open WebUI is one of them, though it is
@@ -202,7 +305,7 @@ The store is a folder of plain files. It holds your prompts and answers as Layma
 PII filter, and the names of the tools each turn used. It never holds command lines, queries or paths
 beyond their last two parts.
 
-The store is local and is never synced to another host. Layman's only outbound calls for this feature are
+The store is local and is never synced to another host. Kept questions are local too. Layman's only outbound calls for this feature are
 to the configured Silica service and, through Layman's analysis engine, the model you set. A test fails on
 any other network call in this code, on the server and in the browser.
 

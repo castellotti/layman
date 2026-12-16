@@ -5,7 +5,7 @@ import type { TimelineEvent } from '../events/types.js';
 import { extractTurns } from './extract.js';
 import type { Turn } from './types.js';
 
-export type ResolvedKind = 'session' | 'event' | 'highlight' | 'bookmark' | 'folder' | 'highlight_folder';
+export type ResolvedKind = 'session' | 'event' | 'highlight' | 'bookmark' | 'folder' | 'highlight_folder' | 'knowledge';
 
 export interface ResolvedId {
   kind: ResolvedKind;
@@ -27,7 +27,7 @@ export interface AmbiguousId {
 export const MIN_ID_PREFIX = 8;
 
 /** Exclusive upper bound for a `col >= prefix AND col < upperBound` range scan over `prefix`. */
-function prefixUpperBound(prefix: string): string {
+export function prefixUpperBound(prefix: string): string {
   return prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
 }
 
@@ -36,7 +36,9 @@ function prefixUpperBound(prefix: string): string {
  * needed to build a URL for it — a bookmark or highlight is useless to a client
  * without its session.
  */
-const RESOLVE_TABLES: Array<{ table: string; column: string; kind: ResolvedKind; extra?: string[] }> = [
+interface ResolveTable { table: string; column: string; kind: ResolvedKind; extra?: string[] }
+
+const RESOLVE_TABLES: ResolveTable[] = [
   { table: 'recorded_sessions', column: 'session_id', kind: 'session', extra: ['host_id'] },
   { table: 'recorded_events', column: 'id', kind: 'event', extra: ['session_id'] },
   { table: 'highlights', column: 'id', kind: 'highlight', extra: ['session_id', 'prompt_event_id', 'host_id'] },
@@ -45,9 +47,14 @@ const RESOLVE_TABLES: Array<{ table: string; column: string; kind: ResolvedKind;
   { table: 'highlight_folders', column: 'id', kind: 'highlight_folder', extra: ['host_id'] },
 ];
 
+/** Kept Knowledge questions resolve only while Silica is on: off means off. */
+const KNOWLEDGE_TABLE: ResolveTable = { table: 'knowledge_queries', column: 'id', kind: 'knowledge' };
+
 export class TurnStore {
   /** Memo keyed by sessionId → { lastTimestamp, count, turns }. Sessions are append-only. */
   private cache = new Map<string, { lastTimestamp: number; count: number; turns: Turn[] }>();
+  /** Whether `/api/resolve` looks in `knowledge_queries` (`silica.enabled`, read per call). */
+  private knowledge: () => boolean = () => false;
 
   constructor(
     private db: Database,
@@ -131,6 +138,11 @@ export class TurnStore {
     return this.listTurns(sessionId).find((t) => t.eventIds.includes(eventId)) ?? null;
   }
 
+  /** Lets `resolveId` find kept Knowledge questions while `enabled()` says so. */
+  resolveKnowledge(enabled: () => boolean): void {
+    this.knowledge = enabled;
+  }
+
   /**
    * Resolves a full id or an unambiguous prefix (>= MIN_ID_PREFIX chars) to the
    * entity it names.  Returns the candidate list rather than guessing when a
@@ -154,7 +166,8 @@ export class TurnStore {
   private lookup(value: string, exact: boolean): ResolvedId[] {
     const results: ResolvedId[] = [];
 
-    for (const { table, column, kind, extra } of RESOLVE_TABLES) {
+    const tables = this.knowledge() ? [...RESOLVE_TABLES, KNOWLEDGE_TABLE] : RESOLVE_TABLES;
+    for (const { table, column, kind, extra } of tables) {
       const columns = [`${column} AS id`, ...(extra ?? [])].join(', ');
       // Prefix matching uses a plain BINARY range (`>= prefix AND < successor`)
       // rather than `LIKE 'prefix%'`. SQLite's LIKE-to-index-range-scan optimization

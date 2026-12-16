@@ -139,9 +139,12 @@ describe('applyMigrations (multi-host sync migration)', () => {
 
     // Every migration version recorded (3: glove network rollups, netobs/persist.ts; 4: their
     // filter_since, how a revoked glove filter grant is remembered; 5: a kept destination's hop flag;
-    // 6: their time axis, net_hours and net_runs).
+    // 6: their time axis, net_hours and net_runs; 8: the kept Knowledge questions).
     const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map((r) => r.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    // Kept questions say what one person asked: never journalled for sync.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'knowledge_queries'").get()).toBeTruthy();
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'knowledge_queries'").all()).toEqual([]);
     const netCols = (db.prepare('PRAGMA table_info(net_sessions)').all() as Array<{ name: string }>).map((c) => c.name);
     expect(netCols).toEqual(expect.arrayContaining(['filter_since', 'hours_kept']));
     const destCols = (db.prepare('PRAGMA table_info(net_destinations)').all() as Array<{ name: string }>).map((c) => c.name);

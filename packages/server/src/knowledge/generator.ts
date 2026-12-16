@@ -11,11 +11,15 @@ import { rm } from 'fs/promises';
 import { basename, dirname, join, relative, sep } from 'path';
 import type { Database } from '../db/database.js';
 import type { TimelineEvent } from '../events/types.js';
-import { ROOT_FOLDERS, STORE_CONFIG, deploymentConfig, renderIndexes, renderSession, type RenderedEntry } from './render.js';
-import { inStore, listSessions, storeSession, type SessionSummary, type StoreSettings } from './source.js';
+import { ROOT_FOLDERS, deploymentConfig } from './render.js';
+import { inStore, listSessions, renderStored, type SessionSummary, type StoreSettings } from './source.js';
+import { behindInScope, isBehind, prepareStore, type PrepareResult } from './prepare.js';
+import { withinFor, type KnowledgeScope } from './scope.js';
+import { applyCorrections, type ApplyResult } from './apply.js';
+import type { SilicaFact } from './silica-types.js';
 import {
-  MANIFEST, StoreError, ensureInside, entryFiles, folderState, readManifest, realExisting, removeStoreFile, within, writeAtomic,
-  writeIfChanged, writeIfDiffers,
+  MANIFEST, StoreError, ensureInside, entryFiles, folderState, manifestText, readManifest, realExisting, removeStoreFile, storeRoot,
+  within, writeAtomic, writeIfChanged, writeIfDiffers,
   type Manifest, type ManifestSession,
 } from './store-files.js';
 
@@ -68,6 +72,24 @@ export interface GeneratorDeps {
 
 export class StoreBusyError extends StoreError {}
 
+export interface ScopeInfo {
+  sessions: number;
+  turns: number;
+  /** Sessions in scope a question would refresh first. */
+  behind: number;
+  missing: number;
+  /** The most prefixes one lookup would carry. */
+  prefixes: number;
+  tooWide: boolean;
+}
+
+/** A query needs a store and there is none: Generate first. */
+export class NoStoreError extends StoreError {
+  constructor() {
+    super('Generate the store first (Settings → Extensions → Silica).');
+  }
+}
+
 const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
 
 const foreignFolder = (dir: string): StoreError =>
@@ -77,6 +99,9 @@ export class KnowledgeGenerator {
   private running: StoreProgress | null = null;
   /** Remove deletes thousands of files without blocking the event loop, and nothing else may start meanwhile. */
   private removing = false;
+  /** A query is writing the store (prepare or repair); queries take turns through `queryChain`. */
+  private preparing = false;
+  private queryChain: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
 
   constructor(private readonly deps: GeneratorDeps) {
@@ -116,7 +141,7 @@ export class KnowledgeGenerator {
     const moved = manifest.baseUrl !== this.deps.baseUrl();
     const changed = scoped.filter((s) => {
       const e = manifest.sessions[s.id];
-      return moved || !e || e.lastSeen !== s.lastSeen || e.events !== s.events || e.name !== s.name || e.host !== s.host;
+      return moved || e?.pending || isBehind(s, e);
     }).length;
     return changed + Object.keys(manifest.sessions).filter((id) => !ids.has(id)).length;
   }
@@ -182,12 +207,75 @@ export class KnowledgeGenerator {
     return { removed: true };
   }
 
-  /** An operation is running (Generate, Update or Remove). */
+  /**
+   * A query's first step (`prepare.ts`): the sessions in its scope that are new or behind get
+   * their snapshot rewritten and their new turns added; no existing concept is rewritten.
+   * Queries take turns, and none runs during Generate, Update or Remove.
+   */
+  prepare(scope: Pick<KnowledgeScope, 'sessions' | 'from' | 'to'>): Promise<PrepareResult> {
+    return this.forQuery((dir, manifest) =>
+      prepareStore(
+        { dir, manifest, sessions: listSessions(this.deps.db), settings: manifest.settings, eventsFor: this.deps.eventsFor, baseUrl: this.deps.baseUrl(), tick },
+        scope,
+      ),
+    );
+  }
+
+  /**
+   * What a scope holds in the store, for the scope bar and for refusing a question before it
+   * starts: sessions and turns in it, sessions a question would refresh, chosen sessions the store
+   * lacks, and the prefixes a lookup would carry. Reads the manifest and one grouped count.
+   */
+  scopeInfo(scope: KnowledgeScope): ScopeInfo {
+    const dir = this.folder();
+    const manifest = folderState(dir) === 'store' ? readManifest(dir) : null;
+    if (!manifest) throw new NoStoreError();
+    const p = withinFor(scope, manifest);
+    const { behind } = behindInScope(listSessions(this.deps.db), manifest, manifest.settings, scope);
+    return {
+      sessions: p.sessionCount,
+      turns: p.turnCount,
+      behind: behind.length,
+      missing: p.missing,
+      prefixes: Math.max(p.turns.length, p.sessions.length),
+      tooWide: p.tooWide,
+    };
+  }
+
+  /** A query's repair step (`apply.ts`): writes the corrections Silica returned, under the same turn-taking as prepare. */
+  repair(facts: SilicaFact[]): Promise<ApplyResult> {
+    return this.forQuery(async (dir, manifest) => {
+      const result = applyCorrections(dir, facts);
+      if (result.bytes !== 0) writeAtomic(join(dir, MANIFEST), manifestText({ ...manifest, bytes: manifest.bytes + result.bytes }));
+      return result;
+    });
+  }
+
+  /** Runs a query's write on the store, one query at a time and never during Generate, Update or Remove. */
+  private forQuery<T>(run: (dir: string, manifest: Manifest) => Promise<T>): Promise<T> {
+    const next = this.queryChain.then(async () => {
+      this.ensureIdle();
+      const dir = this.folder();
+      const manifest = folderState(dir) === 'store' ? readManifest(dir) : null;
+      if (!manifest) throw new NoStoreError();
+      this.preparing = true;
+      try {
+        return await run(dir, manifest);
+      } finally {
+        this.preparing = false;
+      }
+    });
+    this.queryChain = next.catch(() => undefined);
+    return next;
+  }
+
+  /** An operation is running (Generate, Update, Remove, or a query's prepare step). */
   get busy(): boolean {
-    return this.running !== null || this.removing;
+    return this.running !== null || this.removing || this.preparing;
   }
 
   private ensureIdle(): void {
+    if (this.preparing) throw new StoreBusyError('A question is bringing the store up to date; try again in a moment.');
     if (this.removing) throw new StoreBusyError('The store is being removed.');
     if (this.running) throw new StoreBusyError(`The store is being ${this.running.op === 'generate' ? 'generated' : 'updated'}.`);
   }
@@ -215,8 +303,7 @@ export class KnowledgeGenerator {
     report(0, scoped.length);
     for (let i = 0; i < scoped.length; i++) {
       const summary = scoped[i];
-      const { files, entry } = renderSession(storeSession(summary, this.deps.eventsFor(summary.id)), baseUrl);
-      yield { id: summary.id, files, entry: { ...entry, lastSeen: summary.lastSeen, events: summary.events, name: summary.name, host: summary.host } };
+      yield { id: summary.id, ...renderStored(summary, this.deps.eventsFor(summary.id), baseUrl) };
       report(i + 1, scoped.length);
       await tick();
     }
@@ -315,17 +402,8 @@ export class KnowledgeGenerator {
   }
 }
 
-/** The root index, the folder indexes and Silica's store policy. */
-function storeRoot(entries: RenderedEntry[]): Map<string, string> {
-  const files = renderIndexes(entries);
-  files.set('.silica/config.yaml', STORE_CONFIG);
-  return files;
-}
-
 const countKept = (sessions: Record<string, ManifestSession>): number =>
   Object.values(sessions).filter((e) => e.turns.length > 0).length;
-
-const manifestText = (m: Manifest): string => JSON.stringify(m, null, 1) + '\n';
 
 /**
  * Puts a finished temp folder where the store goes. Over an old store, the old one is moved aside

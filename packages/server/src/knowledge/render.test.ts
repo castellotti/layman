@@ -324,7 +324,7 @@ describe('the store\'s indexes', () => {
 describe('the deployment file', () => {
   it('names the store and Silica\'s state folder', () => {
     expect(deploymentConfig('store')).toMatchInlineSnapshot(`
-      "# Written by Layman. Start Silica with: silica mcp --http --config <this file>
+      "# Written by Layman. Start Silica with: silica mcp --http --max-output 2000000 --config <this file>
       stores:
         - { id: layman, path: "store" }
       state: state

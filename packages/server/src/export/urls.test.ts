@@ -16,6 +16,7 @@ const ROUTES: LaymanRoute[] = [
   { kind: 'highlight', highlightId: 'hl-1' },
   { kind: 'bookmark', bookmarkId: 'bm-1' },
   { kind: 'folder', folderId: 'fold-1' },
+  { kind: 'knowledge', queryId: 'q-1' },
 ];
 
 const OPTION_SETS: RouteOptions[] = [
@@ -79,6 +80,7 @@ describe('buildPath', () => {
     expect(buildPath({ kind: 'highlight', highlightId: 'a' })).toBe('/h/a');
     expect(buildPath({ kind: 'bookmark', bookmarkId: 'a' })).toBe('/b/a');
     expect(buildPath({ kind: 'folder', folderId: 'a' })).toBe('/f/a');
+    expect(buildPath({ kind: 'knowledge', queryId: 'a' })).toBe('/k/a');
   });
 
   it('omits falsy options rather than emitting empty parameters', () => {

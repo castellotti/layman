@@ -602,6 +602,16 @@ packages/server/src/knowledge/store-files.ts  the folder: manifest, ensureInside
 packages/server/src/knowledge/generator.ts    Generate / Update / Remove / status, one at a time, with progress
 packages/server/src/knowledge/silica.test.ts  the store checked by Silica itself (check-store, verify --all)
 packages/server/src/knowledge/routes.ts       /api/knowledge/status, /store/{generate,update,remove}; knowledge:store frames
+packages/server/src/knowledge/silica-client.ts the service: bare JSON-RPC over fetch (JSON or SSE replies), probe; the only fetch here
+packages/server/src/knowledge/silica-types.ts  what Layman reads of Silica's answers, copied from Silica's model.ts
+packages/server/src/knowledge/scope.ts        pure: a scope → `within` prefixes (turns and sessions apart), counts
+packages/server/src/knowledge/prepare.ts      a query's first step: snapshots of behind sessions, new turns added, no concept rewritten
+packages/server/src/knowledge/apply.ts        a query's repair step: Silica's corrected files, written only after strict checks
+packages/server/src/knowledge/prompts.ts      pure: the plan and answer prompts, lenient plan parsing, the 6,000/60,000 cut, citations
+packages/server/src/knowledge/pipeline.ts     runQuery: prepare, plan, lookup, repair, answer, each step reported as it runs
+packages/server/src/knowledge/pipeline.silica.test.ts   the pipeline against the real service (a stale concept found and corrected)
+packages/server/src/knowledge/queries.ts      kept questions: the knowledge_queries table (migration 8), at most 500, local only
+packages/web/src/lib/knowledge-types.ts        the scope, facts, steps and kept question (mirror of the server's)
 packages/web/src/lib/knowledge-format.ts       the status types (mirror), harness labels, the state line's wording
 packages/web/src/hooks/useKnowledgeStatus.ts   the status, refetched when an operation ends; the frames' own small store
 packages/web/src/components/controls/settings/SilicaSection.tsx   Settings → Extensions → Silica
@@ -657,6 +667,45 @@ Rules that must not be relaxed casually:
 - Silica's fact ids are `[a-z0-9-]+`: the session field `last_active` is the fact `last-active`.
   Silica warns of a repeated heading in any concept (it matters only to a section locus, which no
   Layman fact uses); recorded answers repeat headings, so that one warning is expected.
+- **A question never rewrites an existing concept** (`prepare.ts`): it rewrites the snapshots of the
+  sessions in scope that are behind and adds new turns (at most 200 sessions, newest first), because
+  finding a concept that no longer matches its source is Silica's work and what the tab shows. The
+  only concept writes a question makes are Silica's own corrections (`apply.ts`: an existing concept
+  file inside the store, through `ensureInside`, under 2 MB, starting with frontmatter; branch and pull
+  request steps ignored). Both run through `KnowledgeGenerator.prepare` / `repair`, one query at a time
+  and never during Generate, Update or Remove (`busy` covers them). A session a question refreshed is
+  marked `pending` in the manifest (its old concepts stay), so the status still counts it as behind
+  until Update; prepare uses the manifest's settings, not the current ones, so a settings change
+  takes effect at Update only. Silica writes recipe paths from the git repository's root when the
+  store folder is inside a work tree (`git rev-parse --show-prefix`), so `apply.ts` strips that
+  prefix (`gitPrefix`, found by looking for `.git` above the store, without running git).
+- **The session concepts get their own lookup** (`SESSION_FACTS`, 3), after the turns': their five small
+  field facts outrank turns whenever a session's name matches the question (title terms weigh three
+  times), and on a real store filled all 8 slots. A lookup is never sent with an empty `within` (that
+  is the whole store), and a service without `within` is refused (`TOO_OLD`), never searched unconfined.
+  Lookups run one at a time (Silica locks its state files); a query checks `within` with `tools/list`
+  (10 ms), never `silica_status`, which runs a store check (2 s on a real store).
+- **The service must run with `--max-output`** (`MAX_OUTPUT`, in the start command and the deployment
+  file's comment): Silica's default 32,000 characters dropped every fact of a lookup whose first turn was
+  long. A cut (`truncated.omitted.facts`) is reported in the lookup step.
+- **Kept questions are local** (`knowledge_queries`, migration 8): no sync trigger and no
+  `SYNC_ENTITIES` entry, like the network rollups, because a row says what one person asked. The
+  question is passed through the PII string filter (`filterText`, honouring `piiFilter`) before it is
+  kept or sent anywhere. A question left `running` by a restart is marked failed at startup; at most
+  2 run at once (429 beyond). Its progress is `knowledge:query` frames, at most one per 100 ms per
+  question, and always the last. `/k/<id>` is a kept question's address (`export/urls.ts`; the web
+  copy comes with the tab), and `/api/resolve` looks in `knowledge_queries` only while
+  `silica.enabled` (`TurnStore.resolveKnowledge`). The status's probe of the service is reused 10 s
+  (`?probe=1`, Settings' Test, asks again): `silica_status` runs a store check. Overlapping status
+  calls share one probe, each of its calls has 8 s (`PROBE_DEADLINE_MS`, not the lookup's 25 s), and
+  while an operation writes the store the last answer is kept: Settings polls status every 2 s then,
+  and probes used to pile up against the store being swapped. A kept question's saves are caught and
+  logged (the question still ends and sends its frames): its run is a detached chain, and a throw
+  there was an unhandled rejection, which ends the process.
+- The no-network test holds `knowledge/` to one `fetch`, in `silica-client.ts`, whose address is
+  `url()`, built in `server.ts` from `getConfig().silica.url` and nothing else.
+- The model is "configured" by `modelState` (`analysis/engine.ts`), the one rule; it plans and answers
+  through `AnalysisEngine.complete()`, which shares the providers, queue and concurrency limit.
 - `LAYMAN_SILICA_URL` / `LAYMAN_SILICA_TOKEN` are the lowest layer, and `saveConfig` leaves out
   a value equal to them (`withoutEnvSilica`), or the first save would pin it in `layman.json`.
 - `silica.token` rides `session:config` like the other secrets (`analysis.apiKey`,

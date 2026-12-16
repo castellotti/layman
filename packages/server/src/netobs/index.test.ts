@@ -330,8 +330,9 @@ describe('no-network guard (server netobs/)', () => {
     ...readdirSync(join(root, '..', 'glove')).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts')).map((f) => join('..', 'glove', f)),
     // The Styx feed reads the same records and must not look anything up either.
     ...readdirSync(join(root, '..', 'styx')).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts')).map((f) => join('..', 'styx', f)),
-    // The knowledge store is made from the same records. Its only outbound calls will be to the
-    // configured Silica service and, through the analysis engine, the model; none exists yet.
+    // The knowledge store is made from the same records. Its only outbound calls are to the
+    // configured Silica service (silica-client.ts, held to that below) and, through the analysis
+    // engine, the model.
     ...readdirSync(join(root, '..', 'knowledge')).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts')).map((f) => join('..', 'knowledge', f)),
   ];
   const banned: Array<[string, RegExp]> = [
@@ -349,5 +350,18 @@ describe('no-network guard (server netobs/)', () => {
   it.each(files)('%s makes no network call', (file) => {
     const src = readFileSync(join(root, file), 'utf8');
     for (const [what, re] of banned) expect(re.test(src), `${file}: ${what}`).toBe(false);
+  });
+
+  it("knowledge/: the only fetch is the Silica client's, and its address is silica.url", () => {
+    const knowledge = files.filter((f) => f.startsWith(join('..', 'knowledge')));
+    const fetching = knowledge.filter((f) => /\bfetch\b/.test(readFileSync(join(root, f), 'utf8')));
+    expect(fetching).toEqual([join('..', 'knowledge', 'silica-client.ts')]);
+    const client = readFileSync(join(root, '..', 'knowledge', 'silica-client.ts'), 'utf8');
+    // One request site, to the URL the connection gives (`url()`), and nothing else.
+    expect(client.match(/this\.fetchImpl\(/g)).toHaveLength(1);
+    expect(client).toMatch(/const url = this\.url\(\);[\s\S]*this\.fetchImpl\(url,/);
+    const server = readFileSync(join(root, '..', 'server.ts'), 'utf8');
+    const made = server.match(/new SilicaClient\([^\n]*/g) ?? [];
+    expect(made).toEqual([expect.stringContaining('url: getConfig().silica.url')]);
   });
 });

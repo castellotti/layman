@@ -18,6 +18,7 @@ import type {
 } from './types.js';
 import type { NetRange, NetServerMessage, RulesOp } from './netobs-types.js';
 import type { StoreOp, StoreProgress, StoreResult } from './knowledge-format.js';
+import type { KnowledgeQuery } from './knowledge-types.js';
 
 /** Mirrors `KnowledgeStoreMessage` in packages/server/src/knowledge/routes.ts. */
 export interface KnowledgeStoreMessage {
@@ -26,6 +27,12 @@ export interface KnowledgeStoreMessage {
   op?: StoreOp;
   result?: StoreResult;
   error?: string;
+}
+
+/** Mirrors `KnowledgeQueryMessage` in packages/server/src/knowledge/routes.ts. */
+export interface KnowledgeQueryMessage {
+  type: 'knowledge:query';
+  query: KnowledgeQuery;
 }
 
 export interface SessionInfo {
@@ -81,6 +88,8 @@ export type ServerMessage =
   | { type: 'stream:end'; sessionId: string }
   /** The knowledge store's Generate / Update progress, then its end (a result or an error); also sent after Remove. */
   | KnowledgeStoreMessage
+  /** A question as it runs (at most every 100 ms) and when it ends. */
+  | KnowledgeQueryMessage
   | { type: 'sync:status'; status: SyncStatus }
   | { type: 'sync:hosts'; hosts: HostStats[] }
   // Network views of glove sessions: list on connect, the rest per subscription.

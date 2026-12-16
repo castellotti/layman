@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { randomBytes } from 'crypto';
-import type { RenderedEntry } from './render.js';
+import { STORE_CONFIG, renderIndexes, type RenderedEntry } from './render.js';
 import type { StoreSettings } from './source.js';
 
 /** Layman's bookkeeping: a dot-folder Silica never reads. Its presence is what makes a folder a Layman store. */
@@ -20,6 +20,11 @@ export interface ManifestSession extends RenderedEntry {
   /** Its name and origin host's name when it was rendered: both are written into its files, and neither moves `last_seen`. */
   name: string;
   host: string;
+  /**
+   * A question brought its snapshot and new turns up to date but left its existing concepts alone
+   * (`prepare.ts`): the store is not canonical for it until Update, which writes entries without it.
+   */
+  pending?: true;
 }
 
 export interface Manifest {
@@ -136,3 +141,12 @@ export function entryFiles(e: RenderedEntry): string[] {
   }
   return files;
 }
+
+/** The root index, the folder indexes and Silica's store policy, from the manifest's entries. */
+export function storeRoot(entries: RenderedEntry[]): Map<string, string> {
+  const files = renderIndexes(entries);
+  files.set('.silica/config.yaml', STORE_CONFIG);
+  return files;
+}
+
+export const manifestText = (m: Manifest): string => JSON.stringify(m, null, 1) + '\n';

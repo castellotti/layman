@@ -1,4 +1,4 @@
-import type { KnowledgeStoreMessage } from '../knowledge/routes.js';
+import type { KnowledgeMessage } from '../knowledge/routes.js';
 // Re-exports of shared types
 export type { TimelineEvent, EventType, EventData, EventSummary } from '../events/types.js';
 export type { SessionInfo } from '../events/store.js';
@@ -110,8 +110,9 @@ export type ServerMessage =
   | { type: 'drift:update'; sessionId: string; state: DriftState }
   | { type: 'stream:update'; sessionId: string; stream: LiveStream }
   | { type: 'stream:end'; sessionId: string }
-  /** Generate / Update progress (at most every 250 ms), then their end with a result or an error; also sent after Remove. */
-  | KnowledgeStoreMessage
+  /** knowledge:store: Generate / Update progress (at most every 250 ms), then their end with a result or an error; also sent after Remove.
+   *  knowledge:query: a question as it runs (at most every 100 ms) and when it ends. */
+  | KnowledgeMessage
   | { type: 'sync:status'; status: SyncStatus }
   | { type: 'sync:hosts'; hosts: HostStats[] }
   // Network views of glove sessions (netobs/): list on connect, the rest per subscription.

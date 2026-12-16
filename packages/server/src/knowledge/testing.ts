@@ -1,12 +1,13 @@
 /** Test helpers: a recorded database and a generator over it, in a temp folder. Not used by the server. */
 import BetterSqlite3 from 'better-sqlite3';
-import { mkdtempSync } from 'fs';
+import { mkdtempSync, readFileSync, readdirSync, statSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { join, relative } from 'path';
 import { applyMigrations, type Database } from '../db/database.js';
 import { BookmarkStore } from '../db/bookmarks.js';
 import { KnowledgeGenerator } from './generator.js';
 import type { StoreSettings } from './source.js';
+import { MANIFEST } from './store-files.js';
 
 export const LOCAL = 'host-local';
 export const REMOTE = 'host-remote';
@@ -64,4 +65,19 @@ export function makeGenerator(db: Database, settings: Partial<StoreSettings> = {
     now: () => T0 + 86_400_000,
   });
   return { root, dir: where.storeDir, generator, settings: current, where };
+}
+
+/** Every file under a folder, path → text, without the manifest (the one file that holds times). */
+export function storeTree(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (d: string) => {
+    for (const name of readdirSync(d).sort()) {
+      const p = join(d, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else out[relative(dir, p)] = readFileSync(p, 'utf8');
+    }
+  };
+  walk(dir);
+  delete out[MANIFEST];
+  return out;
 }
