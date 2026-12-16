@@ -132,12 +132,21 @@ export class QueryStore {
       .map((r) => r.id);
   }
 
-  /** Newest first, without the trace; `before` is an `askedAt` to page from. */
-  list(limit: number, before: number | null): KnowledgeQuerySummary[] {
-    const rows = (before === null
-      ? this.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM knowledge_queries ORDER BY asked_at DESC, id DESC LIMIT ?`).all(limit)
-      : this.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM knowledge_queries WHERE asked_at < ? ORDER BY asked_at DESC, id DESC LIMIT ?`).all(before, limit)) as Row[];
-    return rows.map(summaryOf);
+  /**
+   * Newest first, without the trace. `before` is the id of the last question of the page before
+   * (`null` for the first page; `undefined` back when no question has that id). The cursor is the
+   * (time, id) pair, the order's own, so questions asked in the same millisecond are not skipped.
+   */
+  list(limit: number, before: string | null): KnowledgeQuerySummary[] | undefined {
+    if (before === null) {
+      return (this.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM knowledge_queries ORDER BY asked_at DESC, id DESC LIMIT ?`).all(limit) as Row[]).map(summaryOf);
+    }
+    const from = this.db.prepare('SELECT asked_at FROM knowledge_queries WHERE id = ?').get(before) as { asked_at: number } | undefined;
+    if (!from) return undefined;
+    return (this.db.prepare(
+      `SELECT ${SUMMARY_COLUMNS} FROM knowledge_queries WHERE asked_at < @at OR (asked_at = @at AND id < @id)
+       ORDER BY asked_at DESC, id DESC LIMIT @limit`,
+    ).all({ at: from.asked_at, id: before, limit }) as Row[]).map(summaryOf);
   }
 
   delete(id: string): boolean {

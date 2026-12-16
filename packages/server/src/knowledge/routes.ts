@@ -97,13 +97,25 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     throw err;
   };
 
+  // One probe at a time per URL: status is polled every 2 s while the store is built, and each poll
+  // that found the cache stale would otherwise start another whole-store check of its own. While an
+  // operation is writing the store the last answer is kept (unless asked for), since checking a store
+  // that is being swapped says nothing.
   let probed: { at: number; url: string; value: SilicaProbe } | null = null;
-  const probe = async (force: boolean): Promise<SilicaProbe> => {
+  let probing: { url: string; promise: Promise<SilicaProbe> } | null = null;
+  const probe = (force: boolean): Promise<SilicaProbe> => {
     const url = deps.silica.url();
-    if (!force && probed && probed.url === url && now() - probed.at < PROBE_MS) return probed.value;
-    const value = await deps.silica.probe();
-    probed = { at: now(), url, value };
-    return value;
+    const fresh = probed?.url === url && (now() - probed.at < PROBE_MS || deps.generator.busy);
+    if (!force && probed && fresh) return Promise.resolve(probed.value);
+    if (probing?.url === url) return probing.promise;
+    const promise = deps.silica.probe().then((value) => {
+      probed = { at: now(), url, value };
+      return value;
+    }).finally(() => {
+      if (probing?.promise === promise) probing = null;
+    });
+    probing = { url, promise };
+    return promise;
   };
 
   fastify.get<{ Querystring: { probe?: string } }>('/api/knowledge/status', async (request, reply) => {
@@ -220,28 +232,40 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     deps.queries.create(record);
     running.add(record.id);
     send(record, false);
+    // A failed save (a busy or full disk) must neither crash the server from this detached chain nor
+    // stop the frames: the question is still reported, it is only not kept.
+    const keep = (query: KnowledgeQuery) => {
+      try {
+        deps.queries.save(query);
+      } catch (err) {
+        fastify.log.error({ err, id: query.id }, 'knowledge: could not keep a question');
+      }
+    };
     const end = (query: KnowledgeQuery) => {
       running.delete(query.id);
-      deps.queries.save(query);
+      keep(query);
       send(query, true);
     };
-    runQuery(question, scope, deps.pipeline(), (outcome) => {
-      const query = { ...base, ...outcome };
-      deps.queries.save(query);
-      send(query, false);
-    }).then(
-      (outcome) => end({ ...base, ...outcome }),
-      (err: unknown) => end({ ...base, ...emptyOutcome(), status: 'failed', error: (err as Error).message || String(err) }),
-    );
+    Promise.resolve()
+      .then(() => runQuery(question, scope, deps.pipeline(), (outcome) => {
+        const query = { ...base, ...outcome };
+        keep(query);
+        send(query, false);
+      }))
+      .then(
+        (outcome) => end({ ...base, ...outcome }),
+        (err: unknown) => end({ ...base, ...emptyOutcome(), status: 'failed', error: (err as Error).message || String(err) }),
+      )
+      .catch((err: unknown) => fastify.log.error({ err }, 'knowledge: a question did not end cleanly'));
     return reply.code(202).send({ id: record.id });
   });
 
   fastify.get<{ Querystring: { limit?: string; before?: string } }>('/api/knowledge/queries', async (request, reply) => {
     if (!deps.enabled()) return off(reply);
     const limit = Math.min(Math.max(Number.parseInt(request.query.limit ?? '50', 10) || 50, 1), 500);
-    const before = request.query.before !== undefined ? Number(request.query.before) : null;
-    if (before !== null && !Number.isFinite(before)) return reply.code(400).send({ error: 'before must be a time in ms.' });
-    return { queries: deps.queries.list(limit, before) };
+    const queries = deps.queries.list(limit, request.query.before ?? null);
+    if (!queries) return reply.code(404).send({ error: 'before must be the id of a kept question.' });
+    return { queries };
   });
 
   fastify.get<{ Params: { id: string } }>('/api/knowledge/queries/:id', async (request, reply) => {
@@ -254,15 +278,19 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
 
   fastify.delete<{ Params: { id: string } }>('/api/knowledge/queries/:id', async (request, reply) => {
     if (!deps.enabled()) return off(reply);
-    if (running.has(request.params.id)) return reply.code(409).send({ error: 'The question is still running.' });
-    if (!deps.queries.delete(request.params.id)) return reply.code(404).send({ error: 'No such question.' });
+    // By id or prefix, as GET is: a client deletes by the address it read.
+    const found = deps.queries.find(request.params.id);
+    if (!found) return reply.code(404).send({ error: 'No such question.' });
+    if ('ambiguous' in found) return reply.code(409).send({ error: 'Ambiguous id prefix', candidates: found.ambiguous });
+    if (running.has(found.id)) return reply.code(409).send({ error: 'The question is still running.' });
+    if (!deps.queries.delete(found.id)) return reply.code(404).send({ error: 'No such question.' });
     return { deleted: 1 };
   });
 
   fastify.delete('/api/knowledge/queries', async (_request, reply) => {
     if (!deps.enabled()) return off(reply);
     // Running questions stay: they would be written again by their next step.
-    const ids = deps.queries.list(500, null).filter((q) => !running.has(q.id)).map((q) => q.id);
+    const ids = (deps.queries.list(500, null) ?? []).filter((q) => !running.has(q.id)).map((q) => q.id);
     for (const id of ids) deps.queries.delete(id);
     return { deleted: ids.length };
   });

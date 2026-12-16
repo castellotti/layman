@@ -21,7 +21,11 @@ function setup(enabled = true) {
   const all: KnowledgeMessage[] = [];
   const frames: KnowledgeStoreMessage[] = [];
   const queryFrames: KnowledgeQueryMessage[] = [];
-  const state = { enabled, now: 1_000_000, probes: 0, probe: { reachable: true, within: true, layman: true, error: null } as SilicaProbe };
+  const state = {
+    enabled, now: 1_000_000, probes: 0, probe: { reachable: true, within: true, layman: true, error: null } as SilicaProbe,
+    /** The probe waits on this when set. */
+    probeUntil: null as Promise<void> | null,
+  };
   /** Lookups wait on this when set, so a test can hold questions running. */
   const hold: { until: Promise<void> | null } = { until: null };
   const queries = new QueryStore(db);
@@ -41,6 +45,7 @@ function setup(enabled = true) {
       url: () => 'http://127.0.0.1:8787/mcp',
       probe: async () => {
         state.probes++;
+        if (state.probeUntil) await state.probeUntil;
         return state.probe;
       },
     },
@@ -188,6 +193,25 @@ describe('the Silica probe in the status', () => {
     await status();
     expect(state.probes).toBe(3);
   });
+
+  it('is asked once for status calls that overlap, and kept while the store is being written', async () => {
+    const { state, generator } = setup();
+    let release = () => {};
+    state.probeUntil = new Promise((r) => { release = r; });
+    const status = () => app.inject({ method: 'GET', url: '/api/knowledge/status' });
+    const waiting = [status(), status(), status()];
+    await new Promise((r) => setTimeout(r, 10));
+    release();
+    await Promise.all(waiting);
+    expect(state.probes).toBe(1);
+    state.probeUntil = null;
+    state.now += 10_001;
+    void app.inject({ method: 'POST', url: '/api/knowledge/store/generate' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(generator.busy).toBe(true);
+    await status();
+    expect(state.probes).toBe(1);
+  });
 });
 
 describe('scope', () => {
@@ -247,8 +271,10 @@ describe('questions', () => {
     const list = (await app.inject({ method: 'GET', url: '/api/knowledge/queries' })).json().queries;
     expect(list.map((q: { question: string }) => q.question)).toEqual(['Second?', 'First?']);
     expect(list[0].steps).toBeUndefined();
-    expect((await app.inject({ method: 'GET', url: `/api/knowledge/queries?before=${state.now}` })).json().queries).toHaveLength(1);
-    expect((await app.inject({ method: 'DELETE', url: `/api/knowledge/queries/${first}` })).json()).toEqual({ deleted: 1 });
+    expect((await app.inject({ method: 'GET', url: `/api/knowledge/queries?before=${second}` })).json().queries.map((q: { id: string }) => q.id)).toEqual([first]);
+    expect((await app.inject({ method: 'GET', url: '/api/knowledge/queries?before=nope' })).statusCode).toBe(404);
+    // Deleted by a prefix, as it is read.
+    expect((await app.inject({ method: 'DELETE', url: `/api/knowledge/queries/${first.slice(0, 8)}` })).json()).toEqual({ deleted: 1 });
     expect((await app.inject({ method: 'DELETE', url: `/api/knowledge/queries/${first}` })).statusCode).toBe(404);
     expect((await app.inject({ method: 'DELETE', url: '/api/knowledge/queries' })).json()).toEqual({ deleted: 1 });
     expect((await app.inject({ method: 'GET', url: '/api/knowledge/queries' })).json().queries).toEqual([]);
@@ -271,7 +297,38 @@ describe('questions', () => {
   });
 });
 
+describe('a question whose record cannot be kept', () => {
+  it('still ends, with its frames, and the server goes on', async () => {
+    const { generated, ask, answered, queries } = setup();
+    await generated();
+    const id = (await ask('First?')).json().id;
+    await answered(id);
+    const save = queries.save.bind(queries);
+    // The first write (create) goes through; every later one fails, as a disk that fills mid-run.
+    let writes = 0;
+    queries.save = (q) => { if (writes++ > 0) throw new Error('SQLITE_FULL'); save(q); };
+    const next = (await ask('Second?')).json().id;
+    expect((await answered(next)).status).toBe('done');
+    queries.save = save;
+    expect((await app.inject({ method: 'GET', url: '/api/knowledge/status' })).statusCode).toBe(200);
+  });
+});
+
 describe('kept questions', () => {
+  it('pages by the last id, without skipping questions asked in the same millisecond', () => {
+    const store = new QueryStore(makeDb());
+    const q = (id: string, askedAt: number) => ({
+      id, askedAt, question: id, scope: { sessions: null, from: null, to: null, interim: false, tools: false },
+      status: 'done' as const, answer: null, model: null, tokens: null, latencyMs: null, steps: [], facts: [], queries: [], coverage: null, left: 0, missing: 0, error: null,
+    });
+    for (const [id, at] of [['a-0000001', 1], ['b-0000002', 2], ['c-0000003', 2], ['d-0000004', 3]] as const) store.create(q(id, at));
+    const ids = (before: string | null) => store.list(2, before)?.map((r) => r.id);
+    expect(ids(null)).toEqual(['d-0000004', 'c-0000003']);
+    expect(ids('c-0000003')).toEqual(['b-0000002', 'a-0000001']);
+    expect(ids('a-0000001')).toEqual([]);
+    expect(store.list(2, 'z-gone')).toBeUndefined();
+  });
+
   it('keeps at most 500, and marks those a restart cut short as failed', () => {
     const db = makeDb();
     const store = new QueryStore(db);

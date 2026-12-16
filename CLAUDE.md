@@ -696,7 +696,12 @@ Rules that must not be relaxed casually:
   question, and always the last. `/k/<id>` is a kept question's address (`export/urls.ts`; the web
   copy comes with the tab), and `/api/resolve` looks in `knowledge_queries` only while
   `silica.enabled` (`TurnStore.resolveKnowledge`). The status's probe of the service is reused 10 s
-  (`?probe=1`, Settings' Test, asks again): `silica_status` runs a store check.
+  (`?probe=1`, Settings' Test, asks again): `silica_status` runs a store check. Overlapping status
+  calls share one probe, each of its calls has 8 s (`PROBE_DEADLINE_MS`, not the lookup's 25 s), and
+  while an operation writes the store the last answer is kept: Settings polls status every 2 s then,
+  and probes used to pile up against the store being swapped. A kept question's saves are caught and
+  logged (the question still ends and sends its frames): its run is a detached chain, and a throw
+  there was an unhandled rejection, which ends the process.
 - The no-network test holds `knowledge/` to one `fetch`, in `silica-client.ts`, whose address is
   `url()`, built in `server.ts` from `getConfig().silica.url` and nothing else.
 - The model is "configured" by `modelState` (`analysis/engine.ts`), the one rule; it plans and answers

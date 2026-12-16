@@ -255,7 +255,7 @@ answer is checked against what the assistant said, which may have been wrong. Si
 
 Every question is kept, with its scope, steps, facts and answer, in Layman's database (the
 `knowledge_queries` table), at most 500, the oldest going first. They are **local**: never synced to
-another host, as they say what one person asked. Each has an address, `/k/<id>`, and can be deleted. A
+another host, as they say what one person asked. Each has an address, `/k/<id>`, which `/api/resolve` knows (the browser opens it once the Knowledge tab is there), and can be deleted. A
 question that was running when Layman stopped is marked failed at the next start.
 
 ### What is sent where
@@ -272,11 +272,11 @@ All under `/api/knowledge/`, all 404 while the extension is off.
 
 | Route | |
 |---|---|
-| `GET /status` | The store, the Silica service (`silica: { url, reachable, within, layman, error, start }`, reused for 10 s; `?probe=1` asks again), the model, the harnesses |
+| `GET /status` | The store, the Silica service (`silica: { url, reachable, within, layman, error, start }`, reused for 10 s and while the store is being written; `?probe=1` asks again), the model, the harnesses |
 | `POST /store/generate`, `/store/update`, `/store/remove` | The store's operations; progress as `knowledge:store` frames |
 | `POST /scope` | Body: a scope. Answers `{ sessions, turns, behind, missing, prefixes, tooWide }` |
 | `POST /queries` | Body: `{ question, scope }`. Answers `202 { id }` and runs in the background; 400 for an empty question or a scope too wide, 409 with no store, 429 with 2 already running |
-| `GET /queries?limit=&before=` | Kept questions, newest first, without their steps and facts |
+| `GET /queries?limit=&before=<id>` | Kept questions, newest first, without their steps and facts; `before` is the last id of the page before |
 | `GET /queries/:id` | One, whole; an unambiguous id prefix of 8 or more characters works |
 | `DELETE /queries/:id`, `DELETE /queries` | Delete one, or all that are not running |
 

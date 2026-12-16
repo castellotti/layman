@@ -8,6 +8,9 @@ import { resolveEndpoint } from '../analysis/providers/openai-compat.js';
 import { MAX_OUTPUT } from './render.js';
 import type { SilicaLookup, SilicaStatus } from './silica-types.js';
 
+/** Each of the probe's two calls. */
+export const PROBE_DEADLINE_MS = 8_000;
+
 /** Silica's own deadline is 20 s; this leaves it room to answer that it ran out. */
 export const DEFAULT_DEADLINE_MS = 25_000;
 
@@ -117,8 +120,8 @@ export class SilicaClient {
   }
 
   /** The service's tools, with their input schemas. */
-  async tools(): Promise<SilicaTool[]> {
-    const result = await this.rpc('tools/list', {});
+  async tools(deadlineMs?: number): Promise<SilicaTool[]> {
+    const result = await this.rpc('tools/list', {}, deadlineMs);
     return Array.isArray(result.tools) ? result.tools : [];
   }
 
@@ -126,13 +129,17 @@ export class SilicaClient {
     return this.call<SilicaLookup>('silica_lookup', { ...args, store: STORE_ID }, { deadlineMs });
   }
 
-  /** Whether the service is there, new enough for scoped search, and serving Layman's store. */
+  /**
+   * Whether the service is there, new enough for scoped search, and serving Layman's store. Each call
+   * gets `PROBE_DEADLINE_MS`, not the lookup's 25 s: Settings waits on it, and `silica_status` (a
+   * whole-store check) takes about 2 s on a real store, so a service slower than that is reported.
+   */
   async probe(): Promise<SilicaProbe> {
     try {
-      const tools = await this.tools();
+      const tools = await this.tools(PROBE_DEADLINE_MS);
       const lookup = tools.find((t) => t.name === 'silica_lookup');
       const within = takesWithin(tools);
-      const status = await this.call<SilicaStatus>('silica_status', {});
+      const status = await this.call<SilicaStatus>('silica_status', {}, { deadlineMs: PROBE_DEADLINE_MS });
       const store = status.stores?.find((s) => s.id === STORE_ID);
       const layman = store?.state === 'available';
       const error = !lookup
