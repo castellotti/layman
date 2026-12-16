@@ -19,6 +19,11 @@ export function styxTabVisible(config: LaymanConfig | null | undefined, key: Sty
   return s.tabs?.[key] !== false;
 }
 
+/** Knowledge (Silica) is one tab, listed while the extension is on. */
+export function knowledgeTabVisible(config: LaymanConfig | null | undefined): boolean {
+  return config?.silica?.enabled === true;
+}
+
 /** The tab's own switch only: whether glove and its network views are on is the caller's. */
 export function netTabVisible(config: LaymanConfig | null | undefined, key: NetTabKey): boolean {
   return config?.glove?.network?.tabs?.[key] !== false;

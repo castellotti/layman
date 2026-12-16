@@ -5,13 +5,13 @@
 import type { ViewMode } from '../stores/sessionStore.js';
 import type { LaymanConfig } from './types.js';
 import { NET_TABS } from '../components/network/tabs.js';
-import { netTabVisible, styxTabVisible, type StyxTabKey } from './tab-visibility.js';
+import { knowledgeTabVisible, netTabVisible, styxTabVisible, type StyxTabKey } from './tab-visibility.js';
 
 export interface HeaderTab {
   key: ViewMode | 'dashboard' | 'stream';
   label: string;
   shortcut?: string;
-  group: 'live' | 'network' | 'matrix' | 'gibson' | 'archive';
+  group: 'live' | 'network' | 'matrix' | 'gibson' | 'knowledge' | 'archive';
 }
 
 export function headerTabs(opts: { showNetwork: boolean; config: LaymanConfig | null }): HeaderTab[] {
@@ -36,6 +36,7 @@ export function headerTabs(opts: { showNetwork: boolean; config: LaymanConfig | 
     { key: 'gibson3d', label: 'Gibson 3D', group: 'gibson' },
   ];
   for (const t of styx) if (styxTabVisible(opts.config, t.key as StyxTabKey)) tabs.push(t);
+  if (knowledgeTabVisible(opts.config)) tabs.push({ key: 'knowledge', label: 'Knowledge', shortcut: 'K', group: 'knowledge' });
   return tabs;
 }
 

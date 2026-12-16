@@ -9,6 +9,7 @@ const NetworkView = lazy(() => import('./components/network/NetworkView.js'));
 // Styx's Matrix tabs: one lazy chunk, fetched only when opened.
 const MatrixView = lazy(() => import('./components/matrix/MatrixView.js'));
 const GibsonView = lazy(() => import('./components/gibson/GibsonView.js'));
+const KnowledgeView = lazy(() => import('./components/knowledge/KnowledgeView.js'));
 import { InvestigationPanel } from './components/layout/InvestigationPanel.js';
 import { SetupBanner } from './components/layout/SetupBanner.js';
 import { SetupWizard } from './components/wizard/SetupWizard.js';
@@ -317,6 +318,17 @@ export function App() {
       <AppShell onSend={send} onInstall={handleSetupInstall}>
         <Suspense fallback={<div className="flex items-center justify-center h-full text-text-faint text-xs">Loading...</div>}>
           <GibsonView mode={viewMode as 'gibson' | 'gibson2d' | 'gibson3d'} />
+        </Suspense>
+      </AppShell>
+    );
+  }
+
+  // Knowledge (Silica) takes over the content area too.
+  if (viewMode === 'knowledge') {
+    return (
+      <AppShell onSend={send} onInstall={handleSetupInstall}>
+        <Suspense fallback={<div className="flex items-center justify-center h-full text-text-faint text-xs">Loading...</div>}>
+          <KnowledgeView />
         </Suspense>
       </AppShell>
     );

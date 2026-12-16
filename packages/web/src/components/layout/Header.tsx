@@ -20,7 +20,7 @@ function getSessionName(cwd: string, sessionId: string, agentType?: string, show
 }
 
 const GROUP_LABEL: Record<HeaderTab['group'], string | undefined> = {
-  live: undefined, network: 'Network', matrix: 'Matrix', gibson: 'Gibson', archive: undefined,
+  live: undefined, network: 'Network', matrix: 'Matrix', gibson: 'Gibson', knowledge: undefined, archive: undefined,
 };
 
 const SIGNAL_DOT: Record<Exclude<NetTabSignal, null>, { color: string; title: string }> = {
@@ -167,6 +167,7 @@ export function Header() {
         case 'm': if (hasTab('map')) setViewMode('map'); break;
         case 'o': if (hasTab('topology')) setViewMode('topology'); break;
         case 't': if (hasTab('trace')) setViewMode('trace'); break;
+        case 'k': if (hasTab('knowledge')) setViewMode('knowledge'); break;
         case 'escape':
           if (returnToDashboard) {
             returnFromDashboardDrilldown();

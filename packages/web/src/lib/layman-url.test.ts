@@ -16,6 +16,7 @@ const ROUTES: LaymanRoute[] = [
   { kind: 'highlight', highlightId: 'hl-1' },
   { kind: 'bookmark', bookmarkId: 'bm-1' },
   { kind: 'folder', folderId: 'fold-1' },
+  { kind: 'knowledge', queryId: 'q-1' },
 ];
 
 const OPTION_SETS: RouteOptions[] = [
@@ -28,6 +29,8 @@ const OPTION_SETS: RouteOptions[] = [
   { view: 'gibson' },
   { view: 'gibson2d' },
   { view: 'gibson3d' },
+  { view: 'knowledge' },
+  { view: 'knowledge', range: { from: Date.parse('2026-11-02T00:00:00.000Z'), to: Date.parse('2026-11-09T00:00:00.000Z') } },
   { play: true },
   { t: 1712345678901 },
   { view: 'prompts', play: true, t: 42 },
@@ -79,6 +82,7 @@ describe('buildPath', () => {
     expect(buildPath({ kind: 'highlight', highlightId: 'a' })).toBe('/h/a');
     expect(buildPath({ kind: 'bookmark', bookmarkId: 'a' })).toBe('/b/a');
     expect(buildPath({ kind: 'folder', folderId: 'a' })).toBe('/f/a');
+    expect(buildPath({ kind: 'knowledge', queryId: 'a' })).toBe('/k/a');
   });
 
   it('omits falsy options rather than emitting empty parameters', () => {

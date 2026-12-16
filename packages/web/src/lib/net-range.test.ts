@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatRange, formatSpan, formatStamp, rangeGaps, rangeHourly, rangeLead, rangeTitle } from './net-range.js';
+import { formatRange, formatSpan, formatStamp, rangeGaps, rangeHourly, rangeLead, rangePickerTabs, rangeTitle } from './net-range.js';
 
 // Local-time output depends on the machine's zone, so times are built from local parts.
 const at = (month: number, day: number, h: number, m: number, s: number) => new Date(2026, month, day, h, m, s).getTime();
@@ -55,5 +55,14 @@ describe('net-range', () => {
       .toEqual(['Layman kept nothing before Oct 18 00:00:00: traffic before that is not counted.']);
     // The range starts before the session: the hours reaching back to the session's start is enough.
     expect(rangeGaps({ ...base, sessionFrom: at(9, 18, 0, 20, 0), hourly: { from: at(9, 18, 0, 0, 0), to: at(9, 19, 1, 0, 0) } })).toEqual([]);
+  });
+});
+
+describe('rangePickerTabs', () => {
+  it('a glove session: runs, the calendar and the timeline, opening on runs (as before)', () => {
+    expect(rangePickerTabs(false).map((t) => t.key)).toEqual(['segments', 'calendar', 'timeline']);
+  });
+  it('no glove session: the Calendar alone', () => {
+    expect(rangePickerTabs(true)).toEqual([{ key: 'calendar', label: 'Calendar' }]);
   });
 });

@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { isEmptyScope, rangeWords, scopeKey, scopeOf, scopeWords, sessionsWords, type KnowledgeSelection } from './knowledge-scope.js';
+
+const sel = (over: Partial<KnowledgeSelection> = {}): KnowledgeSelection => ({
+  activeSessionId: null, awaitingGlove: null, knowledgeSessions: null, knowledgeRange: null, knowledgeInterim: false, knowledgeTools: false, ...over,
+});
+const T = (iso: string) => Date.parse(iso);
+const NOW = T('2026-12-16T12:00:00Z');
+const names: Record<string, string> = { a: 'Garden notes', b: 'Recipes' };
+const name = (id: string) => names[id] ?? id;
+
+describe('scopeOf', () => {
+  it('follows the header: all sessions, or the one chosen', () => {
+    expect(scopeOf(sel())).toEqual({ sessions: null, from: null, to: null, interim: false, tools: false });
+    expect(scopeOf(sel({ activeSessionId: 'a' })).sessions).toEqual(['a']);
+  });
+  it('several chosen in the tab win over the header there', () => {
+    expect(scopeOf(sel({ activeSessionId: 'a', knowledgeSessions: ['b', 'c'] })).sessions).toEqual(['b', 'c']);
+  });
+  it('an awaited glove is an empty scope, never every session', () => {
+    const s = scopeOf(sel({ awaitingGlove: 'pi-x-abc123' }));
+    expect(s.sessions).toEqual([]);
+    expect(isEmptyScope(s)).toBe(true);
+    expect(isEmptyScope(scopeOf(sel()))).toBe(false);
+  });
+  it('carries the range and the switches', () => {
+    expect(scopeOf(sel({ knowledgeRange: { from: 10, to: null }, knowledgeInterim: true, knowledgeTools: true })))
+      .toEqual({ sessions: null, from: 10, to: null, interim: true, tools: true });
+  });
+  it('keys equal scopes alike', () => {
+    expect(scopeKey(scopeOf(sel({ activeSessionId: 'a' })))).toBe(scopeKey(scopeOf(sel({ knowledgeSessions: ['a'] }))));
+    expect(scopeKey(scopeOf(sel()))).not.toBe(scopeKey(scopeOf(sel({ knowledgeTools: true }))));
+  });
+});
+
+describe('scope in words', () => {
+  it('names the sessions', () => {
+    expect(sessionsWords(null, name)).toBe('All sessions');
+    expect(sessionsWords(['a'], name)).toBe('Garden notes');
+    expect(sessionsWords(['a', 'b', 'c'], name)).toBe('3 sessions');
+    expect(sessionsWords([], name)).toBe('No sessions');
+  });
+  it('says whole days as days, the end being the next midnight', () => {
+    expect(rangeWords({ from: T('2026-11-02T00:00:00Z'), to: T('2026-11-09T00:00:00Z') }, 'UTC', NOW)).toBe('2 Nov to 8 Nov');
+    expect(rangeWords({ from: T('2026-11-02T00:00:00Z'), to: T('2026-11-03T00:00:00Z') }, 'UTC', NOW)).toBe('2 Nov');
+  });
+  it('gives times otherwise, an open end as since, and the year when it is not this one', () => {
+    expect(rangeWords({ from: T('2026-11-02T14:02:00Z'), to: T('2026-11-09T08:00:00Z') }, 'UTC', NOW)).toBe('2 Nov 14:02 to 9 Nov 08:00');
+    expect(rangeWords({ from: T('2026-11-02T00:00:00Z'), to: null }, 'UTC', NOW)).toBe('since 2 Nov');
+    expect(rangeWords({ from: T('2025-11-02T09:30:00Z'), to: null }, 'UTC', NOW)).toBe('since 2 Nov 2025 09:30');
+    expect(rangeWords(null, 'UTC', NOW)).toBe('all time');
+  });
+  it('puts it together in one line', () => {
+    expect(scopeWords({ sessions: null, from: null, to: null, interim: false, tools: false }, name, 'UTC', NOW)).toBe('All sessions · all time');
+    expect(scopeWords({ sessions: ['a'], from: T('2026-11-02T00:00:00Z'), to: T('2026-11-09T00:00:00Z'), interim: true, tools: false }, name, 'UTC', NOW))
+      .toBe('Garden notes · 2 Nov to 8 Nov · with messages');
+    expect(scopeWords({ sessions: ['a', 'b'], from: null, to: null, interim: true, tools: true }, name, 'UTC', NOW))
+      .toBe('2 sessions · all time · with messages and tool names');
+  });
+});

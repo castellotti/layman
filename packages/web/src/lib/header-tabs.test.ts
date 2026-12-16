@@ -25,6 +25,17 @@ describe('headerTabs', () => {
   it('tolerates a null config', () => {
     expect(headerTabs({ showNetwork: false, config: null })).toHaveLength(6);
   });
+  it('adds Knowledge last, and only with Silica on; ←/→ reach it', () => {
+    const silica = (on: boolean) => ({ styx: { enabled: true, godotDir: '' }, silica: { enabled: on } }) as unknown as LaymanConfig;
+    expect(headerTabs({ showNetwork: true, config: silica(false) }).some((t) => t.key === 'knowledge')).toBe(false);
+    const tabs = headerTabs({ showNetwork: true, config: silica(true) });
+    expect(tabs[tabs.length - 1]).toEqual({ key: 'knowledge', label: 'Knowledge', shortcut: 'K', group: 'knowledge' });
+    const fromGibson3d = currentTabIndex(tabs, 'gibson3d', { showDashboard: true, showLogs: false }, false);
+    expect(neighbourTab(tabs, fromGibson3d, 1)?.key).toBe('knowledge');
+    const here = currentTabIndex(tabs, 'knowledge', { showDashboard: true, showLogs: false }, false);
+    expect(neighbourTab(tabs, here, -1)?.key).toBe('gibson3d');
+    expect(neighbourTab(tabs, here, 1)).toBeNull();
+  });
 });
 
 describe('currentTabIndex', () => {
