@@ -5,7 +5,8 @@ import { join } from 'path';
 import { AnalysisConfigSchema } from '../config/schema.js';
 import { MAX_RUNNING, parseScope, registerKnowledgeRoutes, type KnowledgeMessage, type KnowledgeQueryMessage, type KnowledgeStoreMessage } from './routes.js';
 import { modelState } from '../analysis/engine.js';
-import { QueryStore } from './queries.js';
+import { QueryStore, type KnowledgeQuery } from './queries.js';
+import { emptyOutcome } from './pipeline.js';
 import type { SilicaProbe } from './silica-client.js';
 import type { SilicaLookup } from './silica-types.js';
 import { makeDb, makeGenerator, seed } from './testing.js';
@@ -315,13 +316,13 @@ describe('a question whose record cannot be kept', () => {
 });
 
 describe('kept questions', () => {
+  const kept = (id: string, askedAt: number, status: KnowledgeQuery['status'] = 'done'): KnowledgeQuery => ({
+    id, askedAt, question: id, scope: { sessions: null, from: null, to: null, interim: false, tools: false }, ...emptyOutcome(), status,
+  });
+
   it('pages by the last id, without skipping questions asked in the same millisecond', () => {
     const store = new QueryStore(makeDb());
-    const q = (id: string, askedAt: number) => ({
-      id, askedAt, question: id, scope: { sessions: null, from: null, to: null, interim: false, tools: false },
-      status: 'done' as const, answer: null, model: null, tokens: null, latencyMs: null, steps: [], facts: [], queries: [], coverage: null, left: 0, missing: 0, error: null,
-    });
-    for (const [id, at] of [['a-0000001', 1], ['b-0000002', 2], ['c-0000003', 2], ['d-0000004', 3]] as const) store.create(q(id, at));
+    for (const [id, at] of [['a-0000001', 1], ['b-0000002', 2], ['c-0000003', 2], ['d-0000004', 3]] as const) store.create(kept(id, at));
     const ids = (before: string | null) => store.list(2, before)?.map((r) => r.id);
     expect(ids(null)).toEqual(['d-0000004', 'c-0000003']);
     expect(ids('c-0000003')).toEqual(['b-0000002', 'a-0000001']);
@@ -332,11 +333,7 @@ describe('kept questions', () => {
   it('keeps at most 500, and marks those a restart cut short as failed', () => {
     const db = makeDb();
     const store = new QueryStore(db);
-    const q = (i: number, status: 'running' | 'done' = 'done') => ({
-      id: `query-${String(i).padStart(4, '0')}`, askedAt: i, question: `Q${i}`, scope: { sessions: null, from: null, to: null, interim: false, tools: false },
-      status, answer: null, model: null, tokens: null, latencyMs: null, steps: [], facts: [], queries: [], coverage: null, left: 0, missing: 0, error: null,
-    });
-    for (let i = 0; i < 502; i++) store.create(q(i, i === 501 ? 'running' : 'done'));
+    for (let i = 0; i < 502; i++) store.create(kept(`query-${String(i).padStart(4, '0')}`, i, i === 501 ? 'running' : 'done'));
     expect(store.list(1000, null)).toHaveLength(500);
     expect(store.get('query-0000')).toBeNull();
     expect(store.failRunning('Layman restarted.')).toBe(1);

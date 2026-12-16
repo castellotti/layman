@@ -4,7 +4,7 @@
  * new one is asked. A question left running by a restart is marked failed at startup.
  */
 import type { Database } from '../db/database.js';
-import { MIN_ID_PREFIX } from '../turns/store.js';
+import { MIN_ID_PREFIX, prefixUpperBound } from '../turns/store.js';
 import type { QueryOutcome } from './pipeline.js';
 import type { KnowledgeScope } from './scope.js';
 
@@ -72,27 +72,36 @@ function queryOf(r: Row): KnowledgeQuery {
 }
 
 export class QueryStore {
-  constructor(private readonly db: Database) {}
+  // Prepared once: `save` runs at every step of every question.
+  private readonly upsert;
+  private readonly trim;
+  private readonly byId;
 
-  /** Keeps a new question, and at most `MAX_KEPT`: the oldest beyond go. */
-  create(q: KnowledgeQuery): void {
-    this.save(q);
-    this.db.prepare(`
-      DELETE FROM knowledge_queries WHERE id NOT IN (
-        SELECT id FROM knowledge_queries ORDER BY asked_at DESC, id DESC LIMIT ?)
-    `).run(MAX_KEPT);
-  }
-
-  /** Writes a question again, as its steps change and when it ends. */
-  save(q: KnowledgeQuery): void {
-    const trace: Trace = { steps: q.steps, facts: q.facts, queries: q.queries, coverage: q.coverage, left: q.left, missing: q.missing };
-    this.db.prepare(`
+  constructor(private readonly db: Database) {
+    this.upsert = db.prepare(`
       INSERT INTO knowledge_queries (id, asked_at, question, scope_json, status, answer, model, tokens_in, tokens_out, latency_ms, trace_json, error)
       VALUES (@id, @askedAt, @question, @scope, @status, @answer, @model, @tokensIn, @tokensOut, @latencyMs, @trace, @error)
       ON CONFLICT(id) DO UPDATE SET status = excluded.status, answer = excluded.answer, model = excluded.model,
         tokens_in = excluded.tokens_in, tokens_out = excluded.tokens_out, latency_ms = excluded.latency_ms,
         trace_json = excluded.trace_json, error = excluded.error
-    `).run({
+    `);
+    this.trim = db.prepare(`
+      DELETE FROM knowledge_queries WHERE id NOT IN (
+        SELECT id FROM knowledge_queries ORDER BY asked_at DESC, id DESC LIMIT ?)
+    `);
+    this.byId = db.prepare('SELECT * FROM knowledge_queries WHERE id = ?');
+  }
+
+  /** Keeps a new question, and at most `MAX_KEPT`: the oldest beyond go. */
+  create(q: KnowledgeQuery): void {
+    this.save(q);
+    this.trim.run(MAX_KEPT);
+  }
+
+  /** Writes a question again, as its steps change and when it ends. */
+  save(q: KnowledgeQuery): void {
+    const trace: Trace = { steps: q.steps, facts: q.facts, queries: q.queries, coverage: q.coverage, left: q.left, missing: q.missing };
+    this.upsert.run({
       id: q.id,
       askedAt: q.askedAt,
       question: q.question,
@@ -109,7 +118,7 @@ export class QueryStore {
   }
 
   get(id: string): KnowledgeQuery | null {
-    const row = this.db.prepare('SELECT * FROM knowledge_queries WHERE id = ?').get(id) as Row | undefined;
+    const row = this.byId.get(id) as Row | undefined;
     return row ? queryOf(row) : null;
   }
 
@@ -126,9 +135,8 @@ export class QueryStore {
   }
 
   /** Up to 5 ids that start with `prefix`. */
-  prefixed(prefix: string): string[] {
-    const upper = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
-    return (this.db.prepare('SELECT id FROM knowledge_queries WHERE id >= ? AND id < ? LIMIT 5').all(prefix, upper) as Array<{ id: string }>)
+  private prefixed(prefix: string): string[] {
+    return (this.db.prepare('SELECT id FROM knowledge_queries WHERE id >= ? AND id < ? LIMIT 5').all(prefix, prefixUpperBound(prefix)) as Array<{ id: string }>)
       .map((r) => r.id);
   }
 
@@ -153,8 +161,10 @@ export class QueryStore {
     return this.db.prepare('DELETE FROM knowledge_queries WHERE id = ?').run(id).changes > 0;
   }
 
-  clear(): number {
-    return this.db.prepare('DELETE FROM knowledge_queries').run().changes;
+  /** Deletes every kept question but those in `except`. */
+  clear(except: Iterable<string> = []): number {
+    return this.db.prepare('DELETE FROM knowledge_queries WHERE id NOT IN (SELECT value FROM json_each(?))')
+      .run(JSON.stringify([...except])).changes;
   }
 
   /** Marks questions a restart cut short as failed; their steps stay as they were. */

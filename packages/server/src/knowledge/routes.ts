@@ -268,20 +268,25 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     return { queries };
   });
 
+  /** A kept question by id or prefix, or the 404 / 409 already sent. */
+  const findQuery = (id: string, reply: FastifyReply): KnowledgeQuery | null => {
+    const found = deps.queries.find(id);
+    if (!found) reply.code(404).send({ error: 'No such question.' });
+    else if ('ambiguous' in found) reply.code(409).send({ error: 'Ambiguous id prefix', candidates: found.ambiguous });
+    else return found;
+    return null;
+  };
+
   fastify.get<{ Params: { id: string } }>('/api/knowledge/queries/:id', async (request, reply) => {
     if (!deps.enabled()) return off(reply);
-    const found = deps.queries.find(request.params.id);
-    if (!found) return reply.code(404).send({ error: 'No such question.' });
-    if ('ambiguous' in found) return reply.code(409).send({ error: 'Ambiguous id prefix', candidates: found.ambiguous });
-    return found;
+    return findQuery(request.params.id, reply) ?? reply;
   });
 
   fastify.delete<{ Params: { id: string } }>('/api/knowledge/queries/:id', async (request, reply) => {
     if (!deps.enabled()) return off(reply);
     // By id or prefix, as GET is: a client deletes by the address it read.
-    const found = deps.queries.find(request.params.id);
-    if (!found) return reply.code(404).send({ error: 'No such question.' });
-    if ('ambiguous' in found) return reply.code(409).send({ error: 'Ambiguous id prefix', candidates: found.ambiguous });
+    const found = findQuery(request.params.id, reply);
+    if (!found) return reply;
     if (running.has(found.id)) return reply.code(409).send({ error: 'The question is still running.' });
     if (!deps.queries.delete(found.id)) return reply.code(404).send({ error: 'No such question.' });
     return { deleted: 1 };
@@ -290,8 +295,6 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
   fastify.delete('/api/knowledge/queries', async (_request, reply) => {
     if (!deps.enabled()) return off(reply);
     // Running questions stay: they would be written again by their next step.
-    const ids = (deps.queries.list(500, null) ?? []).filter((q) => !running.has(q.id)).map((q) => q.id);
-    for (const id of ids) deps.queries.delete(id);
-    return { deleted: ids.length };
+    return { deleted: deps.queries.clear(running) };
   });
 }
