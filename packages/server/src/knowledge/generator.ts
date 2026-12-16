@@ -13,7 +13,7 @@ import type { Database } from '../db/database.js';
 import type { TimelineEvent } from '../events/types.js';
 import { ROOT_FOLDERS, deploymentConfig } from './render.js';
 import { inStore, listSessions, renderStored, type SessionSummary, type StoreSettings } from './source.js';
-import { prepareStore, type PrepareResult } from './prepare.js';
+import { isBehind, prepareStore, type PrepareResult } from './prepare.js';
 import type { KnowledgeScope } from './scope.js';
 import { applyCorrections, type ApplyResult } from './apply.js';
 import type { SilicaFact } from './silica-types.js';
@@ -130,7 +130,7 @@ export class KnowledgeGenerator {
     const moved = manifest.baseUrl !== this.deps.baseUrl();
     const changed = scoped.filter((s) => {
       const e = manifest.sessions[s.id];
-      return moved || !e || e.pending || e.lastSeen !== s.lastSeen || e.events !== s.events || e.name !== s.name || e.host !== s.host;
+      return moved || e?.pending || isBehind(s, e);
     }).length;
     return changed + Object.keys(manifest.sessions).filter((id) => !ids.has(id)).length;
   }

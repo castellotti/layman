@@ -36,6 +36,18 @@ export interface SilicaProbe {
   error: string | null;
 }
 
+/** A tool as `tools/list` describes it, the part Layman reads. */
+export interface SilicaTool {
+  name?: string;
+  inputSchema?: { properties?: Record<string, unknown> };
+}
+
+/** Whether the service's `silica_lookup` takes `within` (Silica after the scoped-search change). */
+export function takesWithin(tools: SilicaTool[]): boolean {
+  const props = tools.find((t) => t.name === 'silica_lookup')?.inputSchema?.properties;
+  return Boolean(props && 'within' in props);
+}
+
 interface RpcReply {
   result?: { structuredContent?: unknown; content?: Array<{ type?: string; text?: string }>; isError?: boolean; tools?: unknown };
   error?: { code?: number; message?: string };
@@ -105,7 +117,7 @@ export class SilicaClient {
   }
 
   /** The service's tools, with their input schemas. */
-  async tools(): Promise<Array<{ name?: string; inputSchema?: { properties?: Record<string, unknown> } }>> {
+  async tools(): Promise<SilicaTool[]> {
     const result = await this.rpc('tools/list', {});
     return Array.isArray(result.tools) ? result.tools : [];
   }
@@ -117,8 +129,9 @@ export class SilicaClient {
   /** Whether the service is there, new enough for scoped search, and serving Layman's store. */
   async probe(): Promise<SilicaProbe> {
     try {
-      const lookup = (await this.tools()).find((t) => t.name === 'silica_lookup');
-      const within = Boolean(lookup?.inputSchema?.properties && 'within' in lookup.inputSchema.properties);
+      const tools = await this.tools();
+      const lookup = tools.find((t) => t.name === 'silica_lookup');
+      const within = takesWithin(tools);
       const status = await this.call<SilicaStatus>('silica_status', {});
       const store = status.stores?.find((s) => s.id === STORE_ID);
       const layman = store?.state === 'available';

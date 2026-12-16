@@ -114,8 +114,10 @@ export async function prepareStore(input: PrepareInput, scope: Pick<KnowledgeSco
     for (const [rel, text] of rendered) put(rel, text);
     // A turn the record no longer has keeps its line while its files are still there, so Update removes them.
     const old = manifest.sessions[s.id];
-    added += entry.turns.filter((t) => !old?.turns.some((o) => o.id === t.id)).length;
-    const kept = old ? old.turns.filter((t) => !entry.turns.some((n) => n.id === t.id)) : [];
+    const oldIds = new Set(old?.turns.map((t) => t.id));
+    const newIds = new Set(entry.turns.map((t) => t.id));
+    added += entry.turns.filter((t) => !oldIds.has(t.id)).length;
+    const kept = old ? old.turns.filter((t) => !newIds.has(t.id)) : [];
     // A session the store already held kept its old concepts (its session concept at least): not canonical until Update.
     manifest.sessions[s.id] = { ...entry, turns: [...entry.turns, ...kept].sort((a, b) => a.at - b.at), ...(old ? { pending: true as const } : {}) };
     await input.tick?.();

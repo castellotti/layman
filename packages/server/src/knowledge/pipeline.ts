@@ -15,7 +15,7 @@ import type { ApplyResult } from './apply.js';
 import type { PrepareResult } from './prepare.js';
 import { ANSWER_SYSTEM, PLAN_SYSTEM, answerMessage, citedNumbers, parsePlan, searchQueries } from './prompts.js';
 import { TOO_WIDE, withinFor, type KnowledgeScope } from './scope.js';
-import { SilicaError, TOO_OLD } from './silica-client.js';
+import { SilicaError, TOO_OLD, takesWithin, type SilicaTool } from './silica-client.js';
 import type { SilicaFact, SilicaLookup } from './silica-types.js';
 import type { SessionSummary } from './source.js';
 import type { Manifest } from './store-files.js';
@@ -90,7 +90,7 @@ export interface PipelineDeps {
   };
   silica: {
     lookup: (args: { query: string; limit: number; within?: string[] }) => Promise<SilicaLookup>;
-    tools: () => Promise<Array<{ name?: string; inputSchema?: { properties?: Record<string, unknown> } }>>;
+    tools: () => Promise<SilicaTool[]>;
   };
   /** The model that plans and answers, or null when none is configured. */
   model: () => { complete: (system: string, user: string, options: { maxTokens: number; temperature?: number }) => Promise<Completion> } | null;
@@ -243,8 +243,7 @@ export async function runQuery(
         s.detail = 'No turns in this scope';
         return [];
       }
-      const lookup = (await deps.silica.tools()).find((t) => t.name === 'silica_lookup');
-      if (!lookup?.inputSchema?.properties || !('within' in lookup.inputSchema.properties)) throw new Error(TOO_OLD);
+      if (!takesWithin(await deps.silica.tools())) throw new Error(TOO_OLD);
       const turnLists: SilicaFact[][] = [];
       const sessionLists: SilicaFact[][] = [];
       let cut = 0;
@@ -288,9 +287,8 @@ export async function runQuery(
         ...r.skipped.map((k) => `refused ${k.path}: ${k.why}`),
       ].filter(Boolean).join('; ') || 'Nothing to correct';
     });
-  } catch (err) {
+  } catch {
     // A correction that could not be written leaves the facts standing: Silica answered from the source.
-    void err;
   }
 
   const byDir = new Map(Object.entries(prepared.manifest.sessions).map(([id, e]) => [e.dir, id] as const));
