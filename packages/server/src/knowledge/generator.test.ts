@@ -65,6 +65,21 @@ describe('Generate', () => {
     expect(readFileSync(join(root, 'silica', 'silica.config.yaml'), 'utf8')).toContain('- { id: layman, path: "store" }');
   });
 
+  it('names the token variable only when it is set, and brings an existing store\'s file up to date at startup', async () => {
+    const { root, generator, where } = makeGenerator(garden());
+    const file = join(root, 'silica', 'silica.config.yaml');
+    generator.refreshDeployment();
+    expect(existsSync(file)).toBe(false); // no store, no file
+    await generator.generate();
+    expect(readFileSync(file, 'utf8')).toContain('server: { port: 8787 }\n');
+    where.tokenEnv = 'LAYMAN_SILICA_TOKEN';
+    generator.refreshDeployment();
+    expect(readFileSync(file, 'utf8')).toContain('server: { port: 8787, tokens: [{ label: layman, env: LAYMAN_SILICA_TOKEN }] }\n');
+    where.tokenEnv = undefined;
+    generator.refreshDeployment();
+    expect(readFileSync(file, 'utf8')).toContain('server: { port: 8787 }\n');
+  });
+
   it('names a store outside the silica folder by its host path (Layman in Docker)', async () => {
     const { root, generator, where } = makeGenerator(garden());
     where.storeDir = join(root, 'elsewhere', 'kb');

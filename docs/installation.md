@@ -68,6 +68,12 @@ Layman runs in Docker but needs read/write access to several directories on your
 
 Layman only writes inside these directories when you explicitly click **Install** in Settings. Nothing is written automatically on startup.
 
+Two optional extensions add containers or mounts of their own, only when you have set them up:
+glove's (`~/.glove`, read-only; see [glove](extensions/glove.md)) and a Silica service beside Layman,
+added by `make docker-run`, `make start` and `make update` once the knowledge store is generated and
+you have built Silica's image with `make silica-build` (see
+[Running Silica](extensions/silica.md#running-silica)). A Silica checkout is needed only for that image.
+
 Note that your **project directories are not mounted**. The container can reach `~/.claude` but not `<your-project>/.claude`, which is why the repair command below runs on the host rather than through the web UI.
 
 ## Podman

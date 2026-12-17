@@ -729,7 +729,15 @@ export function createServer(config: LaymanConfig): LaymanServer {
       },
       baseUrl: () => resolveInstanceUrl(getConfig()),
       hostPath: toHostPath,
+      tokenEnv: () => (process.env.LAYMAN_SILICA_TOKEN ? 'LAYMAN_SILICA_TOKEN' : undefined),
     });
+    // Before the Silica container starts (it waits for Layman's health check): a token set since the
+    // store was made must be in the deployment file, or Silica refuses to listen.
+    try {
+      knowledgeGenerator.refreshDeployment();
+    } catch (err) {
+      fastify.log.warn({ err }, 'Could not update the Silica deployment file');
+    }
     // The only address the knowledge code sends a request to is `silica.url`.
     const silicaClient = new SilicaClient(() => ({ url: getConfig().silica.url, token: getConfig().silica.token }));
     const knowledgeQueries = new QueryStore(db);

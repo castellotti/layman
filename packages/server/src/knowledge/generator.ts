@@ -73,6 +73,11 @@ export interface GeneratorDeps {
    * container's own path (`/root/…`) means nothing there.
    */
   hostPath?: (path: string) => string;
+  /**
+   * The environment variable holding the token Silica is to require (`LAYMAN_SILICA_TOKEN`), when
+   * it is set: the container overlay sets it, and natively, on loopback, the file stays tokenless.
+   */
+  tokenEnv?: () => string | undefined;
   now?: () => number;
 }
 
@@ -400,10 +405,22 @@ export class KnowledgeGenerator {
     return join(this.deps.silicaDir(), 'silica.config.yaml');
   }
 
+  /**
+   * Rewrites the deployment file of a store that exists, at startup: a token set since the store
+   * was made (the container overlay) must be in the file before the Silica service starts, since
+   * it refuses to listen beyond loopback without one. Writes only when the bytes differ.
+   */
+  refreshDeployment(): void {
+    if (this.busy) return;
+    const real = realExisting(this.deps.storeDir());
+    if (!this.overlap(real) && folderState(real) === 'store') this.writeDeployment(real);
+  }
+
   /** The deployment file, when its content would change. The store path is relative when it is inside. */
   private writeDeployment(storeDir: string): void {
     const real = realExisting(this.deps.silicaDir());
-    const text = deploymentConfig(within(storeDir, real) ? relative(real, storeDir).split(sep).join('/') : this.deps.hostPath?.(storeDir) ?? storeDir);
+    const path = within(storeDir, real) ? relative(real, storeDir).split(sep).join('/') : this.deps.hostPath?.(storeDir) ?? storeDir;
+    const text = deploymentConfig(path, this.deps.tokenEnv?.());
     writeIfDiffers(this.deploymentPath(), text);
   }
 }

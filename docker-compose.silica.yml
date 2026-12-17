@@ -1,0 +1,51 @@
+# Silica beside a containerized Layman (optional overlay).
+#
+# Added by `make docker-run` / `make start` / `make update` (and scripts/build.sh) only when Layman
+# has written ~/.local/share/layman/silica/silica.config.yaml (the store was generated, in its
+# default folder) and the Silica image exists (`make silica-build`, from your Silica checkout;
+# Layman ships and publishes no Silica image). The rule is in scripts/silica-compose.sh.
+#
+# By hand: LAYMAN_SILICA_TOKEN=$(scripts/silica-compose.sh --token) SILICA_USER=$(scripts/silica-compose.sh --user) \
+#   docker compose -f docker-compose.yml -f docker-compose.silica.yml up -d
+#
+# Silica listens on 0.0.0.0 inside its container, which it does only with a token: Layman names
+# the variable in the deployment file (never the token) when LAYMAN_SILICA_TOKEN is set in its
+# environment, and sends it. No port is published: only Layman, on the compose network, reaches it.
+#
+# The store is read-only to Silica. It reads and checks; Layman writes, including the corrections
+# Silica returns as a recipe. Silica writes only its state, mounted writable over the read-only
+# folder at /config/state, because the deployment file's `state: state` is relative to the file
+# (and a deployment file's `state` wins over SILICA_STATE_DIR). The hardening lines are Silica's own compose.yaml's.
+services:
+  layman:
+    environment:
+      - LAYMAN_SILICA_URL=http://silica:8787/mcp
+      - LAYMAN_SILICA_TOKEN=${LAYMAN_SILICA_TOKEN:?run through make, or set LAYMAN_SILICA_TOKEN from scripts/silica-compose.sh --token}
+
+  silica:
+    image: ${SILICA_IMAGE:-silica:local}
+    container_name: layman-silica
+    # MAX_OUTPUT in packages/server/src/knowledge/render.ts: Silica's default cuts long lookups.
+    command: ["mcp", "--http", "--bind", "0.0.0.0", "--max-output", "2000000"]
+    # So the state files on the host are yours: `scripts/silica-compose.sh --user` (the image's
+    # default is uid 1000).
+    user: "${SILICA_USER:-1000:1000}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - LAYMAN_SILICA_TOKEN=${LAYMAN_SILICA_TOKEN:?run through make, or set LAYMAN_SILICA_TOKEN from scripts/silica-compose.sh --token}
+    # The whole folder, not the store alone: Generate replaces the store by renaming a new folder
+    # into place, and a mount of the store itself would go on showing the old, deleted one.
+    volumes:
+      - ${HOME}/.local/share/layman/silica:/config:ro
+      - ${HOME}/.local/share/layman/silica/state:/config/state
+    # Layman brings the deployment file up to date (the token's variable) as it starts, and Silica
+    # refuses to listen without it: start Silica after Layman is healthy.
+    depends_on:
+      layman:
+        condition: service_healthy
+    restart: unless-stopped

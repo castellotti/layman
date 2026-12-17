@@ -92,13 +92,16 @@ export const MAX_OUTPUT = 2_000_000;
  * The deployment file the Silica service is started with. `storePath` as Silica should read it
  * (relative paths are against this file's folder). `state` is named because a deployment file
  * without it puts Silica's state in its default folder, whatever `SILICA_STATE_DIR` says.
+ * `tokenEnv` names the environment variable holding the token callers must send: Silica refuses
+ * to listen beyond loopback (as in a container) without one, and a file names it, never holds it.
  */
-export function deploymentConfig(storePath: string): string {
+export function deploymentConfig(storePath: string, tokenEnv?: string): string {
+  const server = tokenEnv ? `{ port: 8787, tokens: [{ label: layman, env: ${tokenEnv} }] }` : '{ port: 8787 }';
   return `# Written by Layman. Start Silica with: silica mcp --http --max-output ${MAX_OUTPUT} --config <this file>
 stores:
   - { id: layman, path: ${JSON.stringify(storePath)} }
 state: state
-server: { port: 8787 }
+server: ${server}
 deadlineMs: 20000
 `;
 }

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { cosmiconfig } from 'cosmiconfig';
-import { cleanOverrides, LaymanConfigSchema, mergeOverrides, validAppearanceUpdate } from './schema.js';
+import { cleanOverrides, LaymanConfigSchema, mergeOverrides, SilicaConfigSchema, validAppearanceUpdate } from './schema.js';
 import { laymanConfigPath } from './paths.js';
 import type { AppearanceConfig, ConfigUpdate, LaymanConfig } from './schema.js';
 
@@ -67,6 +67,23 @@ export function withoutEnvSilica(silica: LaymanConfig['silica'] | undefined): La
   if (process.env.LAYMAN_SILICA_URL && out.url === process.env.LAYMAN_SILICA_URL) delete out.url;
   if (process.env.LAYMAN_SILICA_TOKEN && out.token === process.env.LAYMAN_SILICA_TOKEN) delete out.token;
   return out as LaymanConfig['silica'];
+}
+
+/**
+ * `LAYMAN_SILICA_URL` / `LAYMAN_SILICA_TOKEN` over a saved value that is only the default (the
+ * loopback URL, an empty token): any Settings save writes the whole `silica` block, so without
+ * this a container started beside Silica would go on calling 127.0.0.1 with no token. A value
+ * the user chose still wins.
+ */
+const SILICA_DEFAULTS = SilicaConfigSchema.parse({});
+
+function envOverDefaults(saved: Partial<LaymanConfig['silica']>): Partial<LaymanConfig['silica']> {
+  const out: Partial<LaymanConfig['silica']> = {};
+  const url = process.env.LAYMAN_SILICA_URL;
+  const token = process.env.LAYMAN_SILICA_TOKEN;
+  if (url && (saved.url === undefined || saved.url === SILICA_DEFAULTS.url)) out.url = url;
+  if (token && !saved.token) out.token = token;
+  return out;
 }
 
 export async function loadConfig(
@@ -174,6 +191,7 @@ export async function loadConfig(
       ...fileConfig.silica,
       ...runtimeFile.silica,
       ...cliFlags.silica,
+      ...envOverDefaults({ ...fileConfig.silica, ...runtimeFile.silica, ...cliFlags.silica }),
       harnesses: {
         ...envConfig.silica?.harnesses,
         ...fileConfig.silica?.harnesses,

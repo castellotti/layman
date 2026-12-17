@@ -333,4 +333,8 @@ describe('the deployment file', () => {
       "
     `);
   });
+
+  it('names the token variable, never a token, when one is to be required', () => {
+    expect(deploymentConfig('store', 'LAYMAN_SILICA_TOKEN')).toContain('server: { port: 8787, tokens: [{ label: layman, env: LAYMAN_SILICA_TOKEN }] }\n');
+  });
 });

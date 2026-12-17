@@ -1,4 +1,4 @@
-.PHONY: build dev test typecheck docker-build docker-run docker-stop docker-logs clean start stop update e2e-network styx-godot-build
+.PHONY: build dev test typecheck docker-build docker-run docker-stop docker-logs clean start stop update e2e-network styx-godot-build silica-build silica-native
 
 # ── Container engine ──────────────────────────────────────────────────────────
 # Layman runs from a container image; either Docker or Podman drives it. Both
@@ -21,6 +21,19 @@ COMPOSE := $(CONTAINER_ENGINE) compose
 # (never creating ~/.glove); the rule and its reasons are in scripts/glove-compose.sh.
 GLOVE_COMPOSE := $(shell scripts/glove-compose.sh)
 GLOVE_NOTE := $(shell scripts/glove-compose.sh --note)
+
+# ── Silica (optional extension) ───────────────────────────────────────────────
+# The Silica service beside a containerized Layman, from an image you build from your Silica
+# checkout (`make silica-build`); Layman ships none. Its overlay is added only once the store has
+# been generated and the image exists; the rule is in scripts/silica-compose.sh, and the token
+# Layman and Silica share is made there (`--token`) only by a target that starts the overlay.
+SILICA_DIR ?= ../silica
+SILICA_IMAGE ?= silica:local
+export SILICA_IMAGE
+SILICA_COMPOSE := $(shell CONTAINER_ENGINE=$(CONTAINER_ENGINE) scripts/silica-compose.sh)
+SILICA_NOTE := $(shell CONTAINER_ENGINE=$(CONTAINER_ENGINE) scripts/silica-compose.sh --note)
+# What a target that starts the overlay puts before compose: the token, and your user for Silica.
+SILICA_ENV = $(if $(SILICA_COMPOSE),LAYMAN_SILICA_TOKEN="$$(scripts/silica-compose.sh --token)" SILICA_USER="$$(CONTAINER_ENGINE=$(CONTAINER_ENGINE) scripts/silica-compose.sh --user)")
 
 # ── Local development ─────────────────────────────────────────────────────────
 
@@ -62,6 +75,16 @@ styx-godot-build: ## Export styx-godot's "Web (Layman)" preset into Layman's dat
 	"$(GODOT)" --headless --path "$(STYX_GODOT)/Godot_Project" --export-release "Web (Layman)" "$(abspath $(STYX_GODOT_OUT))/index.html"
 	@test -f "$(STYX_GODOT_OUT)/index.wasm" -a -f "$(STYX_GODOT_OUT)/index.pck" || { echo "The export produced no index.wasm/index.pck: check the export templates for this Godot version"; exit 1; }
 
+# ── Silica ────────────────────────────────────────────────────────────────────
+
+silica-build: ## Build Silica's image from your checkout ($(SILICA_DIR)), for the overlay
+	@test -f "$(SILICA_DIR)/Dockerfile" || { echo "No Silica checkout at $(SILICA_DIR) (no Dockerfile): clone https://github.com/castellotti/silica there or set SILICA_DIR=…"; exit 1; }
+	$(CONTAINER_ENGINE) build -t $(SILICA_IMAGE) "$(SILICA_DIR)"
+
+silica-native: ## Print the command that runs Silica on this machine, for a native Layman
+	@test -f "$(LAYMAN_DATA)/silica/silica.config.yaml" || { echo "No $(LAYMAN_DATA)/silica/silica.config.yaml yet: generate the store in Settings → Extensions → Silica first."; exit 1; }
+	@echo "silica mcp --http --max-output 2000000 --config $(LAYMAN_DATA)/silica/silica.config.yaml"
+
 clean:
 	rm -rf packages/server/dist web-dist node_modules packages/*/node_modules
 
@@ -71,21 +94,23 @@ start:
 	@mkdir -p "$${HOME}/.local/share/layman"
 	$(COMPOSE) -f docker-compose.ghcr.yml pull
 	@echo "$(GLOVE_NOTE)"
-	LAYMAN_HOST_NAME="$${LAYMAN_HOST_NAME:-$$(hostname)}" \
-	$(COMPOSE) -f docker-compose.ghcr.yml $(GLOVE_COMPOSE) up -d
+	@echo "$(SILICA_NOTE)"
+	LAYMAN_HOST_NAME="$${LAYMAN_HOST_NAME:-$$(hostname)}" $(SILICA_ENV) \
+	$(COMPOSE) -f docker-compose.ghcr.yml $(GLOVE_COMPOSE) $(SILICA_COMPOSE) up -d
 	@echo ""
 	@echo "Layman running at http://localhost:8880"
 
 stop:
-	$(COMPOSE) -f docker-compose.ghcr.yml down
+	$(COMPOSE) -f docker-compose.ghcr.yml down --remove-orphans
 	@echo "Layman stopped."
 
 update:
 	@mkdir -p "$${HOME}/.local/share/layman"
 	$(COMPOSE) -f docker-compose.ghcr.yml pull
 	@echo "$(GLOVE_NOTE)"
-	LAYMAN_HOST_NAME="$${LAYMAN_HOST_NAME:-$$(hostname)}" \
-	$(COMPOSE) -f docker-compose.ghcr.yml $(GLOVE_COMPOSE) up -d
+	@echo "$(SILICA_NOTE)"
+	LAYMAN_HOST_NAME="$${LAYMAN_HOST_NAME:-$$(hostname)}" $(SILICA_ENV) \
+	$(COMPOSE) -f docker-compose.ghcr.yml $(GLOVE_COMPOSE) $(SILICA_COMPOSE) up -d
 	@echo "Layman updated and restarted."
 
 # ── Container image (build from source) ───────────────────────────────────────
@@ -99,16 +124,17 @@ docker-build:
 docker-run: docker-build
 	@mkdir -p "$${HOME}/.local/share/layman"
 	@echo "$(GLOVE_NOTE)"
+	@echo "$(SILICA_NOTE)"
 	LAYMAN_PROJECT_DIR=$(or $(LAYMAN_PROJECT_DIR),$(CURDIR)) \
-	LAYMAN_HOST_NAME="$${LAYMAN_HOST_NAME:-$$(hostname)}" \
-	$(COMPOSE) -f docker-compose.yml $(GLOVE_COMPOSE) up -d
+	LAYMAN_HOST_NAME="$${LAYMAN_HOST_NAME:-$$(hostname)}" $(SILICA_ENV) \
+	$(COMPOSE) -f docker-compose.yml $(GLOVE_COMPOSE) $(SILICA_COMPOSE) up -d
 	@echo ""
 	@echo "Layman running at http://localhost:8880"
 	@echo "Hooks installed in $${LAYMAN_PROJECT_DIR:-.}/.claude/settings.local.json"
 	@echo "Run 'make docker-logs' to follow logs, 'make docker-stop' to stop."
 
 docker-stop:
-	$(COMPOSE) down
+	$(COMPOSE) down --remove-orphans
 	@echo "Layman stopped."
 
 docker-logs:

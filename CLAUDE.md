@@ -878,6 +878,20 @@ Four rules that must not be relaxed casually:
 
 - **Docker mounts**: The container mounts `${HOME}/.local/share/layman` (Layman's own data dir — `layman.db` and `layman.json`; see storage note below), `${HOME}/.claude` (Claude Code hooks/commands/StatusLine relay), `${HOME}/.config` (OpenCode detection/commands), `${HOME}/.vibe` (Vibe log watching), `${HOME}/Documents/Cline` (Cline hook script installation), `${HOME}/.codex` (Codex hook script installation and hooks.json), and `${HOME}/.pi` (pi extension installation). The `HookInstaller` runs inside the container and writes through these mounts to the host filesystem. **glove is not mounted by `docker-compose.yml`**: Layman and glove are independent projects that meet only when the glove extension is enabled, and someone who only uses Layman must never get a `~/.glove` folder (Docker creates a missing bind source). The glove mounts are opt-in overlays the Makefile adds only when glove's own folders already exist: `docker-compose.glove.yml` mounts `${HOME}/.glove` **read-only** for `GloveSource` and the network views, because writing into a sandbox is exactly what the feature must not do; `docker-compose.glove-control.yml` mounts `${HOME}/.glove/control` writable over it, only if it exists, so Layman can write a session's `rules.json` — and nothing else — by glove's ownership contract (`netobs/writer.ts`; never create the directory; Layman-only temp file, explicit `chmod 0644`, no chown, atomic rename). **Layman never creates, chmods or relabels anything under `~/.glove`**; anything glove needs there (folders, permissions, SELinux labels) is glove's to do, and is asked of glove through a plan in its `docs/planning/`. SELinux-enforcing hosts are unsupported for the glove integration (glove itself does not run there yet); never add `z`/`Z` to the glove mounts. The whole `~/.glove` is mounted (not just `observe/`) so Layman can read `~/.glove/registry.json` — glove's list of sessions and their grants — alongside the observe exports; session directories themselves are never mounted (see `docs/extensions/glove.md`).
 
+- **Silica beside a containerized Layman is an opt-in overlay too** (`docker-compose.silica.yml`, added by
+  `scripts/silica-compose.sh`, the one copy of the rule, only when the deployment file exists for the default store
+  folder **and** the user's own Silica image exists; Layman ships no Silica image). Rules: the whole
+  `<data dir>/silica` is mounted **read-only** into Silica with `state/` writable over it, never the store alone
+  (Generate swaps the store in by rename, and a mount of the store would keep the deleted folder), so Silica reads
+  and Layman writes, the corrections included; the state mount is `/config/state`, because the deployment file's
+  `state: state` is relative to the file and beats `SILICA_STATE_DIR`. Silica listens on `0.0.0.0` there and
+  refuses to without a token: `LAYMAN_SILICA_TOKEN` (created once by `--token`, mode 0600) is the only thing that
+  makes the generated deployment file name `server.tokens` (the variable, never the token), Layman rewrites the
+  file at startup (`KnowledgeGenerator.refreshDeployment`) and the `silica` service waits for Layman's health check,
+  so a store made before the overlay still starts. No published port. `LAYMAN_SILICA_URL` / `LAYMAN_SILICA_TOKEN`
+  replace a **saved default** (the loopback URL, an empty token: any Settings save writes the whole block) but
+  never a value the user chose (`envOverDefaults`, `config.ts`).
+
 - **Storage is harness-agnostic, not inside `~/.claude`** (`config/paths.ts`). Layman's SQLite
   database and runtime config are its own data, not Claude Code's — a user may run only Codex, Vibe,
   or pi and never install Claude Code. They live in an XDG data dir resolved as

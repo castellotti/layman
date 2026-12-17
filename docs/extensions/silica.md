@@ -78,6 +78,54 @@ Settings → Extensions → Silica says whether the service answers at the URL, 
 the start command with a Copy button. **Test** asks again at once; otherwise the answer is reused for
 10 seconds, because asking runs a check of the whole store (about 2 seconds on a large one).
 
+## Running Silica
+
+### Beside a native Layman
+
+Install Silica (it needs Node 26 or later) and start it with the deployment file. `make silica-native`
+prints the command with your real paths:
+
+```sh
+silica mcp --http --max-output 2000000 --config ~/.local/share/layman/silica/silica.config.yaml
+```
+
+It listens on `127.0.0.1:8787`, Layman's default **Service URL**, and needs no token on loopback.
+
+### Beside Layman in Docker or Podman
+
+No Node needed: Silica runs in a container next to Layman's, from an image you build from your
+Silica checkout. Layman ships and publishes no Silica image.
+
+```sh
+make silica-build                 # from ../silica, or SILICA_DIR=/path/to/silica
+# generate the store once in Settings → Extensions → Silica, then:
+make docker-stop docker-run       # or make start / make update for the published image
+```
+
+`make docker-run` adds the Silica overlay (`docker-compose.silica.yml`) only when both are true:
+Layman has written `~/.local/share/layman/silica/silica.config.yaml` for the default store folder, and
+the image exists (`silica:local`, or `SILICA_IMAGE`). Otherwise it says which is missing and starts
+Layman as before. With the overlay:
+
+- **A token.** Inside its container Silica listens on all interfaces, which it refuses to do without a
+  token. The Makefile creates one once in `~/.local/share/layman/silica/token` (mode 0600) and passes it
+  to both containers as `LAYMAN_SILICA_TOKEN`. When that variable is set, Layman names it in the
+  deployment file (`server.tokens`, the variable's name, never the token) and rewrites the file at
+  startup. Silica starts only after Layman reports healthy, so it always reads the file with the token's
+  name. Natively, without the variable, the file stays tokenless.
+- **No published port.** Only Layman reaches Silica, on the compose network, at `http://silica:8787/mcp`.
+  A **Service URL** and token you set in Settings win over the container's. A Service URL left at its
+  default, or an empty token, gives way to them.
+- **The store is read-only to Silica.** It reads and checks. Layman writes, including the corrections
+  Silica returns as a recipe. The whole `silica/` folder is mounted read-only (Generate replaces the
+  store by renaming a new folder into place, and a mount of the store itself would go on showing the
+  old one), with `silica/state/` mounted writable over it for Silica's own files.
+- Silica's own hardening: a read-only root file system, no capabilities, no new privileges and a tmpfs
+  for `/tmp`. It runs as your user (as `0:0` under rootless Podman, which is your user there), so its
+  state files are yours.
+
+A store in a folder of your choice is not mounted. Run Silica natively for it.
+
 ## The store
 
 The store folder is `<data dir>/silica/store` by default, which is `~/.local/share/layman/silica/store`.
