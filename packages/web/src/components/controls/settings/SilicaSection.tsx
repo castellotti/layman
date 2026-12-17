@@ -224,14 +224,14 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
             </div>
           </CustomRow>
 
-          {status && (status.store.exists && !status.store.foreign
-            ? <InSession paths={status.inSession} />
-            : (
-              <>
-                <div style={subhead}>Inside your sessions</div>
-                <CustomRow><span style={help}>Generate the store first: Silica inside a session reads it, and the file its set-up names is written with it.</span></CustomRow>
-              </>
-            ))}
+          {status && (
+            <>
+              <div style={subhead}>Inside your sessions</div>
+              {status.store.exists && !status.store.foreign
+                ? <InSession paths={status.inSession} />
+                : <CustomRow><span style={help}>Generate the store first: Silica inside a session reads it, and the file its set-up names is written with it.</span></CustomRow>}
+            </>
+          )}
         </>
       )}
 
@@ -273,34 +273,31 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
 function InSession({ paths }: { paths: { store: string; deployment: string } }) {
   const setup = inSessionSetup(paths);
   return (
-    <>
-      <div style={subhead}>Inside your sessions</div>
-      <CustomRow>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: sp(8) }}>
-          <span style={{ fontSize: 11.5, color: 'var(--text-body)' }}>
-            The same store can be searched from inside Claude Code and Pi by Silica&rsquo;s own plugin and extension. The calls the
-            agent makes to Silica&rsquo;s tools appear in the Knowledge tab&rsquo;s Activity under the session&rsquo;s name; Silica&rsquo;s
-            own lookup before each prompt does not. Layman installs nothing for this.
-          </span>
-          <span style={help}>Store folder: <Code>{paths.store}</Code> <CopyButton text={paths.store} title="Copy the store folder" /></span>
-          <span style={help}>
-            Claude Code: build and install Silica&rsquo;s plugin, with <Code>store_path</Code> set to the store. Its results are cut at
-            32,000 characters (the plugin has no setting for it), so a lookup that meets a very long answer may return fewer facts.
-          </span>
-          <CopyBlock label="Claude Code set-up" text={setup.claudeCode} />
-          <span style={help}>Pi: build Silica&rsquo;s extension and run Pi with it, and put this in <Code>{PI_SETTINGS_FILE}</Code>.</span>
-          <CopyBlock label="Pi set-up" text={setup.piRun} />
-          <CopyBlock label={PI_SETTINGS_FILE} text={setup.piSettings} />
-          <span style={help}>
-            Read it from a session, never write it: the store&rsquo;s write mode is <Code>recipe</Code>, so a session&rsquo;s Silica only
-            describes a change and never makes one; Layman keeps the store.
-          </span>
-          <span style={help}>
-            A sandboxed session cannot see this folder until glove mounts it: see{' '}
-            <a href={`${DOC}#inside-your-sessions`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>docs/extensions/silica.md</a>.
-          </span>
-        </div>
-      </CustomRow>
-    </>
+    <CustomRow>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: sp(8) }}>
+        <span style={{ fontSize: 11.5, color: 'var(--text-body)' }}>
+          The same store can be searched from inside Claude Code and Pi by Silica&rsquo;s own plugin and extension. The calls the
+          agent makes to Silica&rsquo;s tools appear in the Knowledge tab&rsquo;s Activity under the session&rsquo;s name; Silica&rsquo;s
+          own lookup before each prompt does not. Layman installs nothing for this.
+        </span>
+        <span style={help}>Store folder: <Code>{paths.store}</Code> <CopyButton text={paths.store} title="Copy the store folder" /></span>
+        <span style={help}>
+          Claude Code: build and install Silica&rsquo;s plugin, with <Code>store_path</Code> set to the store. Its results are cut at
+          32,000 characters (the plugin has no setting for it), so a lookup that meets a very long answer may return fewer facts.
+        </span>
+        <CopyBlock label="Claude Code set-up" text={setup.claudeCode} />
+        <span style={help}>Pi: build Silica&rsquo;s extension and run Pi with it, and put this in <Code>{PI_SETTINGS_FILE}</Code>.</span>
+        <CopyBlock label="Pi set-up" text={setup.piRun} />
+        <CopyBlock label={PI_SETTINGS_FILE} text={setup.piSettings} />
+        <span style={help}>
+          Read it from a session, never write it: the store&rsquo;s write mode is <Code>recipe</Code>, so a session&rsquo;s Silica only
+          describes a change and never makes one; Layman keeps the store.
+        </span>
+        <span style={help}>
+          A sandboxed session cannot see this folder until glove mounts it: see{' '}
+          <a href={`${DOC}#inside-your-sessions`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>docs/extensions/silica.md</a>.
+        </span>
+      </div>
+    </CustomRow>
   );
 }

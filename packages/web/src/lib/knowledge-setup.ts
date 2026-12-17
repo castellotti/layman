@@ -5,10 +5,10 @@
  */
 
 /** The store's id in the deployment file Layman writes (`stores: - { id: layman, … }`). */
-export const STORE_ID = 'layman';
+const STORE_ID = 'layman';
 
 /** The most characters of one Silica result Pi's extension accepts (its settings' ceiling). */
-export const PI_MAX_OUTPUT = 1_000_000;
+const PI_MAX_OUTPUT = 1_000_000;
 
 /** Where Pi's extension reads its settings. */
 export const PI_SETTINGS_FILE = '~/.pi/agent/silica.json';

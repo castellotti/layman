@@ -403,7 +403,7 @@ export class KnowledgeGenerator {
   /** The deployment file, when its content would change. The store path is relative when it is inside. */
   private writeDeployment(storeDir: string): void {
     const real = realExisting(this.deps.silicaDir());
-    const text = deploymentConfig(within(storeDir, real) ? relative(real, storeDir).split(sep).join('/') : (this.deps.hostPath ?? ((p) => p))(storeDir));
+    const text = deploymentConfig(within(storeDir, real) ? relative(real, storeDir).split(sep).join('/') : this.deps.hostPath?.(storeDir) ?? storeDir);
     writeIfDiffers(this.deploymentPath(), text);
   }
 }
