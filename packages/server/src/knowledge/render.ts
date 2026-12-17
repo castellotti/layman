@@ -97,7 +97,10 @@ export const MAX_OUTPUT = 2_000_000;
  */
 export function deploymentConfig(storePath: string, tokenEnv?: string): string {
   const server = tokenEnv ? `{ port: 8787, tokens: [{ label: layman, env: ${tokenEnv} }] }` : '{ port: 8787 }';
-  return `# Written by Layman. Start Silica with: silica mcp --http --max-output ${MAX_OUTPUT} --config <this file>
+  const how = tokenEnv
+    ? `Silica's container beside Layman starts with it (docker-compose.silica.yml), the token in ${tokenEnv}`
+    : `Start Silica with: silica mcp --http --max-output ${MAX_OUTPUT} --config <this file>`;
+  return `# Written by Layman. ${how}
 stores:
   - { id: layman, path: ${JSON.stringify(storePath)} }
 state: state

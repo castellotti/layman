@@ -45,6 +45,11 @@ export interface SilicaState {
   layman: boolean;
   error: string | null;
   start: string;
+  /**
+   * Silica in its container beside Layman (the compose overlay), or null; whether a saved URL or
+   * token is used instead of its. Mirrors `SilicaContainer` (`silica-client.ts`).
+   */
+  container: { url: string; urlOverridden: boolean; tokenOverridden: boolean } | null;
 }
 
 /** `GET /api/knowledge/status`. */

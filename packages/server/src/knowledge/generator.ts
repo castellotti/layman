@@ -416,12 +416,16 @@ export class KnowledgeGenerator {
     if (!this.overlap(real) && folderState(real) === 'store') this.writeDeployment(real);
   }
 
-  /** The deployment file, when its content would change. The store path is relative when it is inside. */
+  /** The deployment file, when its content would change, and the state folder. The store path is relative when it is inside. */
   private writeDeployment(storeDir: string): void {
     const real = realExisting(this.deps.silicaDir());
     const path = within(storeDir, real) ? relative(real, storeDir).split(sep).join('/') : this.deps.hostPath?.(storeDir) ?? storeDir;
     const text = deploymentConfig(path, this.deps.tokenEnv?.());
     writeIfDiffers(this.deploymentPath(), text);
+    // Silica's state folder (the file's `state: state`), made by Layman so it is owned as Layman's own
+    // files are: the compose overlay mounts it into Silica's container, which runs as the same user
+    // as Layman's, and Podman refuses a missing mount source.
+    mkdirSync(join(real, 'state'), { recursive: true });
   }
 }
 

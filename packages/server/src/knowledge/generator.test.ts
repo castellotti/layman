@@ -56,7 +56,7 @@ describe('Generate', () => {
     const { root, dir, generator } = makeGenerator(garden());
     await generator.generate();
     await generator.generate();
-    expect(readdirSync(join(root, 'silica')).sort()).toEqual(['silica.config.yaml', 'store']);
+    expect(readdirSync(join(root, 'silica')).sort()).toEqual(['silica.config.yaml', 'state', 'store']);
   });
 
   it('writes the deployment file beside the store, its path relative', async () => {
@@ -78,6 +78,18 @@ describe('Generate', () => {
     where.tokenEnv = undefined;
     generator.refreshDeployment();
     expect(readFileSync(file, 'utf8')).toContain('server: { port: 8787 }\n');
+  });
+
+  it('refreshes nothing for a folder that is not a Layman store, or one that overlaps Silica\'s', async () => {
+    const { root, generator, where } = makeGenerator(garden());
+    const file = join(root, 'silica', 'silica.config.yaml');
+    mkdirSync(where.storeDir, { recursive: true });
+    writeFileSync(join(where.storeDir, 'notes.md'), 'mine');
+    generator.refreshDeployment();
+    expect(existsSync(file)).toBe(false);
+    where.storeDir = join(root, 'silica');
+    generator.refreshDeployment();
+    expect(existsSync(file)).toBe(false);
   });
 
   it('names a store outside the silica folder by its host path (Layman in Docker)', async () => {
@@ -260,10 +272,11 @@ describe('Remove', () => {
   it('with no folder removes nothing, and never touches the silica folder', async () => {
     const { root, generator } = makeGenerator(garden());
     await generator.generate();
-    mkdirSync(join(root, 'silica', 'state'));
+    writeFileSync(join(root, 'silica', 'state', 'counters.json'), '{}');
     await generator.remove();
     expect(await generator.remove()).toEqual({ removed: false });
     expect(readdirSync(join(root, 'silica')).sort()).toEqual(['silica.config.yaml', 'state']);
+    expect(readdirSync(join(root, 'silica', 'state'))).toEqual(['counters.json']);
   });
 });
 

@@ -22,18 +22,19 @@ fi
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+export CONTAINER_ENGINE
+
 # glove (optional extension): its overlays, only when glove's own folders exist.
+# Silica (optional extension): its overlay, only once the store is generated and the image built.
 # Unquoted on purpose: the `-f` arguments split into words (none contain spaces).
 # shellcheck disable=SC2207
-# Silica (optional extension): its overlay, only once the store is generated and the image built.
-export CONTAINER_ENGINE
 COMPOSE_FILES=(-f docker-compose.yml $(scripts/glove-compose.sh) $(scripts/silica-compose.sh))
 scripts/glove-compose.sh --note
 scripts/silica-compose.sh --note
 if [[ " ${COMPOSE_FILES[*]} " == *" docker-compose.silica.yml "* ]]; then
+  mkdir -p "$HOME/.local/share/layman"
   LAYMAN_SILICA_TOKEN="$(scripts/silica-compose.sh --token)"
-  SILICA_USER="$(scripts/silica-compose.sh --user)"
-  export LAYMAN_SILICA_TOKEN SILICA_USER
+  export LAYMAN_SILICA_TOKEN
 fi
 
 # Both engines accept the same compose/rm/logs verbs.
@@ -41,5 +42,5 @@ fi
 "$CONTAINER_ENGINE" rm layman layman-silica 2>/dev/null || true
 "$CONTAINER_ENGINE" compose "${COMPOSE_FILES[@]}" build
 LAYMAN_HOST_NAME="${LAYMAN_HOST_NAME:-$(hostname)}" \
-  "$CONTAINER_ENGINE" compose "${COMPOSE_FILES[@]}" up -d
+  "$CONTAINER_ENGINE" compose "${COMPOSE_FILES[@]}" up -d --remove-orphans
 "$CONTAINER_ENGINE" logs -f layman

@@ -73,7 +73,8 @@ export function withoutEnvSilica(silica: LaymanConfig['silica'] | undefined): La
  * `LAYMAN_SILICA_URL` / `LAYMAN_SILICA_TOKEN` over a saved value that is only the default (the
  * loopback URL, an empty token): any Settings save writes the whole `silica` block, so without
  * this a container started beside Silica would go on calling 127.0.0.1 with no token. A value
- * the user chose still wins.
+ * the user chose still wins (Settings says so); one set back to the default, or cleared, gives way
+ * again at once (`updateConfig` applies this too).
  */
 const SILICA_DEFAULTS = SilicaConfigSchema.parse({});
 
@@ -81,7 +82,7 @@ function envOverDefaults(saved: Partial<LaymanConfig['silica']>): Partial<Layman
   const out: Partial<LaymanConfig['silica']> = {};
   const url = process.env.LAYMAN_SILICA_URL;
   const token = process.env.LAYMAN_SILICA_TOKEN;
-  if (url && (saved.url === undefined || saved.url === SILICA_DEFAULTS.url)) out.url = url;
+  if (url && (!saved.url || saved.url === SILICA_DEFAULTS.url)) out.url = url;
   if (token && !saved.token) out.token = token;
   return out;
 }
@@ -319,6 +320,7 @@ export function updateConfig(updates: ConfigUpdate): LaymanConfig {
     silica: {
       ...runtimeConfig.silica,
       ...updates.silica,
+      ...envOverDefaults({ ...runtimeConfig.silica, ...updates.silica }),
       harnesses: { ...runtimeConfig.silica.harnesses, ...updates.silica?.harnesses },
     },
     // Deep-merge so an update carrying one appearance choice keeps the others, and one

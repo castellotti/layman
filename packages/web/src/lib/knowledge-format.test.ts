@@ -61,7 +61,7 @@ describe('recorded harnesses', () => {
 });
 
 describe('silicaLine', () => {
-  const base = { url: 'http://127.0.0.1:8787/mcp', reachable: true, within: true, layman: true, error: null, start: 'silica mcp' };
+  const base = { url: 'http://127.0.0.1:8787/mcp', reachable: true, within: true, layman: true, error: null, start: 'silica mcp', container: null };
   it('says the service is fit, or why not, with its address', () => {
     expect(silicaLine(base)).toEqual({ ok: true, text: "Silica answers at http://127.0.0.1:8787/mcp, is new enough for scoped search, and serves Layman's store." });
     expect(silicaLine({ ...base, reachable: false, within: false, layman: false, error: 'Silica is not reachable at http://127.0.0.1:8787/mcp.' }))

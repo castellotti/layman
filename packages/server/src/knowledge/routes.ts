@@ -14,7 +14,7 @@ import { ACTIVITY_LIMIT, MAX_ACTIVITY_LIMIT, type ActivityReader } from './activ
 import { emptyOutcome, runQuery, type PipelineDeps } from './pipeline.js';
 import type { KnowledgeQuery, QueryStore } from './queries.js';
 import { TOO_WIDE, type KnowledgeScope } from './scope.js';
-import { startCommand, type SilicaProbe } from './silica-client.js';
+import { startCommand, type SilicaContainer, type SilicaProbe } from './silica-client.js';
 import { StoreError } from './store-files.js';
 
 /** The `knowledge:store` frame (mirrored in the web's ws-protocol.ts). */
@@ -41,8 +41,8 @@ export interface KnowledgeDeps {
   /** The Models section's settings: the model that will write answers. */
   analysis: () => AnalysisConfigType;
   broadcast: (message: KnowledgeMessage) => void;
-  /** The Silica service: its URL as requests go to it, and the probe. */
-  silica: { url: () => string; probe: () => Promise<SilicaProbe> };
+  /** The Silica service: its URL as requests go to it, the probe, and the compose overlay's Silica. */
+  silica: { url: () => string; probe: () => Promise<SilicaProbe>; container?: () => SilicaContainer | null };
   queries: QueryStore;
   /** Every Silica action Layman knows of: its own questions and the sessions' Silica calls. */
   activity: ActivityReader;
@@ -127,9 +127,10 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     if (!deps.enabled()) return off(reply);
     const store = deps.generator.status();
     const deployment = deps.showPath(deps.generator.deploymentPath());
+    const container = deps.silica.container?.() ?? null;
     return {
       store: { ...store, dir: deps.showPath(store.dir) },
-      silica: { url: deps.silica.url(), ...(await probe(request.query.probe === '1')), start: startCommand(deployment) },
+      silica: { url: deps.silica.url(), ...(await probe(request.query.probe === '1')), start: startCommand(deployment, container !== null), container },
       model: modelState(deps.analysis(), deps.env),
       harnesses: deps.recordedHarnesses(),
       deployment,

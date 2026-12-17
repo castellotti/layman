@@ -1,11 +1,11 @@
 # Silica beside a containerized Layman (optional overlay).
 #
 # Added by `make docker-run` / `make start` / `make update` (and scripts/build.sh) only when Layman
-# has written ~/.local/share/layman/silica/silica.config.yaml (the store was generated, in its
-# default folder) and the Silica image exists (`make silica-build`, from your Silica checkout;
+# has written ~/.local/share/layman/silica/silica.config.yaml (the store was generated, inside
+# that folder) and the Silica image exists (`make silica-build`, from your Silica checkout;
 # Layman ships and publishes no Silica image). The rule is in scripts/silica-compose.sh.
 #
-# By hand: LAYMAN_SILICA_TOKEN=$(scripts/silica-compose.sh --token) SILICA_USER=$(scripts/silica-compose.sh --user) \
+# By hand: LAYMAN_SILICA_TOKEN=$(scripts/silica-compose.sh --token) \
 #   docker compose -f docker-compose.yml -f docker-compose.silica.yml up -d
 #
 # Silica listens on 0.0.0.0 inside its container, which it does only with a token: Layman names
@@ -27,9 +27,11 @@ services:
     container_name: layman-silica
     # MAX_OUTPUT in packages/server/src/knowledge/render.ts: Silica's default cuts long lookups.
     command: ["mcp", "--http", "--bind", "0.0.0.0", "--max-output", "2000000"]
-    # So the state files on the host are yours: `scripts/silica-compose.sh --user` (the image's
-    # default is uid 1000).
-    user: "${SILICA_USER:-1000:1000}"
+    # The same user as Layman's container, which writes the silica folder: Generate makes the store
+    # 0700 and Layman makes state/, so any other user could read neither. That is root under rootful
+    # Docker (as Layman's own container), and your user under rootless engines and Docker Desktop.
+    # With every capability dropped, root here cannot read or write past file permissions.
+    user: "0:0"
     read_only: true
     tmpfs:
       - /tmp

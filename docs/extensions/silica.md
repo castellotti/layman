@@ -103,28 +103,32 @@ make docker-stop docker-run       # or make start / make update for the publishe
 ```
 
 `make docker-run` adds the Silica overlay (`docker-compose.silica.yml`) only when both are true:
-Layman has written `~/.local/share/layman/silica/silica.config.yaml` for the default store folder, and
+Layman has written `~/.local/share/layman/silica/silica.config.yaml` for a store inside that folder, and
 the image exists (`silica:local`, or `SILICA_IMAGE`). Otherwise it says which is missing and starts
 Layman as before. With the overlay:
 
 - **A token.** Inside its container Silica listens on all interfaces, which it refuses to do without a
-  token. The Makefile creates one once in `~/.local/share/layman/silica/token` (mode 0600) and passes it
+  token. The Makefile creates one once in `~/.local/share/layman/silica.token` (mode 0600) and passes it
   to both containers as `LAYMAN_SILICA_TOKEN`. When that variable is set, Layman names it in the
   deployment file (`server.tokens`, the variable's name, never the token) and rewrites the file at
   startup. Silica starts only after Layman reports healthy, so it always reads the file with the token's
   name. Natively, without the variable, the file stays tokenless.
 - **No published port.** Only Layman reaches Silica, on the compose network, at `http://silica:8787/mcp`.
-  A **Service URL** and token you set in Settings win over the container's. A Service URL left at its
-  default, or an empty token, gives way to them.
+  A **Service URL** and token you set in Settings win over the container's, and Settings says so under
+  the start command. Clear them, or set the URL back to its default, to use the container's Silica.
+  Settings' start command becomes `make docker-stop docker-run`, which restarts both containers.
 - **The store is read-only to Silica.** It reads and checks. Layman writes, including the corrections
   Silica returns as a recipe. The whole `silica/` folder is mounted read-only (Generate replaces the
   store by renaming a new folder into place, and a mount of the store itself would go on showing the
   old one), with `silica/state/` mounted writable over it for Silica's own files.
 - Silica's own hardening: a read-only root file system, no capabilities, no new privileges and a tmpfs
-  for `/tmp`. It runs as your user (as `0:0` under rootless Podman, which is your user there), so its
-  state files are yours.
+  for `/tmp`. It runs as the same user as Layman's container, which writes the folder (Generate makes the
+  store readable by its owner only, and Layman makes `state/`): root under rootful Docker, as Layman's own
+  container is, and your user under Docker Desktop and rootless Docker or Podman. With every capability
+  dropped, it cannot read or write past those files' permissions.
 
-A store in a folder of your choice is not mounted. Run Silica natively for it.
+A store in a folder of your choice outside `silica/` is not mounted. Run Silica natively for it
+(`make silica-native`, which also says what to do when the file still names the container's token).
 
 ## The store
 

@@ -884,13 +884,17 @@ Four rules that must not be relaxed casually:
   `<data dir>/silica` is mounted **read-only** into Silica with `state/` writable over it, never the store alone
   (Generate swaps the store in by rename, and a mount of the store would keep the deleted folder), so Silica reads
   and Layman writes, the corrections included; the state mount is `/config/state`, because the deployment file's
-  `state: state` is relative to the file and beats `SILICA_STATE_DIR`. Silica listens on `0.0.0.0` there and
-  refuses to without a token: `LAYMAN_SILICA_TOKEN` (created once by `--token`, mode 0600) is the only thing that
+  `state: state` is relative to the file and beats `SILICA_STATE_DIR`. Silica runs as `0:0`, capabilities dropped:
+  the same user as Layman's container, which owns the folder (root under rootful Docker; Generate makes the store
+  0700), and Layman makes `state/` beside the deployment file, so the host-side script writes nothing in `silica/`.
+  Silica listens on `0.0.0.0` there and refuses to without a token: `LAYMAN_SILICA_TOKEN` (created once by `--token`
+  in `<data dir>/silica.token`, mode 0600) is the only thing that
   makes the generated deployment file name `server.tokens` (the variable, never the token), Layman rewrites the
   file at startup (`KnowledgeGenerator.refreshDeployment`) and the `silica` service waits for Layman's health check,
   so a store made before the overlay still starts. No published port. `LAYMAN_SILICA_URL` / `LAYMAN_SILICA_TOKEN`
-  replace a **saved default** (the loopback URL, an empty token: any Settings save writes the whole block) but
-  never a value the user chose (`envOverDefaults`, `config.ts`).
+  replace a **saved default** (the loopback URL, an empty value: any Settings save writes the whole block), on load
+  and on update, but never a value the user chose (`envOverDefaults`, `config.ts`); the status's
+  `silica.container` (`containerState`) tells Settings when a chosen value beats the overlay's.
 
 - **Storage is harness-agnostic, not inside `~/.claude`** (`config/paths.ts`). Layman's SQLite
   database and runtime config are its own data, not Claude Code's — a user may run only Codex, Vibe,

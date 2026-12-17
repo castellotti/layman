@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ClientMessage } from '../../../lib/ws-protocol.js';
 import type { LaymanConfig, SilicaConfig } from '../../../lib/types.js';
 import { SectionTitle, SectionIntro, ToggleRow, FieldRow, ActionRow, CustomRow, SubRows, Code } from './primitives.js';
@@ -56,6 +56,14 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
   // The server deep-merges silica and silica.harnesses, so only the changed field is sent.
   const update = (changes: Partial<SilicaConfig>) => onSend({ type: 'config:update', config: { silica: changes } as Partial<LaymanConfig> });
   const { status, running, last, error, refresh, test, testing } = useKnowledgeStatus(silica.enabled);
+  // The status says whether a saved URL or token beats the container's: read it again once the server
+  // has the new value (session:config), or the note outlives the value it was about.
+  const seenService = useRef<string | null>(null);
+  useEffect(() => {
+    const key = `${silica.url}\n${silica.token}`;
+    if (seenService.current !== null && seenService.current !== key) refresh();
+    seenService.current = key;
+  }, [silica.url, silica.token, refresh]);
   const openSettings = useSessionStore((s) => s.openSettings);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -72,6 +80,7 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
   const harnesses = recordedHarnesses(status?.harnesses ?? {});
   const service = status ? silicaLine(status.silica) : null;
   const start = status?.silica.start ?? 'silica mcp --http --max-output 2000000 --config <data dir>/silica/silica.config.yaml';
+  const container = status?.silica.container ?? null;
 
   return (
     <>
@@ -103,10 +112,26 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
                 {service && !status?.silica.reachable ? 'Start it with:' : 'Started with:'}{' '}
                 <Code>{start}</Code> <CopyButton text={start} title="Copy the command" />
               </span>
-              <span style={help}>
-                The file is the one Layman writes beside the store when it generates or updates it. <Code>--max-output</Code> lets an
-                answer hold long turns whole. Bound to anything but loopback, Silica asks for a token of 16 characters or more.
-              </span>
+              {container ? (
+                <>
+                  <span style={help}>
+                    Silica runs in its own container beside Layman (<Code>docker-compose.silica.yml</Code>), with a token both
+                    containers share. The command restarts both.
+                  </span>
+                  {(container.urlOverridden || container.tokenOverridden) && (
+                    <span style={{ ...help, color: 'var(--warn)' }}>
+                      {container.urlOverridden ? `The URL above is used instead of the container's (${container.url})` : 'The token above is used instead of the container\'s'}
+                      {container.urlOverridden && container.tokenOverridden ? ', and so is the token' : ''}. Clear{' '}
+                      {container.urlOverridden && container.tokenOverridden ? 'them' : 'it'} to use the container&rsquo;s Silica.
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span style={help}>
+                  The file is the one Layman writes beside the store when it generates or updates it. <Code>--max-output</Code> lets an
+                  answer hold long turns whole. Bound to anything but loopback, Silica asks for a token of 16 characters or more.
+                </span>
+              )}
             </div>
           </CustomRow>
 

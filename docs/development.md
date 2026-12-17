@@ -326,12 +326,14 @@ from `scripts/glove-compose.sh`, its one copy, so they cannot drift apart again.
 
 The Silica overlay (`docker-compose.silica.yml`) follows the same pattern through
 `scripts/silica-compose.sh`: it is added only when Layman has written
-`~/.local/share/layman/silica/silica.config.yaml` for the default store folder and the Silica image
-exists (`make silica-build` builds `silica:local` from `SILICA_DIR`, default `../silica`). The
-script's `--token` creates the token the two containers share (once, mode 0600) and Silica's
-`state/` folder, so a container never creates them as root, and `--user` picks the user Silica runs as
-(yours under Docker, `0:0` under rootless Podman). `make docker-stop` and `make stop` remove orphans,
-so the `silica` container goes with Layman even once the overlay no longer applies. Natively,
+`~/.local/share/layman/silica/silica.config.yaml` for a store inside that folder and the Silica image
+exists (`make silica-build` builds `silica:local` from `SILICA_DIR`, default `../silica`). The check
+runs when the recipe runs, so `make silica-build docker-run` works in one go. The script's `--token`
+creates the token the two containers share (once, mode 0600, in `~/.local/share/layman/silica.token`,
+outside the `silica/` folder, which Layman's container owns), and a failure to create it fails the
+target. Silica runs as `0:0` with every capability dropped: the same user as Layman's container, which
+writes the store and `state/`. Every `up` and `down` removes orphans, so the `silica` container goes
+once the overlay no longer applies. Natively,
 `make silica-native` prints the start command. Details: `docs/extensions/silica.md` → Running Silica.
 
 Podman runs the same `docker-compose.yml` unchanged. Two engine differences are worth

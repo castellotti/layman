@@ -49,7 +49,7 @@ import { KnowledgeGenerator } from './knowledge/generator.js';
 import { registerKnowledgeRoutes } from './knowledge/routes.js';
 import { QueryStore } from './knowledge/queries.js';
 import { ActivityReader } from './knowledge/activity.js';
-import { SilicaClient, startCommand } from './knowledge/silica-client.js';
+import { containerState, SilicaClient, startCommand } from './knowledge/silica-client.js';
 import { resolveInstanceUrl } from './export/urls.js';
 import { tildeHostPath, toHostPath } from './netobs/discovery.js';
 import { SqliteNetHistory } from './netobs/persist.js';
@@ -751,7 +751,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
       showPath: tildeHostPath,
       hostPath: toHostPath,
       recordedHarnesses: () => countRecordedSessionsByAgentType(db),
-      silica: { url: () => silicaClient.url(), probe: () => silicaClient.probe() },
+      silica: { url: () => silicaClient.url(), probe: () => silicaClient.probe(), container: () => containerState(process.env, getConfig().silica) },
       queries: knowledgeQueries,
       activity: new ActivityReader(db),
       filterText: (text) => (getConfig().piiFilter ? redactString(text) : text),
@@ -765,7 +765,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
             ? { complete: (system, user, options) => analysisEngine.complete(system, user, options, 'high') }
             : null),
           settings: () => ({ facts, maxAnswerTokens, expandQueries }),
-          startCommand: () => startCommand(tildeHostPath(knowledgeGenerator.deploymentPath())),
+          startCommand: () => startCommand(tildeHostPath(knowledgeGenerator.deploymentPath()), !!process.env.LAYMAN_SILICA_TOKEN),
         };
       },
     });
