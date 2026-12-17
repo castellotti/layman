@@ -278,6 +278,8 @@ The tab is listed after the other tabs while the extension is on (shortcut `K`).
 tab and no shortcut, and an address that names it (`?view=knowledge`, `/k/<id>`) says Silica is off and
 offers Settings, rather than sending you elsewhere.
 
+![The Knowledge tab: an answer across sessions, its checks, and a source opened](../images/knowledge.png)
+
 It is one screen in three bands:
 
 - **The scope**, one row. *Sessions*: the session chosen in the header (all sessions when none is), or
@@ -302,9 +304,18 @@ It is one screen in three bands:
   answer aloud (with text to speech on); the link button copies the question's address. With no model
   set, the tab says so and the checked records are the result. **Checks** lists the five steps as they
   run (a step that did not run says why: no model set, nothing to search, not reached), then
-  **Sources**: the cited ones first, then the rest under "Not cited". A source opens to its text,
+  **Sources**: the cited ones first, then the rest under "Not cited". A turn is named by its prompt's
+  first line, and when that is a short reply ("y", "go on") by the start of the answer after it
+  (`y → Done. Both cards are updated.`); a session's fact by its field and value (`Project: ha-plant-control`,
+  `Turns: 39`), since the session's name is on the line below. A source opens to its text (wrapped),
   Silica's sentence about the check, the snapshot it was checked against and its revision, and **Open
   turn** (a session's fact opens the session).
+
+  ![A source the store had wrong: Updated, and the file corrected](../images/knowledge-updated.png)
+
+  A source whose concept no longer matched its session reads **Updated**: Silica answered from Layman's
+  record, the lookup line counts it (`5 facts · 5 verified · 1 updated`) and the repair line says
+  `1 file corrected`. Above, the concept was edited by hand to say 77°F; the answer says 78°F, as recorded.
 
 When the store does not exist, the tab offers to generate it (in Settings); when the folder holds
 something else, it says so; when Silica does not answer, it gives the address tried and the command that

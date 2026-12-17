@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  agoWords, answerLine, KNOWLEDGE_LEGEND, KNOWLEDGE_STATES, orderedFacts, progressLine, recordedHarnesses, resultLine, shortTime, silicaLine,
+  agoWords, answerLine, factLabel, KNOWLEDGE_LEGEND, KNOWLEDGE_STATES, orderedFacts, progressLine, recordedHarnesses, resultLine, shortTime, silicaLine,
   stateSentence, stepRows, storeLine, verdictState, type StoreStatus,
 } from './knowledge-format.js';
 import type { KnowledgeQuery, KnowledgeStep, KnowledgeVerdict } from './knowledge-types.js';
@@ -146,5 +146,24 @@ describe('the answer line, the order of sources and when', () => {
     expect(agoWords(now - 3 * 3_600_000, now)).toBe('3 h ago');
     expect(agoWords(now - 86_400_000, now)).toBe('1 day ago');
     expect(agoWords(Date.UTC(2026, 10, 2, 9), now, 'UTC')).toBe('2 Nov');
+  });
+});
+
+describe('factLabel', () => {
+  const turn = (title: string, value: string) => ({ kind: 'turn' as const, key: 'turns/s/p#turn', title, value });
+  it('is a turn\'s prompt, with the response\'s first line when the prompt is a short reply', () => {
+    expect(factLabel(turn('How should the seedlings be watered?', '\n## Prompt\n\nHow…\n\n## Response\n\nFrom below.')))
+      .toBe('How should the seedlings be watered?');
+    expect(factLabel(turn('y', '\n## Prompt\n\ny\n\n## Response\n\nDone. Both cards are updated.\nMore.'))).toBe('y → Done. Both cards are updated.');
+    expect(factLabel(turn('go on', 'no response heading'))).toBe('go on');
+    expect(factLabel(turn('', ''))).toBe('turns/s/p#turn');
+  });
+  it('is a session fact\'s field and value, not the session\'s name', () => {
+    const f = (field: string, value: string) => ({ kind: 'session' as const, key: `sessions/s#${field}`, title: 'Plant control', value });
+    expect(factLabel(f('project', 'ha-plant-control'))).toBe('Project: ha-plant-control');
+    expect(factLabel(f('turns', '39'))).toBe('Turns: 39');
+    expect(factLabel(f('harness', 'claude-code'))).toBe('Harness: Claude Code');
+    expect(factLabel(f('last-active', '2026-06-10T22:05:55.000Z'), 'UTC')).toBe('Last active: 10 Jun 22:05');
+    expect(factLabel(f('unknown', 'x'))).toBe('Plant control');
   });
 });

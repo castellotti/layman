@@ -4,7 +4,7 @@
  */
 import React, { useEffect, useRef } from 'react';
 import type { KnowledgeFact, KnowledgeQuery } from '../../lib/knowledge-types.js';
-import { harnessLabel, KNOWLEDGE_LEGEND, orderedFacts, seconds, shortTime, stateSentence, stepRows, verdictState, type StepState } from '../../lib/knowledge-format.js';
+import { factLabel, harnessLabel, KNOWLEDGE_LEGEND, orderedFacts, seconds, shortTime, stateSentence, stepRows, verdictState, type StepState } from '../../lib/knowledge-format.js';
 import { factRoute } from '../../lib/knowledge-cite.js';
 import { buildPath } from '../../lib/layman-url.js';
 import { usePrinting } from '../../hooks/usePrinting.js';
@@ -53,6 +53,7 @@ function OpenFact({ fact }: { fact: KnowledgeFact }) {
 
 function SourceRow({ fact, open, lit, dim, onToggle }: { fact: KnowledgeFact; open: boolean; lit: boolean; dim: boolean; onToggle: () => void }) {
   const state = verdictState(fact);
+  const label = factLabel(fact);
   const sid = fact.sessionId ?? '';
   const when = fact.at !== null ? shortTime(fact.at) : '';
   const checked = fact.verdict.checkedAt ? shortTime(Date.parse(fact.verdict.checkedAt)) : '';
@@ -63,14 +64,14 @@ function SourceRow({ fact, open, lit, dim, onToggle }: { fact: KnowledgeFact; op
       border: `var(--stroke) solid ${lit ? tokenColor('accent', '45%') : 'transparent'}`,
     }}>
       {/* A role=button div, not a <button>: print hides buttons, and the number, state and title are content. */}
-      <div {...asButton(`${fact.n}: ${KNOWLEDGE_LEGEND[state].word}, ${fact.title || fact.key}`, onToggle)} aria-expanded={open} style={{
+      <div {...asButton(`${fact.n}: ${KNOWLEDGE_LEGEND[state].word}, ${label}`, onToggle)} aria-expanded={open} style={{
         display: 'flex', flexDirection: 'column', gap: sp(3), width: '100%', textAlign: 'left', padding: sp('6px 8px'),
         cursor: 'pointer', color: 'var(--text)', fontFamily: 'var(--font-ui)',
       }}>
         <span style={{ display: 'flex', alignItems: 'center', gap: sp(8), minWidth: 0, width: '100%' }}>
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-muted)', minWidth: sp(14), textAlign: 'right' }}>{fact.n}</span>
           <StateChip state={state} />
-          <span style={{ flex: 1, minWidth: 0, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fact.title || fact.key}</span>
+          <span style={{ flex: 1, minWidth: 0, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
         </span>
         <span style={{ paddingLeft: sp(22), fontSize: 10.5, color: 'var(--text-faint)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {[harnessLabel(fact.harness), fact.sessionName, when].filter(Boolean).join(' · ')}
@@ -81,7 +82,8 @@ function SourceRow({ fact, open, lit, dim, onToggle }: { fact: KnowledgeFact; op
           {state === 'updated' && (
             <div style={{ color: 'var(--info)' }}>The store said something else; Silica answered from Layman’s record and the file was corrected.</div>
           )}
-          <PlainBlock text={fact.value} tone="output" maxLines={12} />
+          {/* A session fact's value is already in its label ("Turns: 39"). */}
+          {fact.kind !== 'session' && <PlainBlock text={fact.value.trim()} tone="prose" maxLines={12} />}
           <div>{stateSentence(fact)}{fact.verdict.detail ? ` ${fact.verdict.detail}` : ''}</div>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--text-faint)', overflowWrap: 'anywhere' }}>
             {[sid ? `snapshots/${sid}.json` : '', fact.verdict.sourceRev ? `rev ${fact.verdict.sourceRev.slice(0, 12)}` : '', checked ? `checked ${checked}` : '', fact.verdict.cached ? 'from Silica’s cache' : '']

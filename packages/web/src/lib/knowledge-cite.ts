@@ -7,6 +7,7 @@
  */
 import type { KnowledgeFact } from './knowledge-types.js';
 import { buildPath, buildUrl, type LaymanRoute } from './layman-url.js';
+import { factLabel } from './knowledge-format.js';
 
 export type CitePart = { text: string } | { cite: number };
 
@@ -118,13 +119,13 @@ export function factPath(fact: Pick<KnowledgeFact, 'sessionId' | 'promptEventId'
 
 /** Copy on an answer: the question, the answer, and the cited sources' titles and addresses. */
 export function answerCopyText(
-  q: { question: string; answer: string | null; facts: ReadonlyArray<Pick<KnowledgeFact, 'n' | 'title' | 'cited' | 'sessionId' | 'promptEventId'>> },
+  q: { question: string; answer: string | null; facts: ReadonlyArray<Pick<KnowledgeFact, 'n' | 'kind' | 'key' | 'title' | 'value' | 'cited' | 'sessionId' | 'promptEventId'>> },
   instanceUrl: string,
 ): string {
   const cited = q.facts.filter((f) => f.cited).sort((a, b) => a.n - b.n);
   const sources = cited.map((f) => {
     const r = factRoute(f);
-    return `[${f.n}] ${f.title}${r ? ` ${buildUrl(instanceUrl, r)}` : ''}`;
+    return `[${f.n}] ${factLabel(f)}${r ? ` ${buildUrl(instanceUrl, r)}` : ''}`;
   });
   return [q.question, q.answer ?? '', sources.length ? sources.join('\n') : ''].filter(Boolean).join('\n\n') + '\n';
 }

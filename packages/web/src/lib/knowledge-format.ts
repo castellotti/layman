@@ -96,6 +96,40 @@ export function shortTime(ms: number, zone?: string): string {
   return `${get('day')} ${get('month')} ${get('hour')}:${get('minute')}`;
 }
 
+/** A session fact's field, by the fact id after `#` in its key (`render.ts`'s `SESSION_FIELDS`). */
+const SESSION_FIELD_WORDS: Record<string, string> = {
+  harness: 'Harness', project: 'Project', started: 'Started', 'last-active': 'Last active', turns: 'Turns',
+};
+
+/** A prompt shorter than this ("y", "go on") says nothing alone, so the label adds the response's start. */
+const SHORT_PROMPT = 16;
+
+/**
+ * What a source is called in the list and in Copy. A turn is its prompt's first line, and when that is
+ * a short reply the response's first line after it ("y → Done. Both live cards are updated…"). A
+ * session fact is its field and value ("Project: ha-plant-control"), since its title, the session's
+ * name, is the same for all five and is already on the row's second line.
+ */
+export function factLabel(fact: Pick<KnowledgeFact, 'kind' | 'key' | 'title' | 'value'>, zone?: string): string {
+  const title = fact.title.trim();
+  if (fact.kind === 'session') {
+    const field = fact.key.slice(fact.key.lastIndexOf('#') + 1);
+    const word = SESSION_FIELD_WORDS[field];
+    if (word) {
+      const v = fact.value.trim();
+      const at = field === 'started' || field === 'last-active' ? Date.parse(v) : NaN;
+      const shown = field === 'harness' ? harnessLabel(v) : Number.isFinite(at) ? shortTime(at, zone) : v;
+      return `${word}: ${shown}`;
+    }
+  }
+  if (fact.kind === 'turn' && title.length < SHORT_PROMPT) {
+    const m = /(?:^|\n)## Response\s*\n+([^\n]+)/.exec(fact.value);
+    const reply = m?.[1].trim();
+    if (reply) return title ? `${title} → ${reply}` : reply;
+  }
+  return title || fact.key;
+}
+
 /**
  * The store's one state line: "906 sessions · 5,902 turns · 88 MB · generated 12 Dec 14:02 ·
  * 3 sessions behind", or what to do when there is none.

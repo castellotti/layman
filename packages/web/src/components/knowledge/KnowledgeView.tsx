@@ -102,7 +102,8 @@ function KnowledgePane() {
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
   const silica = status ? silicaLine(status.silica) : null;
-  const blocked = !ready ? 'Generate the store first'
+  const blocked = status === null ? 'Reading the store’s state…'
+    : !ready ? 'Generate the store first'
     : silica && !silica.ok ? 'Silica is not reachable: start it, then ask'
       : isEmptyScope(scope) ? (sel.awaitingGlove ? 'This glove session has no prompt yet' : 'Choose a session to ask about')
         : !stale && info?.tooWide ? 'Narrow the time range or choose fewer sessions'

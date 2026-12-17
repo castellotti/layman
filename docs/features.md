@@ -162,6 +162,8 @@ Setup, the feed's contract and the rules behind it: [extensions/styx.md](extensi
 
 With **Settings → Extensions → Silica** on, Layman keeps a knowledge store made from its records, in the Open Knowledge Format: a concept per session, per turn (the prompt and its final answer), per turn's interim messages and per turn's tool names. [Silica](https://github.com/castellotti/silica) checks every fact against a snapshot of its session. **Generate**, **Update** and **Remove** are in that Settings section, with progress and a line saying how far the store is behind the records. Layman's database stays the source of truth: the store can be removed and generated again to the same bytes. Questions are asked in the **Knowledge** tab (`K`), about all sessions, one or several, over any span of time: Layman brings the store up to date for the sessions asked about, Silica returns the matching facts checked against the records (and corrects any that drifted), and the model under Settings → Models, when one is set, writes an answer whose `[n]` citations open the records they came from. Beside the answer, **Checks** shows each step as it runs and each source with its state in words (Verified, Updated, Unchanged, Not verified). Questions are kept locally, each with an address (`/k/<id>`), and are also reachable through the API (`/api/knowledge/queries`).
 
+![The Knowledge tab](images/knowledge.png)
+
 Setup, the store's layout and the rules behind it: [extensions/silica.md](extensions/silica.md).
 
 ## Themes and appearance
