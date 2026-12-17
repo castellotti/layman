@@ -614,10 +614,13 @@ packages/server/src/knowledge/prompts.ts      pure: the plan and answer prompts,
 packages/server/src/knowledge/pipeline.ts     runQuery: prepare, plan, lookup, repair, answer, each step reported as it runs
 packages/server/src/knowledge/pipeline.silica.test.ts   the pipeline against the real service (a stale concept found and corrected)
 packages/server/src/knowledge/queries.ts      kept questions: the knowledge_queries table (migration 8), at most 500, local only
+packages/server/src/knowledge/activity.ts     Activity: the kept questions and the sessions' Silica calls (extensionOf), merged newest first
+packages/server/src/events/extension.ts       extensionOf: which extension a tool call is (Silica), byte-identical in packages/web/src/lib/
 packages/web/src/lib/knowledge-types.ts        the scope, facts, steps and kept question (mirror of the server's)
 packages/web/src/lib/knowledge-format.ts       the status types (mirror), harness labels, the state line; KNOWLEDGE_LEGEND, verdictState, stepRows
 packages/web/src/lib/knowledge-scope.ts        pure: scopeOf (the store's selection → the scope sent), the scope and a range in words
 packages/web/src/lib/knowledge-cite.ts         pure: an answer's [n] → links to its sources (never inside code), a fact's address, Copy's text
+packages/web/src/lib/knowledge-activity.ts     pure: an Activity row in words (actor, action, what, result)
 packages/web/src/hooks/useKnowledgeStatus.ts   the status, refetched when an operation ends; the frames' own small store
 packages/web/src/hooks/useKnowledge.ts         the scope's counts (debounced), a question by id or prefix, ask, the kept questions
 packages/web/src/stores/knowledgeStore.ts      the questions by id, fed by knowledge:query frames; an older frame never replaces a newer state
@@ -656,6 +659,20 @@ The **Knowledge tab** (`ViewMode` `'knowledge'`, `K`, listed last while `silica.
   tab mounts.
 - Nothing polls: the status is read on mount, on window focus, when a store operation or a question ends,
   and on the refresh button (which probes again); the scope's counts 300 ms after the scope changes.
+- **Two Silicas, told apart by construction** (Activity, `knowledgeActivity`, not in the address). The
+  tab's own questions never pass through a harness or `EventStore`, so they are only ever `knowledge_queries`
+  rows (actor Layman); a session's Silica is its recorded tool calls, recognised at read time by
+  `extensionOf(toolName, toolInput)` (`events/extension.ts`, **byte-identical** in `packages/web/src/lib/`,
+  one fixture `events/extension-fixture.json` read by both suites, the web one failing if the files differ:
+  `station.ts`'s arrangement). Unlike `station.ts` it has one import, `./station.js`, the same line in both
+  packages, so the shell scanner is not written twice. An MCP name is structural (`mcp__plugin_silica_<server>__silica_*`,
+  `mcp__silica__silica_*`; a `silica` server's other tools are not Silica); a bare name only for Silica's four
+  tools; a shell line is a reading (`silica`, `npx silica`, `node …/silica.mjs`, after wrappers). A new
+  extension or tool name is a fixture row. The route selects candidates in SQL (tool-call types, `instr(data_json,
+  'silica')`, session and time first) and confirms each with `extensionOf`, stopping at the limit; only the
+  name and input leave SQLite. A call's result is its event's state; nothing is parsed from its output, and
+  its subject is its arguments only. The plugin's own hook lookups are not recorded and the view says so.
+  `ExtensionChip` puts a **Silica** chip on a Logs row and an Activity feed row only while `silica.enabled`.
 
 **Off means off**: with `silica.enabled` false there is no tab and every `/api/knowledge/` route answers
 404, checked per request (as Styx does). Generate and Update answer 202 and report through

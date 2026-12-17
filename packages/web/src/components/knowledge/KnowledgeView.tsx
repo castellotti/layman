@@ -13,7 +13,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { RecordedSession } from '../../lib/types.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import { useKnowledgeStatus } from '../../hooks/useKnowledgeStatus.js';
-import { askQuestion, useKnowledgeQuery, useKnowledgeScopeInfo } from '../../hooks/useKnowledge.js';
+import { askQuestion, useKnowledgeActivity, useKnowledgeQuery, useKnowledgeScopeInfo } from '../../hooks/useKnowledge.js';
 import { isEmptyScope, scopeOf } from '../../lib/knowledge-scope.js';
 import { silicaLine } from '../../lib/knowledge-format.js';
 import { sessionDisplayName } from '../../lib/session-state.js';
@@ -23,6 +23,8 @@ import { ScopeBar } from './ScopeBar.js';
 import { AnswerPane } from './AnswerPane.js';
 import { ChecksPane } from './ChecksPane.js';
 import { HistoryPopover } from './HistoryPopover.js';
+import { ActivityPane } from './ActivityPane.js';
+import { SegmentedControl } from '../primitives/index.js';
 import { buttonStyle, Centered, CommandLine } from './kui.js';
 import { rad, sp } from '../../lib/density.js';
 
@@ -60,10 +62,14 @@ function useRecordedSessions(): RecordedSession[] | null {
 
 function KnowledgePane() {
   const { status, error: statusError, refresh, test, testing } = useKnowledgeStatus(true);
+  const activity = useSessionStore((s) => s.knowledgeActivity);
+  // Activity is read again on its Refresh, on focus and when a question ends.
+  const [activityBump, setActivityBump] = useState(0);
   // Read again when the window comes back: the service may have been started meanwhile.
   useEffect(() => {
-    window.addEventListener('focus', refresh);
-    return () => window.removeEventListener('focus', refresh);
+    const onFocus = () => { refresh(); setActivityBump((n) => n + 1); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, [refresh]);
 
   const sel = useSessionStore(useShallow((s) => ({
@@ -97,6 +103,8 @@ function KnowledgePane() {
     refresh();
   }, [ended, query?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const { info, error: infoError, stale } = useKnowledgeScopeInfo(ready, scope, bump + (status?.store.updatedAt ?? 0));
+  // Activity needs no store: the questions are kept apart from it and the calls are Layman's records.
+  const { rows: activityRows, error: activityError } = useKnowledgeActivity(activity && !isEmptyScope(scope), scope, bump + activityBump);
 
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
@@ -151,6 +159,10 @@ function KnowledgePane() {
   }, []);
 
   const content = (() => {
+    if (activity) {
+      if (isEmptyScope(scope)) return <Centered>{sel.awaitingGlove ? 'This glove session has no prompt yet.' : 'Choose a session.'}</Centered>;
+      return <ActivityPane rows={activityRows} error={activityError} name={name} onRefresh={() => setActivityBump((n) => n + 1)} />;
+    }
     if (status === null) return <Centered>{statusError ? `The store’s state could not be read: ${statusError}` : 'Reading the store’s state…'}</Centered>;
     if (status.store.foreign) {
       return (
@@ -208,6 +220,8 @@ function KnowledgePane() {
       <form data-print-hide="" onSubmit={(e) => { e.preventDefault(); void ask(); }} style={{
         display: 'flex', alignItems: 'center', gap: sp(8), padding: sp('8px 16px'), flexShrink: 0, borderBottom: 'var(--stroke) solid var(--border)',
       }}>
+        <SegmentedControl options={[{ value: 'ask', label: 'Ask' }, { value: 'activity', label: 'Activity' }]}
+          value={activity ? 'activity' : 'ask'} onChange={(v) => useSessionStore.getState().setKnowledgeActivity(v === 'activity')} />
         <input type="text" aria-label="Question" value={question} onChange={(e) => setQuestion(e.target.value)}
           disabled={blocked !== null} placeholder={blocked ?? 'Ask about these sessions…'}
           style={{

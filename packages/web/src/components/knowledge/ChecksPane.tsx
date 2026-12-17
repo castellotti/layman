@@ -10,7 +10,7 @@ import { buildPath } from '../../lib/layman-url.js';
 import { usePrinting } from '../../hooks/usePrinting.js';
 import { PlainBlock } from '../shared/PlainBlock.js';
 import { asButton } from '../primitives/index.js';
-import { StateChip } from './kui.js';
+import { followHere, StateChip } from './kui.js';
 import { tokenColor } from '../../lib/tokens.js';
 import { rad, sp } from '../../lib/density.js';
 
@@ -35,13 +35,7 @@ function OpenFact({ fact }: { fact: KnowledgeFact }) {
   if (!route) return null;
   return (
     <a href={buildPath(route)} data-print-hide=""
-      onClick={(e) => {
-        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-        e.preventDefault();
-        // Through the router, as Back would: the address changes first, so a missing turn's error names it.
-        window.history.pushState(null, '', buildPath(route));
-        window.dispatchEvent(new PopStateEvent('popstate'));
-      }}
+      onClick={(e) => followHere(e, buildPath(route))}
       style={{
         alignSelf: 'flex-start', padding: sp('3px 9px'), borderRadius: rad(5), fontSize: 11, textDecoration: 'none',
         color: 'var(--text)', background: 'var(--bg-pill)', border: 'var(--stroke) solid var(--border-strong)',

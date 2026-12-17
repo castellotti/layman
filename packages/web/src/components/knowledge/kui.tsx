@@ -98,3 +98,14 @@ export function moveFocusIn(list: HTMLElement | null, selector: string, e: React
   const next = items[at < 0 ? 0 : Math.max(0, Math.min(items.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))];
   if (next) { e.preventDefault(); next.focus(); }
 }
+
+/**
+ * A link's click that opens its address here the way the address would (through the router, as
+ * Back does, so a missing entity's error names it); a modified click is left to the browser.
+ */
+export function followHere(e: React.MouseEvent, path: string): void {
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  window.history.pushState(null, '', path);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+}

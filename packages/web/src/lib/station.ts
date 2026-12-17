@@ -10,7 +10,8 @@
  * Two copies, byte-identical: `packages/server/src/events/station.ts` and
  * `packages/web/src/lib/station.ts`. Both test suites read one fixture
  * (`packages/server/src/events/station-fixture.json`) and the web suite fails if the files differ.
- * Keep this file free of imports so that stays possible.
+ * Keep this file free of imports so that stays possible. `extension.ts` (which extension a call
+ * belongs to) imports its shell scanner and name rules from here rather than keep a second copy.
  */
 
 export type StationId =
@@ -378,7 +379,7 @@ function unwrapShell(words: string[], powershell: boolean): string[][] {
  * A command's own name: no folder before it, and a Windows program without `.exe`, `.cmd` or `.bat`
  * and in lower case, since Windows does not tell `CURL.EXE` from `curl`.
  */
-function nameOf(word = ''): string {
+export function nameOf(word = ''): string {
   const name = word.replace(/\\/g, '/').split('/').pop() ?? word;
   const program = name.replace(/\.(exe|cmd|bat)$/i, '');
   return program === name ? name : program.toLowerCase();
@@ -595,7 +596,7 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
  * A shell tool's command line: a string, or an argv array as older Codex records it. An argv of
  * `bash -lc <script>` is the script; any other argv is its words, quoted back so spaces survive.
  */
-function commandLine(input: Record<string, unknown>): string {
+export function commandLine(input: Record<string, unknown>): string {
   const c = input.command ?? input.cmd;
   if (!Array.isArray(c)) return str(c);
   const argv = c.map(String);
@@ -605,7 +606,7 @@ function commandLine(input: Record<string, unknown>): string {
 }
 
 /** Tools whose input is a shell line, as each harness names them once normalised. */
-const SHELL_TOOLS = new Set(['Bash', 'shell', 'local_shell', 'exec_command']);
+export const SHELL_TOOLS: ReadonlySet<string> = new Set(['Bash', 'shell', 'local_shell', 'exec_command']);
 
 /** Tools by name, across every harness Layman records. A name not here falls to the rules below. */
 const TOOL_STATIONS: Record<string, StationId> = {
@@ -651,7 +652,7 @@ const SHELL_SERVERS = new Set(['terminal', 'shell', 'desktop-commander']);
 const FILE_SERVERS = new Set(['filesystem', 'fs']);
 
 /** `mcp__server__tool`, as claude-code and pi name an MCP tool. */
-function mcpParts(tool: string): [string, string] | undefined {
+export function mcpParts(tool: string): [string, string] | undefined {
   const m = /^mcp__([^_].*?)__(.+)$/.exec(tool);
   return m ? [m[1], m[2]] : undefined;
 }

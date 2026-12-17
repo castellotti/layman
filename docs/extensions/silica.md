@@ -338,6 +338,49 @@ away from the tab, but are not part of the address: a kept question's own scope 
 
 Print (Export to PDF) gives the question, the answer and every source opened in full.
 
+## Activity: who used Silica
+
+**Ask | Activity**, at the left of the question's row, switches the tab to a list of every Silica action
+Layman knows of in the scope (the same sessions and time range), newest first:
+
+![Activity: the tab's own questions and the sessions' own Silica calls](../images/knowledge-activity.png)
+
+| Column | |
+|---|---|
+| When | When it was asked or called |
+| Actor | **Layman**, for a question asked in this tab; otherwise the session whose agent called Silica, by its name and harness |
+| Action | `question`, or what the session's agent did: `lookup`, `verify`, `submit`, `status`, or a `silica` command (`check-store`, `mcp`…) |
+| What | The question; a lookup's query, a verify's fact keys, a submit's target. Never what Silica answered |
+| Result | A question's records by their state (`8 records · 7 verified · 1 updated`), or how it failed; a call's own result as recorded: `ok`, `failed`, or `no result recorded` |
+
+A question opens here; a session's call opens in Logs. In **All sessions** every question is listed; in
+a narrower scope, those whose own scope overlaps it (a question about all sessions overlaps every one).
+
+There are two Silicas here, and they cannot be confused:
+
+- **Layman's** (this tab) never appears in a session. Layman asks the Silica service and the model
+  itself, through no harness, and keeps the question in its own table. It is listed as **Layman**.
+- **A session's** is Silica's own plugin or extension inside a monitored session. Its calls are that
+  session's tool calls, recognised by their names when they are read (nothing is stored, so all history
+  is covered):
+
+  | Recorded as | Where from | How sure |
+  |---|---|---|
+  | `mcp__plugin_silica_silica__silica_lookup` (and `…silica-remote__…`) | Silica's Claude Code plugin, local or remote server | As sure as the harness's own naming: the server's name is part of the tool's |
+  | `mcp__silica__silica_lookup` | A server added by hand (`claude mcp add silica …`), or Pi's extension in its remote mode | The same |
+  | `silica_lookup`, `silica_verify`, `silica_submit`, `silica_status` | Pi's extension | Only these four names are taken as Silica's |
+  | A shell command that runs `silica` (`silica lookup …`, `npx silica …`, `node …/silica.mjs …`) | Any harness's shell tool | A reading of the command line, not proof. `echo silica` or a path holding the word is not a call |
+
+  Such a call also wears a small **Silica** chip on its Logs row and its row in the Activity tab's feed
+  (while the extension is on), whose tip names the action.
+
+What is not listed: **lookups the Silica plugin makes by itself before a prompt** (its
+`UserPromptSubmit` hook) and its end-of-turn check. Another plugin's hooks do not reach Layman's, and
+Layman does not read them from transcripts; they show only when the agent then calls a Silica tool.
+
+Once a session has used Silica, its turns, with what Silica told it, are records like any other and go
+into the store at the next Update.
+
 ## The API
 
 All under `/api/knowledge/`, all 404 while the extension is off.
@@ -351,6 +394,7 @@ All under `/api/knowledge/`, all 404 while the extension is off.
 | `GET /queries?limit=&before=<id>` | Kept questions, newest first, without their steps and facts; `before` is the last id of the page before |
 | `GET /queries/:id` | One, whole; an unambiguous id prefix of 8 or more characters works |
 | `DELETE /queries/:id`, `DELETE /queries` | Delete one, or all that are not running |
+| `GET /activity?sessions=<id,id>&from=&to=&limit=` | Activity, newest first (at most 500, default 100): `{ rows }`, each a `question` (`id, at, question, status, error, facts` with each fact's verdict) or a `call` (`id` of the event, `at, sessionId, harness, action, via, subject, result`). No `sessions`: all |
 
 A scope is `{ sessions: string[] | null, from: ms | null, to: ms | null, interim: boolean, tools: boolean }`;
 `to` is exclusive (a day ends at the next midnight, as the Calendar writes it), and null runs until now.

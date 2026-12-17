@@ -10,6 +10,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { AnalysisConfigType } from '../config/schema.js';
 import { modelState } from '../analysis/engine.js';
 import { NoStoreError, StoreBusyError, type KnowledgeGenerator, type StoreOp, type StoreProgress, type StoreResult } from './generator.js';
+import { ACTIVITY_LIMIT, MAX_ACTIVITY_LIMIT, type ActivityReader } from './activity.js';
 import { emptyOutcome, runQuery, type PipelineDeps } from './pipeline.js';
 import type { KnowledgeQuery, QueryStore } from './queries.js';
 import { TOO_WIDE, type KnowledgeScope } from './scope.js';
@@ -43,6 +44,8 @@ export interface KnowledgeDeps {
   /** The Silica service: its URL as requests go to it, and the probe. */
   silica: { url: () => string; probe: () => Promise<SilicaProbe> };
   queries: QueryStore;
+  /** Every Silica action Layman knows of: its own questions and the sessions' Silica calls. */
+  activity: ActivityReader;
   /** What a question runs with (the service, the model, the settings), read when it is asked. */
   pipeline: () => PipelineDeps;
   /** The PII string filter, applied to a question before it is kept or sent anywhere. */
@@ -290,6 +293,20 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     if (running.has(found.id)) return reply.code(409).send({ error: 'The question is still running.' });
     if (!deps.queries.delete(found.id)) return reply.code(404).send({ error: 'No such question.' });
     return { deleted: 1 };
+  });
+
+  // `sessions` is a comma-separated list (absent: all), `from`/`to` ms (`to` exclusive).
+  fastify.get<{ Querystring: { sessions?: string; from?: string; to?: string; limit?: string } }>('/api/knowledge/activity', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    const q = request.query;
+    const scope = parseScope({
+      sessions: q.sessions === undefined ? null : q.sessions.split(',').filter(Boolean),
+      from: q.from === undefined ? null : Number(q.from),
+      to: q.to === undefined ? null : Number(q.to),
+    });
+    if (typeof scope === 'string') return reply.code(400).send({ error: scope });
+    const limit = Math.min(Math.max(Number.parseInt(q.limit ?? '', 10) || ACTIVITY_LIMIT, 1), MAX_ACTIVITY_LIMIT);
+    return { rows: deps.activity.read(scope, limit) };
   });
 
   fastify.delete('/api/knowledge/queries', async (_request, reply) => {

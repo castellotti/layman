@@ -48,6 +48,7 @@ import { expandHome, laymanDataDir, settingDir, silicaDir, silicaStoreDir } from
 import { KnowledgeGenerator } from './knowledge/generator.js';
 import { registerKnowledgeRoutes } from './knowledge/routes.js';
 import { QueryStore } from './knowledge/queries.js';
+import { ActivityReader } from './knowledge/activity.js';
 import { SilicaClient, startCommand } from './knowledge/silica-client.js';
 import { resolveInstanceUrl } from './export/urls.js';
 import { tildeHostPath } from './netobs/discovery.js';
@@ -742,6 +743,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
       recordedHarnesses: () => countRecordedSessionsByAgentType(db),
       silica: { url: () => silicaClient.url(), probe: () => silicaClient.probe() },
       queries: knowledgeQueries,
+      activity: new ActivityReader(db),
       filterText: (text) => (getConfig().piiFilter ? redactString(text) : text),
       pipeline: () => {
         const { facts, maxAnswerTokens, expandQueries } = getConfig().silica;

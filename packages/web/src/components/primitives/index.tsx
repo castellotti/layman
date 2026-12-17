@@ -604,6 +604,9 @@ export function SegmentedControl<T extends string>({ options, value, onChange }:
         return (
           <button
             key={opt.value}
+            // Not a submit: a segmented control may sit in a form (the Knowledge tab's ask row).
+            type="button"
+            aria-pressed={active}
             onClick={() => onChange(opt.value)}
             style={{
               fontFamily: 'var(--font-ui)',

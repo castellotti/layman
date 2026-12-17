@@ -245,7 +245,7 @@ const PROBLEM_WORDS: Record<string, string> = {
 };
 
 /** A fact's state: a key of the legend. A correction Layman wrote makes a re-derived fact Updated. */
-export function verdictState(fact: Pick<KnowledgeFact, 'verdict' | 'repaired'>): KnowledgeStateKey {
+export function verdictState(fact: { verdict: Pick<KnowledgeFact['verdict'], 'level' | 'problem'>; repaired: boolean }): KnowledgeStateKey {
   const { level, problem } = fact.verdict;
   if (level === 're-derived') return fact.repaired ? 'updated' : 'verified';
   if (level === 'unchanged') return 'unchanged';
