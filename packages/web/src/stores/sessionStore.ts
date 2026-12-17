@@ -168,7 +168,8 @@ export function viewModeForName(name: ViewName): ViewMode {
  * several chosen earlier.
  */
 function knowledgeArrival(opts: RouteOptions): Partial<SessionState> {
-  return { knowledgeQueryId: null, knowledgeRange: opts.range ?? null, knowledgeSessions: null, knowledgeActivity: false };
+  // Not `knowledgeActivity`: Back from a call opened in Logs arrives here and must find Activity as it was left.
+  return { knowledgeQueryId: null, knowledgeRange: opts.range ?? null, knowledgeSessions: null };
 }
 
 /** The base URL this instance advertises for links it generates. */

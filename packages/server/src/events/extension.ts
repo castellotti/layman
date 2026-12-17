@@ -40,9 +40,27 @@ const SILICA_TOOL = /^silica_([a-z][a-z_]*)$/;
 /** A server named `silica`, or one of the plugin `silica`'s servers as Claude Code names them. */
 const SILICA_SERVER = /^(?:silica|plugin_silica_.+)$/;
 /** The command itself: `silica`, or its bundle run by a script runner (`silica.mjs`). */
-const SILICA_COMMAND = /^silica(?:\.[cm]?js)?$/;
-/** Runners that run the package or script named after their own flags. */
-const RUNNERS: ReadonlySet<string> = new Set(['npx', 'pnpx', 'bunx', 'node', 'bun', 'deno']);
+const SILICA_COMMAND = /^silica(?:\.[cm]?[jt]s)?$/;
+/**
+ * Runners that run the package or script named after their own options: each with the options that
+ * take a value (skipped with it) and those after which no script follows (`node -e '…'` runs code).
+ */
+const RUNNERS: Record<string, { values: ReadonlySet<string>; code?: ReadonlySet<string> }> = {
+  npx: { values: new Set(['-p', '--package']) },
+  pnpx: { values: new Set(['-p', '--package']) },
+  bunx: { values: new Set(['-p', '--package']) },
+  node: { values: new Set(['--import', '-r', '--require', '--loader', '--experimental-loader']), code: new Set(['-e', '--eval', '-p', '--print']) },
+  bun: { values: new Set(['-r', '--preload']), code: new Set(['-e', '--eval', '-p', '--print']) },
+  deno: { values: new Set(['--import-map', '--config', '-c']) },
+};
+/** A package manager's sub-command that runs a package: `pnpm dlx silica …`, `npm exec -- silica …`. */
+const RUN_SUBCOMMANDS: Record<string, ReadonlySet<string>> = {
+  npm: new Set(['exec', 'x']),
+  pnpm: new Set(['dlx', 'exec']),
+  yarn: new Set(['dlx', 'exec']),
+  bun: new Set(['run', 'x']),
+  deno: new Set(['run']),
+};
 /** The command's options that take a value, so the value is not read as the query. */
 const VALUE_OPTIONS: ReadonlySet<string> = new Set([
   '--limit', '--within', '--store', '--deadline', '--config', '--target', '--value', '--value-file',
@@ -69,6 +87,9 @@ export function extensionOf(toolName: string, toolInput?: unknown): ExtensionCal
     const args = toolName === 'McpTool' ? record(typeof input.arguments === 'string' ? parsed(input.arguments) : input.arguments) : input;
     return { extension: 'silica', action: m[1], via: 'mcp', subject: toolSubject(m[1], args) };
   }
+  // Mistral Vibe and OpenCode name an MCP tool `<server>_<tool>`: a server `silica`'s Silica tool.
+  const joined = /^silica_silica_([a-z][a-z_]*)$/.exec(toolName);
+  if (joined && SILICA_TOOLS.has(joined[1])) return { extension: 'silica', action: joined[1], via: 'mcp', subject: toolSubject(joined[1], input) };
   const bare = SILICA_TOOL.exec(toolName);
   if (bare) return SILICA_TOOLS.has(bare[1]) ? { extension: 'silica', action: bare[1], via: 'tool', subject: toolSubject(bare[1], input) } : null;
   const powershell = toolName === 'PowerShell';
@@ -97,10 +118,18 @@ function toolSubject(action: string, input: Record<string, unknown>): string {
  */
 function silicaArgs(line: string, powershell: boolean): string[] | null {
   for (const words of shellCommands(line, powershell)) {
+    const head = nameOf(words[0]);
     let i = 0;
-    if (RUNNERS.has(nameOf(words[0]))) {
-      i = 1;
-      while (i < words.length && words[i].startsWith('-')) i++;
+    const sub = RUN_SUBCOMMANDS[head];
+    if (sub?.has(words[1] ?? '')) i = 2;
+    const runner = RUNNERS[head] ?? (i === 2 ? { values: RUNNERS.npx.values } : undefined);
+    if (runner) {
+      if (i === 0) i = 1;
+      while (i < words.length && words[i].startsWith('-')) {
+        if (runner.code?.has(words[i])) { i = words.length; break; }
+        if (words[i] === '--') { i++; break; }
+        i += runner.values.has(words[i]) ? 2 : 1;
+      }
     }
     if (i < words.length && SILICA_COMMAND.test(nameOf(words[i]))) return words.slice(i + 1);
   }

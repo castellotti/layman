@@ -60,6 +60,6 @@ export function activityLine(row: ActivityRow, name: (sessionId: string) => stri
     key: `e:${row.id}`, when, actor: name(row.sessionId), harness: harnessLabel(row.harness), layman: false,
     action: row.action, via: VIA_WORDS[row.via], what: row.subject,
     result: row.result === 'open' ? 'no result recorded' : row.result,
-    tone: row.result === 'ok' ? 'ok' : row.result === 'failed' ? 'warn' : 'muted',
+    tone: row.result === 'ok' ? 'ok' : row.result === 'open' ? 'muted' : 'warn',
   };
 }

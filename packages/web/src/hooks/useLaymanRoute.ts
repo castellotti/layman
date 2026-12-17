@@ -137,6 +137,12 @@ export function historyModeFor(
   if (current.route.kind === 'dashboard' && route.kind === 'dashboard' && !current.opts.glove && !!opts.glove) {
     return 'replace';
   }
+  // An event's address shown as its session's (the store holds the event as its selection, which the
+  // address does not name): the same place. Pushing left Back on the event address, which opens the
+  // session and pushes again, so Back from an event link never left it.
+  if (current.route.kind === 'event' && route.kind === 'session' && route.sessionId === current.route.sessionId) {
+    return 'replace';
+  }
   // A kept question opened by a prefix of its id, made whole once it is read: the same question.
   if (current.route.kind === 'knowledge' && route.kind === 'knowledge' && route.queryId.startsWith(current.route.queryId)) {
     return 'replace';

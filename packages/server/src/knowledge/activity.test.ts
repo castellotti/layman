@@ -48,6 +48,8 @@ describe('ActivityReader', () => {
     event('n1', 's-code', 'tool_call_completed', 5_000, 'Bash', { command: 'cat ~/silica/README.md' });
     event('n2', 's-code', 'tool_call_completed', 5_500, 'Read', { file_path: '/x/silica.config.yaml' });
     event('n3', 's-code', 'agent_response', 5_600, 'silica_lookup', { query: 'not a call' });
+    // Delegated: its own completed event is listed instead.
+    event('n4', 's-code', 'tool_call_delegated', 5_700, 'silica_status', {});
     ask('q1', 2_000, {}, [
       { verdict: { level: 're-derived', verified: true, detail: '', checkedAt: '', cached: false }, repaired: false },
       { verdict: { level: 'unverified', verified: false, problem: 'deadline', detail: '', checkedAt: '', cached: false }, repaired: false },
@@ -61,6 +63,14 @@ describe('ActivityReader', () => {
       facts: [{ verdict: { level: 're-derived' }, repaired: false }, { verdict: { level: 'unverified', problem: 'deadline' }, repaired: false }],
     });
     expect(rows[3]).toMatchObject({ action: 'lookup', via: 'tool', subject: 'water tomato', result: 'ok', harness: 'pi' });
+  });
+
+  it('lists a decided call as it ended, and a Windows command in any case', () => {
+    const { reader, event } = setup();
+    event('d1', 's-code', 'tool_call_denied', 1_000, 'mcp__plugin_silica_silica__silica_submit', { target: 't' });
+    event('d2', 's-code', 'tool_call_approved', 2_000, 'silica_lookup', { query: 'q' });
+    event('d3', 's-code', 'tool_call_completed', 3_000, 'PowerShell', { command: 'SILICA.EXE lookup x' });
+    expect(reader.read(ALL).map((r) => [r.id, r.kind === 'call' ? r.result : ''])).toEqual([['d3', 'ok'], ['d2', 'open'], ['d1', 'denied']]);
   });
 
   it('narrows calls by session and time, and questions by overlap', () => {

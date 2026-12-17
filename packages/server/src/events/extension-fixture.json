@@ -238,6 +238,43 @@
         "subject": ""
       },
       "why": "Codex's argv form"
+    },
+    {
+      "harness": "mistral-vibe",
+      "tool": "silica_silica_lookup",
+      "input": {
+        "query": "compost"
+      },
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "mcp",
+        "subject": "compost"
+      },
+      "why": "Vibe names an MCP tool <server>_<tool>"
+    },
+    {
+      "harness": "opencode",
+      "tool": "silica_silica_verify",
+      "input": {
+        "keys": [
+          "turns/a/b#turn"
+        ]
+      },
+      "expected": {
+        "extension": "silica",
+        "action": "verify",
+        "via": "mcp",
+        "subject": "turns/a/b#turn"
+      },
+      "why": "so does OpenCode"
+    },
+    {
+      "harness": "mistral-vibe",
+      "tool": "silica_silica_frobnicate",
+      "input": {},
+      "expected": null,
+      "why": "not one of Silica's tools"
     }
   ],
   "lines": [
@@ -379,6 +416,77 @@
     },
     {
       "line": "cat <<'EOF'\nsilica lookup x\nEOF",
+      "expected": null
+    },
+    {
+      "line": "node --import tsx scripts/silica.mjs lookup foo",
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "shell",
+        "subject": "foo"
+      }
+    },
+    {
+      "line": "npx --package silica silica lookup foo",
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "shell",
+        "subject": "foo"
+      }
+    },
+    {
+      "line": "npx -p silica silica verify --all",
+      "expected": {
+        "extension": "silica",
+        "action": "verify",
+        "via": "shell",
+        "subject": "all facts"
+      }
+    },
+    {
+      "line": "pnpm dlx silica lookup x",
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "shell",
+        "subject": "x"
+      }
+    },
+    {
+      "line": "npm exec -- silica status",
+      "expected": {
+        "extension": "silica",
+        "action": "status",
+        "via": "shell",
+        "subject": ""
+      }
+    },
+    {
+      "line": "bun run silica lookup x",
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "shell",
+        "subject": "x"
+      }
+    },
+    {
+      "line": "deno run -A silica.ts lookup x",
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "shell",
+        "subject": "x"
+      }
+    },
+    {
+      "line": "node -p silica",
+      "expected": null
+    },
+    {
+      "line": "pnpm install silica",
       "expected": null
     }
   ]

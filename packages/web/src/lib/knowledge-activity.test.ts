@@ -39,6 +39,7 @@ describe('activityLine', () => {
       via: 'the harness’s Silica tool', what: 'water tomato', result: 'ok', tone: 'ok',
     });
     expect(activityLine({ ...call, harness: 'claude-code', via: 'mcp', result: 'failed' }, name)).toMatchObject({ harness: 'Claude Code', via: 'a Silica MCP tool', result: 'failed', tone: 'warn' });
+    expect(activityLine({ ...call, result: 'denied' }, name)).toMatchObject({ result: 'denied', tone: 'warn' });
     expect(activityLine({ ...call, via: 'shell', result: 'open' }, name)).toMatchObject({ via: expect.stringContaining('read from the command line'), result: 'no result recorded', tone: 'muted' });
   });
 });

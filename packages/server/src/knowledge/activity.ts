@@ -39,8 +39,8 @@ export interface ActivityCall extends Omit<ExtensionCall, 'extension'> {
   at: number;
   sessionId: string;
   harness: string;
-  /** The event's own state; `open` when no result was ever recorded. */
-  result: 'ok' | 'failed' | 'open';
+  /** The event's own state; `open` when no result was ever recorded (or only its approval). */
+  result: 'ok' | 'failed' | 'denied' | 'open';
 }
 
 export type ActivityRow = ActivityQuestion | ActivityCall;
@@ -48,11 +48,18 @@ export type ActivityRow = ActivityQuestion | ActivityCall;
 export const ACTIVITY_LIMIT = 100;
 export const MAX_ACTIVITY_LIMIT = 500;
 
-const CALL_TYPES = ['tool_call_pending', 'tool_call_completed', 'tool_call_failed'] as const;
+/**
+ * A call's event as it ends up: a decision rewrites the pending event's type (`approved`, `denied`).
+ * Not `tool_call_delegated`: a call handed to the terminal is recorded again as its own
+ * `tool_call_completed` when it ends, so listing both would list it twice.
+ */
+const CALL_TYPES = ['tool_call_pending', 'tool_call_approved', 'tool_call_completed', 'tool_call_failed', 'tool_call_denied'] as const;
 const RESULT: Record<(typeof CALL_TYPES)[number], ActivityCall['result']> = {
   tool_call_completed: 'ok',
   tool_call_failed: 'failed',
+  tool_call_denied: 'denied',
   tool_call_pending: 'open',
+  tool_call_approved: 'open',
 };
 
 /**
@@ -105,7 +112,8 @@ export class ActivityReader {
    * Iterated, so it stops at the limit.
    */
   private calls(scope: ActivityScope, limit: number): ActivityCall[] {
-    const where = [`type IN (${CALL_TYPES.map((t) => `'${t}'`).join(', ')})`, "instr(data_json, 'silica') > 0"];
+    // lower(): extensionOf reads a Windows program's name in any case (`SILICA.EXE`), so must this.
+    const where = [`type IN (${CALL_TYPES.map((t) => `'${t}'`).join(', ')})`, "instr(lower(data_json), 'silica') > 0"];
     const params: Record<string, unknown> = {};
     if (scope.sessions !== null) {
       where.unshift('session_id IN (SELECT value FROM json_each(@sessions))');

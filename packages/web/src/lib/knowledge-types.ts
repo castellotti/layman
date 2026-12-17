@@ -111,7 +111,7 @@ export interface ActivityCall {
   action: string;
   via: 'mcp' | 'tool' | 'shell';
   subject: string;
-  result: 'ok' | 'failed' | 'open';
+  result: 'ok' | 'failed' | 'denied' | 'open';
 }
 
 export type ActivityRow = ActivityQuestion | ActivityCall;

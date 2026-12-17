@@ -267,7 +267,8 @@ Two deliberately asymmetric directions:
 
 `replaceState` is used when the addressed entity is unchanged (a view toggle) and `pushState` when
 it changes (opening a session, selecting a turn), so Back leaves a session rather than unwinding
-panel toggles. A module-level `applyingRoute` flag stops the outbound half from overwriting a URL
+panel toggles. An event's address (`/s/<id>/e/<event>`) re-emitted as its session's is the
+same place (`historyModeFor` replaces), or Back lands on the event address, which pushes the session again. A module-level `applyingRoute` flag stops the outbound half from overwriting a URL
 the inbound half is still reading — without it, the default store state races hydration and
 rewrites a deep link to `/` on mount.
 
@@ -666,10 +667,11 @@ The **Knowledge tab** (`ViewMode` `'knowledge'`, `K`, listed last while `silica.
   one fixture `events/extension-fixture.json` read by both suites, the web one failing if the files differ:
   `station.ts`'s arrangement). Unlike `station.ts` it has one import, `./station.js`, the same line in both
   packages, so the shell scanner is not written twice. An MCP name is structural (`mcp__plugin_silica_<server>__silica_*`,
-  `mcp__silica__silica_*`; a `silica` server's other tools are not Silica); a bare name only for Silica's four
-  tools; a shell line is a reading (`silica`, `npx silica`, `node …/silica.mjs`, after wrappers). A new
-  extension or tool name is a fixture row. The route selects candidates in SQL (tool-call types, `instr(data_json,
-  'silica')`, session and time first) and confirms each with `extensionOf`, stopping at the limit; only the
+  `mcp__silica__silica_*`, Vibe's and OpenCode's `silica_silica_*`, Cline's `McpTool`; a `silica` server's other tools
+  are not Silica); a bare name only for Silica's four tools; a shell line is a reading (`silica`, `npx silica`, `node …/silica.mjs`, after wrappers). A new
+  extension or tool name is a fixture row. The route selects candidates in SQL (every type a call ends as, since a decision
+  rewrites it, but not `tool_call_delegated`, which is recorded again on completion; `instr(lower(data_json), 'silica')`,
+  case-blind like `nameOf`; session and time first) and confirms each with `extensionOf`, stopping at the limit; only the
   name and input leave SQLite. A call's result is its event's state; nothing is parsed from its output, and
   its subject is its arguments only. The plugin's own hook lookups are not recorded and the view says so.
   `ExtensionChip` puts a **Silica** chip on a Logs row and an Activity feed row only while `silica.enabled`.

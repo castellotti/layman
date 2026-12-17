@@ -351,10 +351,11 @@ Layman knows of in the scope (the same sessions and time range), newest first:
 | Actor | **Layman**, for a question asked in this tab; otherwise the session whose agent called Silica, by its name and harness |
 | Action | `question`, or what the session's agent did: `lookup`, `verify`, `submit`, `status`, or a `silica` command (`check-store`, `mcp`…) |
 | What | The question; a lookup's query, a verify's fact keys, a submit's target. Never what Silica answered |
-| Result | A question's records by their state (`8 records · 7 verified · 1 updated`), or how it failed; a call's own result as recorded: `ok`, `failed`, or `no result recorded` |
+| Result | A question's records by their state (`8 records · 7 verified · 1 updated`), or how it failed; a call's own result as recorded: `ok`, `failed`, `denied` (by you, or by a drift block), or `no result recorded` |
 
-A question opens here; a session's call opens in Logs. In **All sessions** every question is listed; in
-a narrower scope, those whose own scope overlaps it (a question about all sessions overlaps every one).
+A question opens here; a session's call opens in Logs, and Back returns to the list. In **All sessions**
+over all time every question is listed; in a narrower scope, those whose own scope overlaps it (a
+question about all sessions overlaps every session, and one with no time range every range).
 
 There are two Silicas here, and they cannot be confused:
 
@@ -368,8 +369,9 @@ There are two Silicas here, and they cannot be confused:
   |---|---|---|
   | `mcp__plugin_silica_silica__silica_lookup` (and `…silica-remote__…`) | Silica's Claude Code plugin, local or remote server | As sure as the harness's own naming: the server's name is part of the tool's |
   | `mcp__silica__silica_lookup` | A server added by hand (`claude mcp add silica …`), or Pi's extension in its remote mode | The same |
+  | `silica_silica_lookup`, or Cline's `McpTool` naming server `silica` | A server named `silica` in Mistral Vibe or OpenCode (`<server>_<tool>`), or in Cline | The same |
   | `silica_lookup`, `silica_verify`, `silica_submit`, `silica_status` | Pi's extension | Only these four names are taken as Silica's |
-  | A shell command that runs `silica` (`silica lookup …`, `npx silica …`, `node …/silica.mjs …`) | Any harness's shell tool | A reading of the command line, not proof. `echo silica` or a path holding the word is not a call |
+  | A shell command that runs `silica` (`silica lookup …`, `npx silica …`, `pnpm dlx silica …`, `node …/silica.mjs …`) | Any harness's shell tool | A reading of the command line, not proof. `echo silica` or a path holding the word is not a call |
 
   Such a call also wears a small **Silica** chip on its Logs row and its row in the Activity tab's feed
   (while the extension is on), whose tip names the action.
