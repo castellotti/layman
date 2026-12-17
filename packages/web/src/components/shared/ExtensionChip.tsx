@@ -5,7 +5,7 @@ import { tokenColor } from '../../lib/tokens.js';
 import { sp, rad } from '../../lib/density.js';
 
 const NAMES: Record<ExtensionCall['extension'], string> = { silica: 'Silica' };
-const VIA: Record<ExtensionCall['via'], string> = { mcp: 'MCP tool', tool: 'tool', shell: 'shell command (read from the command line)' };
+const VIA: Record<ExtensionCall['via'], string> = { mcp: 'an MCP tool', tool: 'a tool', shell: 'a shell command (read from the command line)' };
 
 /**
  * The extension a call belongs to (`extensionOf`, read from its name and input, never stored), shown
@@ -19,7 +19,7 @@ export function ExtensionChip({ toolName, toolInput }: { toolName?: string; tool
   if (!call) return null;
   const name = NAMES[call.extension];
   return (
-    <span data-extension-chip={call.extension} title={`${name} ${call.action}, through a ${VIA[call.via]}`} style={{
+    <span data-extension-chip={call.extension} title={`${name} ${call.action}, through ${VIA[call.via]}`} style={{
       fontFamily: 'var(--font-mono)', fontSize: 9, lineHeight: 1.4, flexShrink: 0, whiteSpace: 'nowrap',
       padding: sp('0 5px'), borderRadius: rad(3), color: 'var(--info)',
       background: tokenColor('info', '14%'), border: `var(--stroke) solid ${tokenColor('info', '35%')}`,

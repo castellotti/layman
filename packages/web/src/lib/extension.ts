@@ -122,7 +122,7 @@ function silicaArgs(line: string, powershell: boolean): string[] | null {
     let i = 0;
     const sub = RUN_SUBCOMMANDS[head];
     if (sub?.has(words[1] ?? '')) i = 2;
-    const runner = RUNNERS[head] ?? (i === 2 ? { values: RUNNERS.npx.values } : undefined);
+    const runner = RUNNERS[head] ?? (i === 2 ? RUNNERS.npx : undefined);
     if (runner) {
       if (i === 0) i = 1;
       while (i < words.length && words[i].startsWith('-')) {

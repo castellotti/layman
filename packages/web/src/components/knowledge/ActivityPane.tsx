@@ -8,11 +8,12 @@ import type { ActivityRow } from '../../lib/knowledge-types.js';
 import { activityLine } from '../../lib/knowledge-activity.js';
 import { buildPath } from '../../lib/layman-url.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
-import { buttonStyle, followHere } from './kui.js';
+import { buttonStyle, followHere, isPlainClick } from './kui.js';
 import { rad, sp } from '../../lib/density.js';
 
 const cell: React.CSSProperties = { padding: sp('5px 8px'), verticalAlign: 'top', borderBottom: 'var(--stroke) solid var(--border-subtle)' };
 const head: React.CSSProperties = { ...cell, textAlign: 'left', fontSize: 10.5, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)' };
+const laymanStyle: React.CSSProperties = { color: 'var(--accent)', fontWeight: 600 };
 const TONE = { ok: 'var(--ok)', warn: 'var(--warn)', muted: 'var(--text-faint)' } as const;
 
 export function ActivityPane({ rows, error, name, onRefresh }: {
@@ -29,7 +30,7 @@ export function ActivityPane({ rows, error, name, onRefresh }: {
         <button type="button" onClick={onRefresh} style={buttonStyle('plain')}>Refresh</button>
       </div>
       <p style={{ margin: sp('0 0 2px'), fontSize: 12, color: 'var(--text-muted)', maxWidth: 820 }}>
-        <span style={{ color: 'var(--accent)', fontWeight: 600 }}>Layman</span> is a question asked in this tab;
+        <span style={laymanStyle}>Layman</span> is a question asked in this tab;
         a <strong style={{ color: 'var(--text)' }}>session’s name</strong> is that session’s agent calling Silica itself (its plugin, its extension or the silica command).
       </p>
       <p style={{ margin: sp('0 0 12px'), fontSize: 12, color: 'var(--text-muted)', maxWidth: 820 }}>
@@ -57,7 +58,7 @@ export function ActivityPane({ rows, error, name, onRefresh }: {
                   <td style={{ ...cell, fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{line.when}</td>
                   <td style={cell}>
                     {line.layman
-                      ? <span style={{ color: 'var(--accent)', fontWeight: 600 }}>Layman</span>
+                      ? <span style={laymanStyle}>Layman</span>
                       : <span><strong style={{ color: 'var(--text)', fontWeight: 600 }}>{line.actor}</strong> <span style={{ color: 'var(--text-muted)' }}>({line.harness})</span></span>}
                   </td>
                   <td style={{ ...cell, fontFamily: 'var(--font-mono)', fontSize: 11 }} title={`Through ${line.via}`}>{line.action}</td>
@@ -66,7 +67,7 @@ export function ActivityPane({ rows, error, name, onRefresh }: {
                       title={row.kind === 'question' ? 'Open this question' : 'Open this call in Logs'}
                       onClick={(e) => {
                         if (row.kind !== 'question') return followHere(e, path);
-                        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                        if (!isPlainClick(e)) return;
                         e.preventDefault();
                         useSessionStore.getState().showKnowledgeQuery(row.id);
                       }}

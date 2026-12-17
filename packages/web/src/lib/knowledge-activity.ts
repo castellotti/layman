@@ -31,6 +31,9 @@ const VIA_WORDS: Record<'mcp' | 'tool' | 'shell', string> = {
   shell: 'the silica command on a shell tool (read from the command line)',
 };
 
+/** The legend's words in its order, each once. */
+const STATE_WORDS = [...new Set(KNOWLEDGE_STATES.map((k) => KNOWLEDGE_LEGEND[k].word.toLowerCase()))];
+
 /** "8 records · 7 verified · 1 updated": a question's facts by their state, in the legend's order. */
 export function factCounts(facts: ActivityQuestion['facts']): string {
   const by = new Map<string, number>();
@@ -38,8 +41,7 @@ export function factCounts(facts: ActivityQuestion['facts']): string {
     const word = KNOWLEDGE_LEGEND[verdictState(f)].word.toLowerCase();
     by.set(word, (by.get(word) ?? 0) + 1);
   }
-  const words = [...new Set(KNOWLEDGE_STATES.map((k) => KNOWLEDGE_LEGEND[k].word.toLowerCase()))];
-  return [count(facts.length, 'record'), ...words.filter((w) => by.has(w)).map((w) => `${by.get(w)!.toLocaleString('en-US')} ${w}`)].join(' · ');
+  return [count(facts.length, 'record'), ...STATE_WORDS.filter((w) => by.has(w)).map((w) => count(by.get(w)!, w, w))].join(' · ');
 }
 
 /** An error's first sentence: the rest (how to start Silica…) is the question's own page. */

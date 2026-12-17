@@ -99,12 +99,15 @@ export function moveFocusIn(list: HTMLElement | null, selector: string, e: React
   if (next) { e.preventDefault(); next.focus(); }
 }
 
+/** A link's plain left click, which the page handles; a modified one is left to the browser. */
+export const isPlainClick = (e: React.MouseEvent): boolean => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+
 /**
  * A link's click that opens its address here the way the address would (through the router, as
  * Back does, so a missing entity's error names it); a modified click is left to the browser.
  */
 export function followHere(e: React.MouseEvent, path: string): void {
-  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (!isPlainClick(e)) return;
   e.preventDefault();
   window.history.pushState(null, '', path);
   window.dispatchEvent(new PopStateEvent('popstate'));

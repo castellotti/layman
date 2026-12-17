@@ -89,7 +89,7 @@ export async function deleteAllQuestions(): Promise<number> {
 }
 
 /** The address of a scope's Activity: its sessions (absent: all) and its time range. */
-export function activityUrl(scope: Pick<KnowledgeScope, 'sessions' | 'from' | 'to'>, limit = 200): string {
+function activityUrl(scope: Pick<KnowledgeScope, 'sessions' | 'from' | 'to'>, limit = 200): string {
   const q = new URLSearchParams();
   if (scope.sessions !== null) q.set('sessions', scope.sessions.join(','));
   if (scope.from !== null) q.set('from', String(scope.from));

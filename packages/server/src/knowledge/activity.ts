@@ -62,6 +62,8 @@ const RESULT: Record<(typeof CALL_TYPES)[number], ActivityCall['result']> = {
   tool_call_approved: 'open',
 };
 
+const TYPE_CLAUSE = `type IN (${CALL_TYPES.map((t) => `'${t}'`).join(', ')})`;
+
 /**
  * Whether a question's scope overlaps the list's: they share a session (all sessions shares every
  * one) and their time ranges meet (`to` exclusive, null open).
@@ -77,10 +79,25 @@ interface EventRow { id: string; session_id: string; type: (typeof CALL_TYPES)[n
 
 export class ActivityReader {
   private readonly questions;
+  private readonly callStatements = new Map<string, ReturnType<Database['prepare']>>();
 
   constructor(private readonly db: Database) {
     // At most 500 rows (`MAX_KEPT`); read lazily, newest first, and stopped at the limit.
     this.questions = db.prepare('SELECT id, asked_at, question, scope_json, status, error, trace_json FROM knowledge_queries ORDER BY asked_at DESC, id DESC');
+  }
+
+  /** The calls' statement for one shape of scope (at most eight), prepared once. */
+  private callsStatement(where: string) {
+    let stmt = this.callStatements.get(where);
+    if (!stmt) {
+      stmt = this.db.prepare(
+        // Only the name and the input leave SQLite: a call's recorded output can be megabytes.
+        `SELECT id, session_id, type, timestamp, agent_type, json_extract(data_json, '$.toolName') AS tool,
+           CASE json_type(data_json, '$.toolInput') WHEN 'object' THEN json_extract(data_json, '$.toolInput') END AS input FROM recorded_events WHERE ${where} ORDER BY timestamp DESC, id DESC`,
+      );
+      this.callStatements.set(where, stmt);
+    }
+    return stmt;
   }
 
   /** Both kinds merged, newest first, at most `limit`. */
@@ -113,7 +130,7 @@ export class ActivityReader {
    */
   private calls(scope: ActivityScope, limit: number): ActivityCall[] {
     // lower(): extensionOf reads a Windows program's name in any case (`SILICA.EXE`), so must this.
-    const where = [`type IN (${CALL_TYPES.map((t) => `'${t}'`).join(', ')})`, "instr(lower(data_json), 'silica') > 0"];
+    const where = [TYPE_CLAUSE, "instr(lower(data_json), 'silica') > 0"];
     const params: Record<string, unknown> = {};
     if (scope.sessions !== null) {
       where.unshift('session_id IN (SELECT value FROM json_each(@sessions))');
@@ -121,11 +138,7 @@ export class ActivityReader {
     }
     if (scope.from !== null) { where.push('timestamp >= @from'); params.from = scope.from; }
     if (scope.to !== null) { where.push('timestamp < @to'); params.to = scope.to; }
-    const rows = this.db.prepare(
-      // Only the name and the input leave SQLite: a call's recorded output can be megabytes.
-      `SELECT id, session_id, type, timestamp, agent_type, json_extract(data_json, '$.toolName') AS tool,
-         CASE json_type(data_json, '$.toolInput') WHEN 'object' THEN json_extract(data_json, '$.toolInput') END AS input FROM recorded_events WHERE ${where.join(' AND ')} ORDER BY timestamp DESC, id DESC`,
-    ).iterate(params) as Iterable<EventRow>;
+    const rows = this.callsStatement(where.join(' AND ')).iterate(params) as Iterable<EventRow>;
     const out: ActivityCall[] = [];
     for (const r of rows) {
       if (typeof r.tool !== 'string') continue;
