@@ -15,8 +15,8 @@ The store is written in the
 
 The extension is optional and off by default. With it off, `/api/knowledge/` answers 404.
 
-> **Status.** This release builds the store, manages it from Settings and answers questions through
-> the API. The **Knowledge** tab comes in a later release.
+With it on, the **Knowledge** tab (shortcut `K`, after the other tabs) asks questions of the store:
+see [The Knowledge tab](#the-knowledge-tab).
 
 ## Turning it on
 
@@ -238,14 +238,20 @@ address and the command that starts it).
 
 ### What the checks mean
 
-Each fact comes back with Silica's verdict, which the Knowledge tab shows as a chip:
+Each fact comes back with Silica's verdict, which the Knowledge tab shows as a chip: a glyph and a word
+in a colour of the theme, so the colour is never the only sign.
 
 | Silica says | Shown as | Meaning |
 |---|---|---|
-| `re-derived`, no correction | **Verified** | The fact matches Layman's record now |
-| `re-derived`, with a correction | **Updated** | The store was out of date; Silica answered from the record and Layman wrote the correction |
-| `unchanged` | **Unchanged** | Not changed since it was last checked |
-| `terms-present` or `unverified` | **Not verified** | The check could not be completed; Silica says why |
+| `re-derived`, no correction | ✓ **Verified** (green) | The fact matches Layman's record now |
+| `re-derived`, with a correction Layman wrote | ◆ **Updated** (blue) | The store was out of date; Silica answered from the record and the file was corrected |
+| `unchanged` | = **Unchanged** (green) | Not changed since it was last checked |
+| `terms-present` | ≈ **Not verified** (amber) | The record changed; only the fact's words were found in it |
+| `unverified`, or a level Layman does not know | ! **Not verified** (amber) | Silica could not check it; the row says why in words (for example "The record says something else now") |
+| `unverified` with the problem `not-covered` | – **Not in the store** (grey) | The store does not cover it |
+
+A correction Silica proposed but Layman refused (see Repair above) leaves the fact **Verified**: Silica
+still answered from the record, and the Repair step says what was refused.
 
 A check shows that the store matches **Layman's record**, not that the record is true: an assistant's
 answer is checked against what the assistant said, which may have been wrong. Silica's own
@@ -255,7 +261,7 @@ answer is checked against what the assistant said, which may have been wrong. Si
 
 Every question is kept, with its scope, steps, facts and answer, in Layman's database (the
 `knowledge_queries` table), at most 500, the oldest going first. They are **local**: never synced to
-another host, as they say what one person asked. Each has an address, `/k/<id>`, which `/api/resolve` knows (the browser opens it once the Knowledge tab is there), and can be deleted. A
+another host, as they say what one person asked. Each has an address, `/k/<id>`, which opens it in the Knowledge tab and which `/api/resolve` knows, and can be deleted. A
 question that was running when Layman stopped is marked failed at the next start.
 
 ### What is sent where
@@ -265,6 +271,72 @@ question that was running when Layman stopped is marked failed at the next start
 - To the **model** (Settings → Models), when one is set: the question (to plan searches), and the
   question with the facts found (to answer). The facts are recorded text, already through the PII filter
   when they were recorded; the question goes through the same filter before it is kept or sent.
+
+## The Knowledge tab
+
+The tab is listed after the other tabs while the extension is on (shortcut `K`). With it off there is no
+tab and no shortcut, and an address that names it (`?view=knowledge`, `/k/<id>`) says Silica is off and
+offers Settings, rather than sending you elsewhere.
+
+![The Knowledge tab: an answer across sessions, its checks, and a source opened](../images/knowledge.png)
+
+It is one screen in three bands:
+
+- **The scope**, one row. *Sessions*: the session chosen in the header (all sessions when none is), or
+  several chosen here from a searchable list of recorded sessions with a harness filter. One session
+  chosen here is the header's choice too, so the other tabs follow; several apply to this tab only. A
+  glove session waiting for its first prompt has no turns yet, and the scope says so rather than falling
+  back to every session. *Time*: the network tabs' range picker. For one session that glove sandboxed it
+  offers that session's runs, bursts and agent sessions as well as the calendar; otherwise the calendar
+  alone. *Also search*: **Messages** (what the agent wrote between tool calls) and **Tool names** (the
+  names of the tools each turn used), both off by default. On the right: what the scope holds
+  (`214 turns in 12 sessions`), whether the store is in step with the records (`3 sessions behind` is a
+  button to Settings; a question brings the sessions it asks about up to date first), whether Silica
+  answers, and a button that asks it again.
+- **The question**: one field, Enter asks. It is disabled, with the reason as its placeholder, while
+  the store's state is being read, there is no store, Silica does not answer, or the scope holds no turn. **History** lists the kept
+  questions, newest first (the question, when, the scope in words, how it ended), each with Delete, and
+  **Delete all** asks first. ↑/↓ move in the list.
+- **The answer and its checks**, side by side (stacked when the tab is narrower than 900 px). The answer
+  is the model's, in Markdown, under the question and its scope; each `[n]` is a button that lights its
+  source when pointed at and opens it when pressed. Below it, the model, the tokens and the time. Copy
+  takes the question, the answer and the cited sources' names (as listed, with the session's name for a
+  session's fact) and addresses; the speaker reads the
+  answer aloud (with text to speech on); the link button copies the question's address. With no model
+  set, the tab says so and the checked records are the result. **Checks** lists the five steps as they
+  run (a step that did not run says why: no model set, nothing to search, not reached), then
+  **Sources**: the cited ones first, then the rest under "Not cited". A turn is named by its prompt's
+  first line, and when that is a short reply ("y", "go on") by the start of the answer after it
+  (`y → Done. Both cards are updated.`); a session's fact by its field and value (`Project: ha-plant-control`,
+  `Turns: 39`), since the session's name is on the line below. A source opens to its text (wrapped; a
+  session's fact has none beyond its label),
+  Silica's sentence about the check, the snapshot it was checked against and its revision, and **Open
+  turn** (a session's fact opens the session).
+
+  ![A source the store had wrong: Updated, and the file corrected](../images/knowledge-updated.png)
+
+  A source whose concept no longer matched its session reads **Updated**: Silica answered from Layman's
+  record, the lookup line counts it (`5 facts · 5 verified · 1 updated`) and the repair line says
+  `1 file corrected`. Above, the concept was edited by hand to say 77°F; the answer says 78°F, as recorded.
+
+When the store does not exist, the tab offers to generate it (in Settings); when the folder holds
+something else, it says so; when Silica does not answer, it gives the address tried and the command that
+starts it, with Copy, and keeps showing the scope's counts.
+
+Addresses:
+
+| Address | Opens |
+|---|---|
+| `/?view=knowledge` | The tab, all sessions |
+| `/s/<session id>?view=knowledge` | The tab on one session |
+| `…&from=<iso>&to=<iso or now>` | …with a time range, written as the network tabs write it |
+| `/k/<question id>` | A kept question (an 8-character prefix of its id works) |
+
+Opening a question is a new history entry; changing the scope is not, so Back leaves the question rather
+than stepping through scope changes. Several chosen sessions and the two switches are kept while you are
+away from the tab, but are not part of the address: a kept question's own scope is in its record.
+
+Print (Export to PDF) gives the question, the answer and every source opened in full.
 
 ## The API
 
@@ -280,7 +352,8 @@ All under `/api/knowledge/`, all 404 while the extension is off.
 | `GET /queries/:id` | One, whole; an unambiguous id prefix of 8 or more characters works |
 | `DELETE /queries/:id`, `DELETE /queries` | Delete one, or all that are not running |
 
-A scope is `{ sessions: string[] | null, from: ms | null, to: ms | null, interim: boolean, tools: boolean }`.
+A scope is `{ sessions: string[] | null, from: ms | null, to: ms | null, interim: boolean, tools: boolean }`;
+`to` is exclusive (a day ends at the next midnight, as the Calendar writes it), and null runs until now.
 A question's progress arrives as `knowledge:query` frames (at most every 100 ms, and once when it ends).
 `GET /api/resolve?id=` finds a kept question as the kind `knowledge` while the extension is on.
 

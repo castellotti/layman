@@ -13,7 +13,7 @@
  * Query parameters (orthogonal): ?view=… ?play=1 ?t=<ms>
  *   ?glove=<token> ?dest=<host>   the glove session and selected destination on
  *                                 the network views (network, map, topology, trace)
- *   ?from=<iso>&to=<iso|now>      their time range (absent: All records). ISO, not
+ *   ?from=<iso>&to=<iso|now>      their time range (absent: All records; Knowledge too). ISO, not
  *                                 ms, so a shared link says what it shows; `to=now`
  *                                 (or no `to`) runs until now
  *
@@ -25,13 +25,15 @@ export type ViewName =
   | 'dashboard' | 'logs' | 'prompts' | 'flow' | 'activity' | 'sessions'
   | 'network' | 'map' | 'topology' | 'trace'
   | 'matrix' | 'matrix2d' | 'matrix3d'
-  | 'gibson' | 'gibson2d' | 'gibson3d';
+  | 'gibson' | 'gibson2d' | 'gibson3d'
+  | 'knowledge';
 
 export const VIEW_NAMES: readonly ViewName[] = [
   'dashboard', 'logs', 'prompts', 'flow', 'activity', 'sessions',
   'network', 'map', 'topology', 'trace',
   'matrix', 'matrix2d', 'matrix3d',
   'gibson', 'gibson2d', 'gibson3d',
+  'knowledge',
 ];
 
 export type LaymanRoute =
@@ -54,7 +56,7 @@ export interface RouteOptions {
   glove?: string;
   /** Network views: the selected destination host. */
   dest?: string;
-  /** Network views: the time range (epoch ms), or none for All records. `to: null` runs until now. */
+  /** Network views and Knowledge: the time range (epoch ms), or none for All records. `to: null` runs until now. */
   range?: { from: number; to: number | null };
 }
 

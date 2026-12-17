@@ -29,6 +29,8 @@ const OPTION_SETS: RouteOptions[] = [
   { view: 'gibson' },
   { view: 'gibson2d' },
   { view: 'gibson3d' },
+  { view: 'knowledge' },
+  { view: 'knowledge', range: { from: Date.parse('2026-11-02T00:00:00.000Z'), to: Date.parse('2026-11-09T00:00:00.000Z') } },
   { play: true },
   { t: 1712345678901 },
   { view: 'prompts', play: true, t: 42 },

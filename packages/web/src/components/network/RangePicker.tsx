@@ -9,7 +9,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import type { HourActivity, NetRange, NetSegments } from '../../lib/netobs-types.js';
 import { formatBytes } from '../../lib/net-format.js';
-import { formatRange, formatSpan, formatStamp, rangeTitle } from '../../lib/net-range.js';
+import { formatRange, formatSpan, formatStamp, rangePickerTabs, rangeTitle, type RangePickerTab } from '../../lib/net-range.js';
 import {
   brushRange, burstRun, dayStart, fromLocalInput, initialMonth, monthGrid, newestFirst, nextDay, presets, runEnd, runNumber,
   segmentRange, snap, timeAt, timelineMarks, timelineSpan, toLocalInput, xAt,
@@ -25,7 +25,6 @@ import { sp, rad } from '../../lib/density.js';
 const WIDTH = 520;
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
-type Tab = 'segments' | 'calendar' | 'timeline';
 type Kind = 'runs' | 'bursts' | 'agents';
 
 const tabStyle = (on: boolean): React.CSSProperties => ({
@@ -121,8 +120,10 @@ function SegmentsTab({ segments, range, onPick, gapHours, setGapHours, now }: {
   );
 }
 
-function CalendarTab({ segments, range, onPick, now, openedAt }: {
+function CalendarTab({ segments, range, onPick, now, openedAt, plain }: {
   segments: NetSegments | null; range: NetRange | null; onPick: (r: NetRange) => void; now: number;
+  /** Days of records that are not traffic: no shading, and the tip says nothing of traffic. */
+  plain: boolean;
   /** When the picker opened: presets are relative to it, so the one picked stays marked and a second click sets the same range. */
   openedAt: number;
 }) {
@@ -179,7 +180,8 @@ function CalendarTab({ segments, range, onPick, now, openedAt }: {
           return (
             <button key={c.day} type="button" role="gridcell" disabled={future} data-day={toLocalInput(c.day).slice(0, 10)} aria-selected={inRange}
               onClick={(e) => pickDay(c.day, e.shiftKey)}
-              {...tipProps(c.flows ? `${traffic({ flows: c.flows, bytesUp: c.bytes, bytesDown: 0 })}. Shift-click to extend the range to this day.` : 'No traffic recorded')}
+              {...tipProps(plain ? 'Shift-click to extend the range to this day.'
+                : c.flows ? `${traffic({ flows: c.flows, bytesUp: c.bytes, bytesDown: 0 })}. Shift-click to extend the range to this day.` : 'No traffic recorded')}
               style={{
                 height: 30, borderRadius: rad(5), fontSize: 11, fontFamily: 'var(--font-mono)', cursor: future ? 'default' : 'pointer',
                 color: c.inMonth ? (future ? 'var(--text-faint)' : 'var(--text)') : 'var(--text-faint)',
@@ -286,7 +288,7 @@ function TimelineTab({ segments, range, onPick, now }: { segments: NetSegments; 
   );
 }
 
-export function RangePicker({ anchor, range, segments, segmentsError, gapHours, setGapHours, onPick, onClose }: {
+export function RangePicker({ anchor, range, segments, segmentsError, gapHours, setGapHours, onPick, onClose, calendarOnly = false, allLabel = 'All records' }: {
   anchor: DOMRect;
   range: NetRange | null;
   segments: NetSegments | null;
@@ -295,11 +297,16 @@ export function RangePicker({ anchor, range, segments, segmentsError, gapHours, 
   setGapHours: (h: number) => void;
   onPick: (r: NetRange | null) => void;
   onClose: () => void;
+  /** No glove session to pick runs from: the Calendar alone (`rangePickerTabs`). */
+  calendarOnly?: boolean;
+  /** The no-range button's words ("All time" where records are not traffic). */
+  allLabel?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const now = useNow(1000);
   const [openedAt] = useState(() => Date.now());
-  const [tab, setTab] = useState<Tab>('segments');
+  const tabs = rangePickerTabs(calendarOnly);
+  const [tab, setTab] = useState<RangePickerTab>(tabs[0].key);
   const [pos, setPos] = useState({ left: anchor.left, top: anchor.bottom + 6 });
   useLayoutEffect(() => {
     setPos({ left: Math.max(8, Math.min(anchor.left, window.innerWidth - WIDTH - 8)), top: anchor.bottom + 6 });
@@ -322,16 +329,18 @@ export function RangePicker({ anchor, range, segments, segmentsError, gapHours, 
       fontFamily: 'var(--font-ui)',
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: sp(4), marginBottom: sp(10) }}>
-        <div role="tablist" aria-label="Pick by" style={{ display: 'flex', gap: sp(4) }}>
-          {([['segments', 'Runs & sessions'], ['calendar', 'Calendar'], ['timeline', 'Timeline']] as const).map(([k, label]) => (
-            <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} style={tabStyle(tab === k)}>{label}</button>
-          ))}
-        </div>
-        <button type="button" aria-pressed={range === null} onClick={() => onPick(null)} style={{ ...tabStyle(range === null), marginLeft: 'auto' }}>All records</button>
+        {tabs.length > 1 && (
+          <div role="tablist" aria-label="Pick by" style={{ display: 'flex', gap: sp(4) }}>
+            {tabs.map(({ key: k, label }) => (
+              <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} style={tabStyle(tab === k)}>{label}</button>
+            ))}
+          </div>
+        )}
+        <button type="button" aria-pressed={range === null} onClick={() => onPick(null)} style={{ ...tabStyle(range === null), marginLeft: 'auto' }}>{allLabel}</button>
         <button type="button" aria-label="Close" onClick={onClose} style={{ ...buttonStyle('ghost'), width: 26, padding: 0 }}><NetIcon name="close" size={11} /></button>
       </div>
       {segmentsError && !segments && <div role="alert" style={{ fontSize: 11.5, color: 'var(--warn)', marginBottom: sp(8) }}>Could not read this session’s runs: {segmentsError}</div>}
-      {tab === 'calendar' ? <CalendarTab segments={segments} range={range} onPick={onPick} now={now} openedAt={openedAt} />
+      {tab === 'calendar' ? <CalendarTab segments={segments} range={range} onPick={onPick} now={now} openedAt={openedAt} plain={calendarOnly} />
         : !segments ? <Empty>{segmentsError ? '' : 'Loading…'}</Empty>
           : tab === 'segments' ? <SegmentsTab segments={segments} range={range} onPick={onPick} gapHours={gapHours} setGapHours={setGapHours} now={now} />
             : <TimelineTab segments={segments} range={range} onPick={onPick} now={now} />}

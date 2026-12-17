@@ -43,7 +43,8 @@ function entityKey(route: LaymanRoute, opts: RouteOptions = {}): string {
     // selected destination are view state (they replace).
     case 'dashboard': {
       if (!opts.glove) return 'dashboard';
-      const range = opts.range ? `:range:${rangeKey(opts.range)}` : '';
+      // Knowledge's range is its scope, which replaces (as on /s/<id>?view=knowledge); a network range pushes.
+      const range = opts.range && opts.view !== 'knowledge' ? `:range:${rangeKey(opts.range)}` : '';
       return `dashboard:glove:${opts.glove}${range}`;
     }
     case 'session':   return `s:${route.sessionId}`;
@@ -52,6 +53,7 @@ function entityKey(route: LaymanRoute, opts: RouteOptions = {}): string {
     case 'highlight': return `h:${route.highlightId}`;
     case 'bookmark':  return `b:${route.bookmarkId}`;
     case 'folder':    return `f:${route.folderId}`;
+    case 'knowledge': return `k:${route.queryId}`;
   }
 }
 
@@ -70,6 +72,18 @@ export function routeForState(state: SessionState): { route: LaymanRoute; opts: 
     if (state.netToken) opts.glove = state.netToken;
     if (state.netDest) opts.dest = state.netDest;
     if (state.netRange) opts.range = { ...state.netRange };
+    return { route: { kind: 'dashboard' }, opts };
+  }
+
+  // Knowledge: a kept question is its own address (its scope is in its record); otherwise the tab
+  // is addressed by its scope, the session (or the glove awaited) and the time range. The sessions
+  // chosen several at a time and the two switches are tab state, not the address.
+  if (state.viewMode === 'knowledge') {
+    if (state.knowledgeQueryId) return { route: { kind: 'knowledge', queryId: state.knowledgeQueryId }, opts: {} };
+    const opts: RouteOptions = { view: 'knowledge' };
+    if (state.knowledgeRange) opts.range = { ...state.knowledgeRange };
+    if (state.activeSessionId) return { route: { kind: 'session', sessionId: state.activeSessionId }, opts };
+    if (state.awaitingGlove) opts.glove = state.awaitingGlove;
     return { route: { kind: 'dashboard' }, opts };
   }
 
@@ -121,6 +135,10 @@ export function historyModeFor(
   // made explicit. Pushing would make Back land on the bare URL, which
   // re-defaults and pushes again — a trap.
   if (current.route.kind === 'dashboard' && route.kind === 'dashboard' && !current.opts.glove && !!opts.glove) {
+    return 'replace';
+  }
+  // A kept question opened by a prefix of its id, made whole once it is read: the same question.
+  if (current.route.kind === 'knowledge' && route.kind === 'knowledge' && route.queryId.startsWith(current.route.queryId)) {
     return 'replace';
   }
   return 'push';

@@ -4,6 +4,8 @@ import { usePrintExpandable } from '../../hooks/usePrinting.js';
 const TONE = {
   input: 'text-[11px] text-[var(--info)] whitespace-pre-wrap break-all',
   output: 'text-xs text-[var(--text)] overflow-x-auto',
+  /** Prose kept as written (a Knowledge source): lines wrap instead of scrolling. */
+  prose: 'text-xs text-[var(--text)] whitespace-pre-wrap break-words',
   error: 'text-xs text-[var(--error)] whitespace-pre-wrap break-words',
 } as const;
 

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { progressLine, recordedHarnesses, resultLine, shortTime, silicaLine, storeLine, type StoreStatus } from './knowledge-format.js';
+import {
+  agoWords, answerLine, factLabel, sessionField, KNOWLEDGE_LEGEND, KNOWLEDGE_STATES, orderedFacts, progressLine, recordedHarnesses, resultLine, shortTime, silicaLine,
+  stateSentence, stepRows, storeLine, verdictState, type StoreStatus,
+} from './knowledge-format.js';
+import type { KnowledgeQuery, KnowledgeStep, KnowledgeVerdict } from './knowledge-types.js';
 
 const GEN = Date.UTC(2026, 11, 12, 14, 2);
 const base: StoreStatus = {
@@ -64,5 +68,111 @@ describe('silicaLine', () => {
       .toEqual({ ok: false, text: 'Silica is not reachable at http://127.0.0.1:8787/mcp.' });
     expect(silicaLine({ ...base, within: false, error: 'This Silica is too old for scoped search: update and rebuild it.' }))
       .toEqual({ ok: false, text: 'Silica answers at http://127.0.0.1:8787/mcp, but: This Silica is too old for scoped search: update and rebuild it.' });
+  });
+});
+
+
+const v = (level: string, problem?: string): KnowledgeVerdict => ({ level, verified: level === 're-derived' || level === 'unchanged', ...(problem ? { problem } : {}), detail: '', checkedAt: '', cached: false });
+
+describe('the legend', () => {
+  it('maps every level Silica returns to a state', () => {
+    expect(verdictState({ verdict: v('re-derived'), repaired: false })).toBe('verified');
+    expect(verdictState({ verdict: v('re-derived'), repaired: true })).toBe('updated');
+    expect(verdictState({ verdict: v('unchanged'), repaired: false })).toBe('unchanged');
+    expect(verdictState({ verdict: v('terms-present', 'drifted'), repaired: false })).toBe('terms');
+    expect(verdictState({ verdict: v('unverified', 'source-unreachable'), repaired: false })).toBe('unverified');
+    expect(verdictState({ verdict: v('unverified', 'not-covered'), repaired: false })).toBe('gap');
+    expect(verdictState({ verdict: v('attested'), repaired: false })).toBe('unverified');
+    expect(verdictState({ verdict: v('something-new'), repaired: false })).toBe('unverified');
+  });
+  it('says what each means, the problem in words, and an unknown level as Silica said it', () => {
+    expect(stateSentence({ verdict: v('re-derived'), repaired: true })).toBe(KNOWLEDGE_LEGEND.updated.sentence);
+    expect(stateSentence({ verdict: v('unverified', 'deadline'), repaired: false })).toBe('The check ran out of time.');
+    expect(stateSentence({ verdict: v('unverified', 'new-problem'), repaired: false })).toBe('Silica said: new-problem.');
+    expect(stateSentence({ verdict: v('something-new'), repaired: false })).toContain('“something-new”');
+    expect(stateSentence({ verdict: v('unverified'), repaired: false })).toBe(KNOWLEDGE_LEGEND.unverified.sentence);
+  });
+  it('gives every state a word and a glyph of its own', () => {
+    const glyphs = KNOWLEDGE_STATES.map((k) => KNOWLEDGE_LEGEND[k].glyph);
+    expect(new Set(glyphs).size).toBe(glyphs.length);
+    for (const k of KNOWLEDGE_STATES) expect(KNOWLEDGE_LEGEND[k].word).not.toBe('');
+  });
+});
+
+const st = (kind: KnowledgeStep['kind'], ok: boolean | null, detail = ''): KnowledgeStep => ({ kind, startedAt: 0, ms: ok === null ? null : 1200, ok, detail });
+type Q = Pick<KnowledgeQuery, 'status' | 'steps' | 'facts'>;
+const fact = { n: 1 } as KnowledgeQuery['facts'][number];
+
+describe('stepRows', () => {
+  it('shows the five steps, the running one and those to come', () => {
+    const rows = stepRows({ status: 'running', steps: [st('prepare', true, '1 session refreshed'), st('plan', null)], facts: [] } as Q);
+    expect(rows.map((r) => [r.label, r.state])).toEqual([['Prepare', 'done'], ['Plan', 'running'], ['Lookup', 'pending'], ['Repair', 'pending'], ['Answer', 'pending']]);
+    expect(rows[0].detail).toBe('1 session refreshed');
+  });
+  it('without a model: plan and answer skipped, saying so', () => {
+    const rows = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true, '3 facts'), st('repair', true)], facts: [fact] } as Q);
+    expect(rows[1]).toMatchObject({ state: 'skipped', detail: 'no model set' });
+    expect(rows[4]).toMatchObject({ state: 'skipped', detail: 'no model set' });
+  });
+  it('nothing to search, nothing to answer from, and not reached after a failure', () => {
+    const empty = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true, 'No turns in this scope'), st('repair', true)], facts: [] } as Q);
+    expect(empty[1].detail).toBe('nothing to search');
+    expect(empty[4].detail).toBe('nothing to answer from');
+    const failed = stepRows({ status: 'failed', steps: [st('prepare', true), st('lookup', false, 'Silica is not reachable')], facts: [] } as Q);
+    expect(failed.map((r) => r.state)).toEqual(['done', 'skipped', 'failed', 'skipped', 'skipped']);
+    expect(failed[3].detail).toBe('not reached');
+  });
+  it('a model that did not plan (expansion off) searched the question as asked', () => {
+    const rows = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true), st('repair', true), st('answer', true)], facts: [fact] } as Q);
+    expect(rows[1].detail).toBe('searched the question as asked');
+  });
+});
+
+describe('the answer line, the order of sources and when', () => {
+  it('says model, tokens and time', () => {
+    expect(answerLine({ model: 'qwen3', tokens: { input: 412, output: 96 }, latencyMs: 1100 })).toBe('qwen3 · 412 in / 96 out · 1.1 s');
+    expect(answerLine({ model: null, tokens: null, latencyMs: null })).toBe('');
+  });
+  it('lists cited facts first, each part by number', () => {
+    const f = (n: number, cited: boolean) => ({ n, cited });
+    const { cited, rest } = orderedFacts([f(3, false), f(2, true), f(1, false), f(4, true)]);
+    expect(cited.map((x) => x.n)).toEqual([2, 4]);
+    expect(rest.map((x) => x.n)).toEqual([1, 3]);
+  });
+  it('says how long ago', () => {
+    const now = Date.UTC(2026, 11, 16, 12);
+    expect(agoWords(now - 10_000, now)).toBe('just now');
+    expect(agoWords(now - 5 * 60_000, now)).toBe('5 min ago');
+    expect(agoWords(now - 3 * 3_600_000, now)).toBe('3 h ago');
+    expect(agoWords(now - 86_400_000, now)).toBe('1 day ago');
+    expect(agoWords(Date.UTC(2026, 10, 2, 9), now, 'UTC')).toBe('2 Nov');
+  });
+});
+
+describe('factLabel', () => {
+  const turn = (title: string, value: string) => ({ kind: 'turn' as const, key: 'turns/s/p#turn', title, value });
+  it('is a turn\'s prompt, with the response\'s first line when the prompt is a short reply', () => {
+    expect(factLabel(turn('How should the seedlings be watered?', '\n## Prompt\n\nHow…\n\n## Response\n\nFrom below.')))
+      .toBe('How should the seedlings be watered?');
+    expect(factLabel(turn('y', '\n## Prompt\n\ny\n\n## Response\n\nDone. Both cards are updated.\nMore.'))).toBe('y → Done. Both cards are updated.');
+    expect(factLabel(turn('go on', 'no response heading'))).toBe('go on');
+    const body = (prompt: string, response: string) => `\n## Prompt\n\n${prompt}\n\n## Response\n\n${response}\n`;
+    expect(factLabel(turn('y', body('y', '## Summary\n\n**Done.** Both cards')))).toBe('y → Summary');
+    expect(factLabel(turn('y', body('y', '```bash\nls\n```\n\n- `make` ran')))).toBe('y → make ran');
+    expect(factLabel(turn('y', body('y', '_No response recorded._')))).toBe('y');
+    // The response is found only right after a one-line prompt, never inside a longer one.
+    expect(factLabel(turn('fix:', body('fix:\n## Response\n\npasted', 'Fixed.')))).toBe('fix:');
+    expect(factLabel(turn('', ''))).toBe('turns/s/p#turn');
+  });
+  it('is a session fact\'s field and value, not the session\'s name', () => {
+    const f = (field: string, value: string) => ({ kind: 'session' as const, key: `sessions/s#${field}`, title: 'Plant control', value });
+    expect(factLabel(f('project', 'ha-plant-control'))).toBe('Project: ha-plant-control');
+    expect(factLabel(f('turns', '39'))).toBe('Turns: 39');
+    expect(factLabel(f('harness', 'claude-code'))).toBe('Harness: Claude Code');
+    expect(factLabel(f('last-active', '2026-06-10T22:05:55.000Z'), 'UTC')).toBe('Last active: 10 Jun 22:05');
+    expect(factLabel(f('unknown', 'x'))).toBe('Plant control');
+    expect(factLabel(f('project', ''))).toBe('Project: (none)');
+    expect(sessionField(f('unknown', 'x'))).toBeNull();
+    expect(sessionField({ kind: 'turn', key: 'turns/s/p#turn', value: 'x' })).toBeNull();
   });
 });

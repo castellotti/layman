@@ -228,11 +228,14 @@ store for unrecorded sessions, and memoizes per session until a new event arrive
 /s/{sessionId}/t/{promptEventId}     a turn  ◀ the primary addressable form
 /s/{sessionId}/e/{eventId}           a single event
 /h/{id}  /b/{id}  /f/{id}            highlight / bookmark / bookmark folder
+/k/{queryId}                         a kept Knowledge question (Silica; opens the tab on it)
 ?view=dashboard|logs|prompts|flow|activity|sessions   ?play=1   ?t=<ms>
 ?view=network|map|topology|trace&glove=<token>&dest=<host>   glove network views
   &from=<iso>&to=<iso|now>           …and their time range (pushes: Back returns to the previous one)
 ?view=matrix|matrix2d|matrix3d       Styx (Matrix views; matrix is the Godot frame), session views: /s/<id>?view=matrix2d
 ?view=gibson|gibson2d|gibson3d       Styx (Gibson views), session views too: /s/<id>?view=gibson2d
+?view=knowledge                      Knowledge (Silica), all sessions; a session view: /s/<id>?view=knowledge
+  &from=<iso>&to=<iso|now>           …and its own time range (replaces: a scope change is not a history step)
 /?view=<session view>&glove=<token>  a session view on a glove session with no prompt yet (no Layman session to name)
 ```
 
@@ -612,10 +615,47 @@ packages/server/src/knowledge/pipeline.ts     runQuery: prepare, plan, lookup, r
 packages/server/src/knowledge/pipeline.silica.test.ts   the pipeline against the real service (a stale concept found and corrected)
 packages/server/src/knowledge/queries.ts      kept questions: the knowledge_queries table (migration 8), at most 500, local only
 packages/web/src/lib/knowledge-types.ts        the scope, facts, steps and kept question (mirror of the server's)
-packages/web/src/lib/knowledge-format.ts       the status types (mirror), harness labels, the state line's wording
+packages/web/src/lib/knowledge-format.ts       the status types (mirror), harness labels, the state line; KNOWLEDGE_LEGEND, verdictState, stepRows
+packages/web/src/lib/knowledge-scope.ts        pure: scopeOf (the store's selection → the scope sent), the scope and a range in words
+packages/web/src/lib/knowledge-cite.ts         pure: an answer's [n] → links to its sources (never inside code), a fact's address, Copy's text
 packages/web/src/hooks/useKnowledgeStatus.ts   the status, refetched when an operation ends; the frames' own small store
+packages/web/src/hooks/useKnowledge.ts         the scope's counts (debounced), a question by id or prefix, ask, the kept questions
+packages/web/src/stores/knowledgeStore.ts      the questions by id, fed by knowledge:query frames; an older frame never replaces a newer state
+packages/web/src/components/knowledge/         KnowledgeView (states, the question), ScopeBar, SessionChooser, AnswerPane, ChecksPane, HistoryPopover, kui
 packages/web/src/components/controls/settings/SilicaSection.tsx   Settings → Extensions → Silica
 ```
+
+The **Knowledge tab** (`ViewMode` `'knowledge'`, `K`, listed last while `silica.enabled`,
+`knowledgeTabVisible`; user doc `docs/extensions/silica.md` → "The Knowledge tab"). Rules:
+
+- **The selection lives in `sessionStore`, the questions in `knowledgeStore`.** The question shown
+  (`knowledgeQueryId`), several chosen sessions (`knowledgeSessions`), the tab's range
+  (`knowledgeRange`, never `netRange`, or a range chosen here would move the network tabs) and the two
+  switches are store state, so leaving the tab keeps them and the address can name them. Questions take a
+  frame per step, so they have their own store (as `netStore`), and `isNewer` keeps a frame that arrives
+  late from replacing a later state (ended beats running, then finished steps).
+- **The scope follows the header** (`scopeOf`): `activeSessionId` (or all), unless several were chosen
+  in the tab; one chosen there goes through `setActiveSession` (and a glove through `pickGlove`), both of
+  which let go of the several. An awaited glove is an empty scope, never all sessions. Here null means
+  **all**, not "newest live": `/?view=knowledge` clears `activeSessionId` on arrival, and while the tab is
+  shown `setSessions` neither auto-selects a lone session nor follows `switchToNewestSession`, and
+  `setViewMode` does not take the network tabs' glove. The several sessions and the switches are never in
+  the address, and a kept question's scope is in its record. A scope's `to` is **exclusive** on the
+  server (`inRange`, `prepare.ts`): the Calendar ends a day at the next midnight.
+- **Print**: the scope bar is not printed (the answer states its scope in words); the panes are
+  `data-print-stream`, so the print rules un-clip them; a citation and a source's heading are content,
+  so they are `asButton` elements, never `<button>`, which print hides.
+- **`KNOWLEDGE_LEGEND` is the only place a fact's state gets its word, glyph, token and sentence**, and
+  `verdictState` the only mapping from Silica's verdict (Updated only for a correction Layman wrote:
+  `repaired`). Every chip carries its word as text.
+- **A step that did not run says why** (`stepRows`): the server reports only the steps that ran.
+- `[n]` becomes a link only through `linkCitations` (`#cite-<n>`, read back by `citeOf` in the markdown
+  renderer's `a`), never inside code, and only for a number that names a fact.
+- The range picker takes `calendarOnly` (no glove session: its runs and Timeline are a glove's) and
+  `allLabel`; the network tabs pass neither and are unchanged. Its tooltips need `NetTipHost`, which the
+  tab mounts.
+- Nothing polls: the status is read on mount, on window focus, when a store operation or a question ends,
+  and on the refresh button (which probes again); the scope's counts 300 ms after the scope changes.
 
 **Off means off**: with `silica.enabled` false there is no tab and every `/api/knowledge/` route answers
 404, checked per request (as Styx does). Generate and Update answer 202 and report through
@@ -693,8 +733,8 @@ Rules that must not be relaxed casually:
   question is passed through the PII string filter (`filterText`, honouring `piiFilter`) before it is
   kept or sent anywhere. A question left `running` by a restart is marked failed at startup; at most
   2 run at once (429 beyond). Its progress is `knowledge:query` frames, at most one per 100 ms per
-  question, and always the last. `/k/<id>` is a kept question's address (`export/urls.ts`; the web
-  copy comes with the tab), and `/api/resolve` looks in `knowledge_queries` only while
+  question, and always the last. `/k/<id>` is a kept question's address (`export/urls.ts` and the web copy, with
+  `?view=knowledge` in both `VIEW_NAMES`), and `/api/resolve` looks in `knowledge_queries` only while
   `silica.enabled` (`TurnStore.resolveKnowledge`). The status's probe of the service is reused 10 s
   (`?probe=1`, Settings' Test, asks again): `silica_status` runs a store check. Overlapping status
   calls share one probe, each of its calls has 8 s (`PROBE_DEADLINE_MS`, not the lookup's 25 s), and

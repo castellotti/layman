@@ -91,3 +91,18 @@ export function rangeHourly(info: NetRangeInfo): string | null {
 export function rangeLead(info: NetRangeInfo): string | null {
   return info.sessionFrom !== null && info.sessionFrom > info.from ? `The session began ${formatStamp(info.sessionFrom)}.` : null;
 }
+
+export type RangePickerTab = 'segments' | 'calendar' | 'timeline';
+
+const PICKER_TABS: ReadonlyArray<{ key: RangePickerTab; label: string }> = [
+  { key: 'segments', label: 'Runs & sessions' }, { key: 'calendar', label: 'Calendar' }, { key: 'timeline', label: 'Timeline' },
+];
+
+/**
+ * The range picker's tabs, the first being the one it opens on. Runs, bursts and the Timeline are
+ * a glove session's: without one (the Knowledge tab on a session glove did not sandbox, or on
+ * several) the picker is its Calendar alone.
+ */
+export function rangePickerTabs(calendarOnly: boolean): ReadonlyArray<{ key: RangePickerTab; label: string }> {
+  return calendarOnly ? PICKER_TABS.filter((t) => t.key === 'calendar') : PICKER_TABS;
+}

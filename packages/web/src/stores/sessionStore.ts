@@ -28,7 +28,9 @@ export type ViewMode =
   // Styx (Matrix views): exclusive session views, shown when `styx.enabled`.
   | 'matrix' | 'matrix2d' | 'matrix3d'
   // Styx (Gibson views): the same, a second group.
-  | 'gibson' | 'gibson2d' | 'gibson3d';
+  | 'gibson' | 'gibson2d' | 'gibson3d'
+  // Knowledge (Silica): questions to the knowledge store, scoped by the session in view; shown when `silica.enabled`.
+  | 'knowledge';
 
 export const NETWORK_VIEW_MODES: readonly ViewMode[] = ['network', 'map', 'topology', 'trace'];
 
@@ -49,7 +51,7 @@ export function isGibsonView(mode: ViewMode): boolean {
 }
 
 /** Views that show one session open in the app (`activeSessionId`), addressed as `/s/<id>?view=…`. */
-const SESSION_VIEW_MODES: readonly ViewMode[] = ['stream', 'flowchart', 'activity', ...MATRIX_VIEW_MODES, ...GIBSON_VIEW_MODES];
+const SESSION_VIEW_MODES: readonly ViewMode[] = ['stream', 'flowchart', 'activity', ...MATRIX_VIEW_MODES, ...GIBSON_VIEW_MODES, 'knowledge'];
 
 export function isSessionView(mode: ViewMode): boolean {
   return (SESSION_VIEW_MODES as readonly string[]).includes(mode);
@@ -57,7 +59,8 @@ export function isSessionView(mode: ViewMode): boolean {
 
 /** Views that take over the whole content area, outside the Dashboard/Logs layout. */
 export function isExclusiveView(mode: ViewMode): boolean {
-  return mode === 'flowchart' || mode === 'activity' || mode === 'sessions' || mode === 'prompts' || isNetworkView(mode) || isMatrixView(mode) || isGibsonView(mode);
+  return mode === 'flowchart' || mode === 'activity' || mode === 'sessions' || mode === 'prompts' || mode === 'knowledge'
+    || isNetworkView(mode) || isMatrixView(mode) || isGibsonView(mode);
 }
 
 // ─── Expanding-interface layout state ──────────────────────────────────────
@@ -128,6 +131,7 @@ const VIEW_NAME_BY_MODE: Record<ViewMode, ViewName> = {
   gibson: 'gibson',
   gibson2d: 'gibson2d',
   gibson3d: 'gibson3d',
+  knowledge: 'knowledge',
 };
 
 const MODE_BY_VIEW_NAME: Record<ViewName, ViewMode> = {
@@ -147,6 +151,7 @@ const MODE_BY_VIEW_NAME: Record<ViewName, ViewMode> = {
   gibson: 'gibson',
   gibson2d: 'gibson2d',
   gibson3d: 'gibson3d',
+  knowledge: 'knowledge',
 };
 
 export function viewNameForMode(mode: ViewMode): ViewName {
@@ -155,6 +160,15 @@ export function viewNameForMode(mode: ViewMode): ViewName {
 
 export function viewModeForName(name: ViewName): ViewMode {
   return MODE_BY_VIEW_NAME[name];
+}
+
+/**
+ * The Knowledge tab addressed by its scope (`/s/<id>?view=knowledge`, `/?view=knowledge&from=…`):
+ * no question shown, the range the link names, and the one session it names (or none) rather than
+ * several chosen earlier.
+ */
+function knowledgeArrival(opts: RouteOptions): Partial<SessionState> {
+  return { knowledgeQueryId: null, knowledgeRange: opts.range ?? null, knowledgeSessions: null };
 }
 
 /** The base URL this instance advertises for links it generates. */
@@ -359,6 +373,19 @@ export interface SessionState {
    */
   netRange: NetRange | null;
 
+  // Knowledge (Silica). The question shown and the tab's scope live here, not in the tab, so leaving
+  // and coming back keeps them and the address can name them; the questions themselves are in
+  // `knowledgeStore`, which takes a frame per step without re-rendering the app.
+  /** The kept question shown (`/k/<id>`), or null for none. */
+  knowledgeQueryId: string | null;
+  /** Several sessions chosen in the tab, which override the header's choice there only; null follows the header. */
+  knowledgeSessions: string[] | null;
+  /** The tab's own time range: never `netRange`, or choosing one here would change the network tabs. */
+  knowledgeRange: NetRange | null;
+  /** Also search the agent's interim messages / the names of the tools each turn used. */
+  knowledgeInterim: boolean;
+  knowledgeTools: boolean;
+
   // Dashboard view
   dashboardFocusedSession: string | null;
   dashboardSessionOrder: string[];
@@ -437,6 +464,11 @@ export interface SessionState {
   setSessionStatus: (status: SessionStatus) => void;
   setSessions: (sessions: SessionInfo[]) => void;
   setActiveSession: (id: string | null) => void;
+  /** Opens the Knowledge tab on a kept question, or on none (a new address either way). */
+  showKnowledgeQuery: (id: string | null) => void;
+  setKnowledgeSessions: (ids: string[] | null) => void;
+  setKnowledgeRange: (range: NetRange | null) => void;
+  setKnowledgeSwitch: (which: 'interim' | 'tools', on: boolean) => void;
   /** Choosing a glove session (the Network picker, the header's): every session tab follows it. */
   pickGlove: (token: string) => void;
   setSetupStatus: (status: SetupStatus) => void;
@@ -613,6 +645,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   netToken: null,
   netDest: null,
   netRange: null,
+
+  knowledgeQueryId: null,
+  knowledgeSessions: null,
+  knowledgeRange: null,
+  knowledgeInterim: false,
+  knowledgeTools: false,
 
   dashboardFocusedSession: null,
   dashboardSessionOrder: [],
@@ -843,6 +881,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         const id = gloveLaymanSession(state.awaitingGlove, merged);
         if (id) return { sessions: merged, activeSessionId: id, awaitingGlove: null };
       }
+      // In Knowledge no session chosen means every session, asked for on purpose: neither default below may narrow it.
+      if (state.viewMode === 'knowledge') return { sessions: merged, activeSessionId: state.activeSessionId };
       // Auto-select when transitioning to exactly 1 session and none is currently selected
       if (merged.length === 1 && state.activeSessionId === null && state.awaitingGlove === null) {
         return { sessions: merged, activeSessionId: merged[0].sessionId };
@@ -861,10 +901,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   // One selection for every tab: a gloved session also becomes the Network tabs' glove.
   setActiveSession: (activeSessionId) => set((s) => ({
-    activeSessionId, awaitingGlove: null,
+    // A session chosen anywhere is the Knowledge tab's choice too: the several chosen there are let go.
+    activeSessionId, awaitingGlove: null, knowledgeSessions: null,
     ...netTokenFor(s, sessionNameOf(activeSessionId, s.sessions)),
   })),
-  pickGlove: (token) => set((s) => ({ ...gloveChoice(s, token), ...netTokenChange(s, token) })),
+  pickGlove: (token) => set((s) => ({ ...gloveChoice(s, token), ...netTokenChange(s, token), knowledgeSessions: null })),
 
   setSetupStatus: (setupStatus) => set({ setupStatus }),
 
@@ -908,7 +949,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     // Leaving the network tabs with nothing chosen for the session tabs (they would show the newest live
     // session, often another one): the glove the network tabs showed, however it got there. A session
     // chosen on purpose is never replaced by a default.
-    ...(isSessionView(mode) && isNetworkView(s.viewMode) && s.netToken && !s.activeSessionId && !s.awaitingGlove
+    // Not for Knowledge, where nothing chosen is every session rather than a default to fill in.
+    ...(isSessionView(mode) && mode !== 'knowledge' && isNetworkView(s.viewMode) && s.netToken && !s.activeSessionId && !s.awaitingGlove
       ? gloveChoice(s, s.netToken) : {}),
   })),
 
@@ -1027,6 +1069,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   setDashboardSortMode: (dashboardSortMode) => set({ dashboardSortMode }),
   setNetRange: (netRange) => set((s) => (sameRange(s.netRange, netRange) ? {} : { netRange })),
 
+  showKnowledgeQuery: (knowledgeQueryId) => set({ viewMode: 'knowledge', ...viewModeFlags('knowledge'), knowledgeQueryId }),
+  setKnowledgeSessions: (ids) => set({ knowledgeSessions: ids && ids.length > 0 ? [...ids] : null }),
+  setKnowledgeRange: (knowledgeRange) => set((s) => (sameRange(s.knowledgeRange, knowledgeRange) ? {} : { knowledgeRange })),
+  setKnowledgeSwitch: (which, on) => set(which === 'interim' ? { knowledgeInterim: on } : { knowledgeTools: on }),
+
   // An explicit user navigation to one turn — the URL becomes /s/<sid>/t/<pid>.
   selectTurn: (sessionId, promptEventId) => set({
     viewMode: 'sessions',
@@ -1113,6 +1160,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           ...(mode === 'stream'
             ? { logsOverride: true, dashboardOverride: false, splitOverrides: {} }
             : {}),
+          ...(mode === 'knowledge' ? knowledgeArrival(opts) : {}),
         });
         return;
       }
@@ -1168,9 +1216,23 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           // One that does not name it (Back from such a link) no longer waits for it.
           ...(isSessionView(mode) && opts.glove ? { ...gloveChoice(cur, opts.glove), ...netTokenChange(cur, opts.glove) } : {}),
           ...(isSessionView(mode) && !opts.glove && cur.awaitingGlove ? { awaitingGlove: null } : {}),
+          // `/?view=knowledge` asks about every session: unlike Activity's "newest live", null means all here.
+          ...(mode === 'knowledge' ? { ...knowledgeArrival(opts), ...(opts.glove ? {} : { activeSessionId: null }) } : {}),
         });
         return;
       }
+
+      // A kept question: the tab reads it (and says so if Silica is off or it is not kept here).
+      case 'knowledge':
+        done({
+          viewMode: 'knowledge',
+          ...viewModeFlags('knowledge'),
+          knowledgeQueryId: route.queryId,
+          viewingSessionId: null,
+          selectedTurnPromptEventId: null,
+          selectedHighlightId: null,
+        });
+        return;
 
       case 'session':
         await openSession(route.sessionId, {});
