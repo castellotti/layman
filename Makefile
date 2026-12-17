@@ -80,6 +80,8 @@ styx-godot-build: ## Export styx-godot's "Web (Layman)" preset into Layman's dat
 	@test -f "$(STYX_GODOT_OUT)/index.wasm" -a -f "$(STYX_GODOT_OUT)/index.pck" || { echo "The export produced no index.wasm/index.pck: check the export templates for this Godot version"; exit 1; }
 
 # ── Silica ────────────────────────────────────────────────────────────────────
+# --max-output is MAX_OUTPUT in packages/server/src/knowledge/render.ts (and docker-compose.silica.yml).
+SILICA_NATIVE = silica mcp --http --max-output 2000000 --config $(LAYMAN_DATA)/silica/silica.config.yaml
 
 silica-build: ## Build Silica's image from your checkout ($(SILICA_DIR)), for the overlay
 	@test -f "$(SILICA_DIR)/Dockerfile" || { echo "No Silica checkout at $(SILICA_DIR) (no Dockerfile): clone https://github.com/castellotti/silica there or set SILICA_DIR=…"; exit 1; }
@@ -89,9 +91,9 @@ silica-native: ## Print the command that runs Silica on this machine, for a nati
 	@test -f "$(LAYMAN_DATA)/silica/silica.config.yaml" || { echo "No $(LAYMAN_DATA)/silica/silica.config.yaml yet: generate the store in Settings → Extensions → Silica first."; exit 1; }
 	@if grep -q 'tokens:' "$(LAYMAN_DATA)/silica/silica.config.yaml"; then \
 	  echo "# The file names a token (Layman ran with the container overlay); a native Layman rewrites it without one when it starts. Until then:"; \
-	  echo 'LAYMAN_SILICA_TOKEN="$$(cat $(LAYMAN_DATA)/silica.token)" silica mcp --http --max-output 2000000 --config $(LAYMAN_DATA)/silica/silica.config.yaml'; \
+	  echo 'LAYMAN_SILICA_TOKEN="$$(cat $(LAYMAN_DATA)/silica.token)" $(SILICA_NATIVE)'; \
 	else \
-	  echo "silica mcp --http --max-output 2000000 --config $(LAYMAN_DATA)/silica/silica.config.yaml"; \
+	  echo "$(SILICA_NATIVE)"; \
 	fi
 
 clean:

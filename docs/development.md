@@ -329,12 +329,10 @@ The Silica overlay (`docker-compose.silica.yml`) follows the same pattern throug
 `~/.local/share/layman/silica/silica.config.yaml` for a store inside that folder and the Silica image
 exists (`make silica-build` builds `silica:local` from `SILICA_DIR`, default `../silica`). The check
 runs when the recipe runs, so `make silica-build docker-run` works in one go. The script's `--token`
-creates the token the two containers share (once, mode 0600, in `~/.local/share/layman/silica.token`,
-outside the `silica/` folder, which Layman's container owns), and a failure to create it fails the
-target. Silica runs as `0:0` with every capability dropped: the same user as Layman's container, which
-writes the store and `state/`. Every `up` and `down` removes orphans, so the `silica` container goes
-once the overlay no longer applies. Natively,
-`make silica-native` prints the start command. Details: `docs/extensions/silica.md` → Running Silica.
+creates the token the two containers share (outside the `silica/` folder, which Layman's container
+owns), and a failure to create it fails the target. Every `up` and `down` removes orphans, so the
+`silica` container goes once the overlay no longer applies. Natively, `make silica-native` prints the
+start command. The token, mounts and user: `docs/extensions/silica.md` → Running Silica.
 
 Podman runs the same `docker-compose.yml` unchanged. Two engine differences are worth
 knowing:

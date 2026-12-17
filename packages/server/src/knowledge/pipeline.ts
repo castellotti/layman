@@ -15,6 +15,7 @@ import type { ApplyResult } from './apply.js';
 import type { PrepareResult } from './prepare.js';
 import { ANSWER_SYSTEM, PLAN_MAX_TOKENS, PLAN_SYSTEM, answerMessage, citedNumbers, parsePlan, searchQueries } from './prompts.js';
 import { TOO_WIDE, withinFor, type KnowledgeScope } from './scope.js';
+import { MAX_OUTPUT } from './render.js';
 import { SilicaError, TOO_OLD, takesWithin, type SilicaTool } from './silica-client.js';
 import type { SilicaFact, SilicaLookup } from './silica-types.js';
 import type { SessionSummary } from './source.js';
@@ -274,7 +275,7 @@ export async function runQuery(
         plural(merged.length, 'fact'),
         `${verified.toLocaleString('en-US')} verified`,
         updated ? `${updated} updated` : '',
-        cut ? `Silica left out ${plural(cut, 'fact')}: its answer limit is too small (start it with --max-output 2000000)` : '',
+        cut ? `Silica left out ${plural(cut, 'fact')}: its answer limit is too small (start it with --max-output ${MAX_OUTPUT})` : '',
       ].filter(Boolean).join(' · ');
       return merged;
     });
