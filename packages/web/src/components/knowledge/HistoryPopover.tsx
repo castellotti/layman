@@ -9,7 +9,7 @@ import { scopeWords } from '../../lib/knowledge-scope.js';
 import { deleteAllQuestions, deleteQuestion, listQuestions } from '../../hooks/useKnowledge.js';
 import { ConfirmDialog } from '../primitives/index.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
-import { buttonStyle, Popover } from './kui.js';
+import { buttonStyle, moveFocusIn, Popover } from './kui.js';
 import { rad, sp } from '../../lib/density.js';
 
 const MARK: Record<KnowledgeQuerySummary['status'], { glyph: string; word: string; color: string }> = {
@@ -62,15 +62,6 @@ export function HistoryPopover({ anchor, name, current, onOpen, onClose }: {
       setError((e as Error).message);
     }
   };
-  // ↑/↓ between the rows' open buttons; the list owns its arrows.
-  const onKey = (e: React.KeyboardEvent) => {
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    const rows = [...(list.current?.querySelectorAll<HTMLButtonElement>('button[data-open]') ?? [])];
-    const at = rows.indexOf(document.activeElement as HTMLButtonElement);
-    const next = rows[at < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))];
-    if (next) { e.preventDefault(); next.focus(); }
-  };
-
   return (
     <Popover anchor={anchor} width={460} label="Kept questions" onClose={onClose}>
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: sp(6) }}>
@@ -83,7 +74,7 @@ export function HistoryPopover({ anchor, name, current, onOpen, onClose }: {
       {items === null ? (!error && <div style={{ fontSize: 11.5, color: 'var(--text-faint)', padding: sp(8) }}>Reading…</div>)
         : items.length === 0 ? <div style={{ fontSize: 11.5, color: 'var(--text-faint)', padding: sp(8) }}>No question asked yet. Questions are kept on this host only.</div>
           : (
-            <ul ref={list} data-own-arrows="" onKeyDown={onKey} aria-label="Kept questions" style={{ margin: 0, padding: 0, overflowY: 'auto', flex: 1, minHeight: 0 }}>
+            <ul ref={list} data-own-arrows="" onKeyDown={(e) => moveFocusIn(list.current, 'button[data-open]', e)} aria-label="Kept questions" style={{ margin: 0, padding: 0, overflowY: 'auto', flex: 1, minHeight: 0 }}>
               {items.map((q) => {
                 const m = MARK[q.status];
                 return (

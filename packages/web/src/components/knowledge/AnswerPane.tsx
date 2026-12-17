@@ -13,7 +13,7 @@ import { MARKDOWN_PROSE, REMARK_PLUGINS } from '../../lib/markdown.js';
 import { instanceUrlOf, useSessionStore } from '../../stores/sessionStore.js';
 import { asButton, CopyButton, CopyLinkButton } from '../primitives/index.js';
 import { SpeakButton } from '../tts/SpeakButton.js';
-import { linkButton } from './kui.js';
+import { CommandLine, linkButton } from './kui.js';
 import { rad, sp } from '../../lib/density.js';
 
 function Quiet({ children }: { children: React.ReactNode }) {
@@ -45,7 +45,6 @@ export function AnswerPane({ query, status, name, onHoverFact, onOpenFact }: {
   onHoverFact: (n: number | null) => void;
   onOpenFact: (n: number) => void;
 }) {
-  const config = useSessionStore((s) => s.config);
   const numbers = useMemo(() => new Set(query.facts.map((f) => f.n)), [query.facts]);
   const markdown = useMemo(() => (query.answer ? linkCitations(query.answer, (n) => numbers.has(n)) : ''), [query.answer, numbers]);
   const components = useMemo(() => ({
@@ -70,7 +69,7 @@ export function AnswerPane({ query, status, name, onHoverFact, onOpenFact }: {
           {query.question}
         </h2>
         <div data-print-hide style={{ display: 'flex', alignItems: 'center', gap: sp(10), flexShrink: 0, paddingTop: sp(3) }}>
-          {query.answer && <CopyButton text={() => answerCopyText(query, instanceUrlOf(config))} title="Copy the question, the answer and its sources" />}
+          {query.answer && <CopyButton text={() => answerCopyText(query, instanceUrlOf(useSessionStore.getState().config))} title="Copy the question, the answer and its sources" />}
           {query.answer && <SpeakButton id={`knowledge:${query.id}`} text={query.answer} />}
           <CopyLinkButton route={{ kind: 'knowledge', queryId: query.id }} title="Copy a link to this question" />
         </div>
@@ -84,12 +83,7 @@ export function AnswerPane({ query, status, name, onHoverFact, onOpenFact }: {
           {unreachable && status && (
             <div style={{ marginTop: sp(8), color: 'var(--text-muted)' }}>
               Start Silica with:
-              <div style={{ display: 'flex', alignItems: 'center', gap: sp(8), marginTop: sp(4) }}>
-                <code style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', fontFamily: 'var(--font-mono)', fontSize: 11, padding: sp('6px 8px'), borderRadius: rad(5), background: 'var(--bg-code)', color: 'var(--code)' }}>
-                  {status.silica.start}
-                </code>
-                <CopyButton text={status.silica.start} title="Copy the command" />
-              </div>
+              <div style={{ marginTop: sp(4) }}><CommandLine command={status.silica.start} /></div>
             </div>
           )}
         </div>

@@ -1,11 +1,12 @@
 /**
  * Small pieces the Knowledge tab's components share: a popover anchored under a button, the state
- * chip of a fact, and the empty-state frame. Theme tokens only.
+ * chip of a fact, the empty-state frame, Silica's start command, and ↑/↓ in a list. Theme tokens only.
  */
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { KNOWLEDGE_LEGEND, type KnowledgeStateKey } from '../../lib/knowledge-format.js';
 import { tokenColor } from '../../lib/tokens.js';
+import { CopyButton } from '../primitives/index.js';
 import { rad, sp } from '../../lib/density.js';
 
 export { buttonStyle } from '../network/ControlPopover.js';
@@ -70,3 +71,30 @@ export function Centered({ children }: { children: React.ReactNode }) {
 export const linkButton: React.CSSProperties = {
   background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--accent)', fontSize: 'inherit', fontFamily: 'inherit',
 };
+
+/** A command to run, with a Copy button (Silica's start command). */
+export function CommandLine({ command }: { command: string }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: sp(8) }}>
+      <code style={{
+        flex: 1, minWidth: 0, overflowWrap: 'anywhere', textAlign: 'left', fontFamily: 'var(--font-mono)', fontSize: 11,
+        padding: sp('6px 8px'), borderRadius: rad(5), background: 'var(--bg-code)', color: 'var(--code)',
+      }}>
+        {command}
+      </code>
+      <CopyButton text={command} title="Copy the command" />
+    </div>
+  );
+}
+
+/**
+ * ↑/↓ between the elements `selector` finds in `list` (a list that owns its arrows, `data-own-arrows`):
+ * the next or previous one, clamped at the ends; the first when focus is elsewhere.
+ */
+export function moveFocusIn(list: HTMLElement | null, selector: string, e: React.KeyboardEvent): void {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  const items = [...(list?.querySelectorAll<HTMLElement>(selector) ?? [])];
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const next = items[at < 0 ? 0 : Math.max(0, Math.min(items.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))];
+  if (next) { e.preventDefault(); next.focus(); }
+}

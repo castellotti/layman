@@ -23,8 +23,7 @@ import { ScopeBar } from './ScopeBar.js';
 import { AnswerPane } from './AnswerPane.js';
 import { ChecksPane } from './ChecksPane.js';
 import { HistoryPopover } from './HistoryPopover.js';
-import { buttonStyle, Centered } from './kui.js';
-import { CopyButton } from '../primitives/index.js';
+import { buttonStyle, Centered, CommandLine } from './kui.js';
 import { rad, sp } from '../../lib/density.js';
 
 /** Below this width the answer and its checks stack. */
@@ -235,12 +234,7 @@ function StartSilica({ text, command }: { text: string; command: string }) {
     <div style={{ maxWidth: 640, display: 'flex', flexDirection: 'column', gap: sp(6), fontSize: 12, color: 'var(--warn)' }}>
       <span>{text}</span>
       <span style={{ color: 'var(--text-muted)' }}>Start it with:</span>
-      <div style={{ display: 'flex', alignItems: 'center', gap: sp(8) }}>
-        <code style={{ flex: 1, fontFamily: 'var(--font-mono)', fontSize: 11, padding: sp('6px 8px'), borderRadius: rad(5), background: 'var(--bg-code)', color: 'var(--code)', overflowWrap: 'anywhere', textAlign: 'left' }}>
-          {command}
-        </code>
-        <CopyButton text={command} title="Copy the command" />
-      </div>
+      <CommandLine command={command} />
     </div>
   );
 }

@@ -7,7 +7,7 @@ import type { KnowledgeScope, KnowledgeScopeInfo } from '../../lib/knowledge-typ
 import type { KnowledgeStatus } from '../../lib/knowledge-format.js';
 import type { RecordedSession } from '../../lib/types.js';
 import { isEmptyScope, rangeWords, sessionsWords } from '../../lib/knowledge-scope.js';
-import { silicaLine } from '../../lib/knowledge-format.js';
+import { count, silicaLine } from '../../lib/knowledge-format.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import { useStored } from '../../hooks/useStored.js';
 import { useNetSegments } from '../../hooks/useNetSegments.js';
@@ -19,8 +19,6 @@ import { rad, sp } from '../../lib/density.js';
 
 /** The network strip's burst gap, shared: the same runs are cut the same way on every tab. */
 const GAP_KEY = 'layman.net.burstGap';
-
-const count = (n: number, one: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : `${one}s`}`;
 
 const scopeButton: React.CSSProperties = {
   ...buttonStyle('plain'), height: 24, fontSize: 11.5, maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis',

@@ -84,7 +84,8 @@ export function recordedHarnesses(counts: Record<string, number>): Array<{ id: s
     .map(([id, sessions]) => ({ id, label: harnessLabel(id), sessions }));
 }
 
-const count = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+/** "1 session", "1,259 sessions". */
+export const count = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
 /** "12 Dec 14:02": short, and the same in every locale the tests run in. */
 export function shortTime(ms: number, zone?: string): string {

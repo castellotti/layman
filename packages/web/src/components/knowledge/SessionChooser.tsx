@@ -10,7 +10,7 @@ import { harnessLabel } from '../../lib/knowledge-format.js';
 import { sessionDisplayName } from '../../lib/session-state.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import { FilterChip, SearchInput } from '../primitives/index.js';
-import { buttonStyle, Popover } from './kui.js';
+import { buttonStyle, moveFocusIn, Popover } from './kui.js';
 import { rad, sp } from '../../lib/density.js';
 
 /** Rows drawn at once: past this the list asks for a search rather than drawing a thousand rows. */
@@ -54,14 +54,6 @@ export function SessionChooser({ anchor, sessions, chosen, onClose }: {
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  // ↑/↓ move between the rows' checkboxes; the list owns its arrows (`data-own-arrows`).
-  const onListKey = (e: React.KeyboardEvent) => {
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    const boxes = [...(list.current?.querySelectorAll<HTMLInputElement>('input[type=checkbox]') ?? [])];
-    const at = boxes.indexOf(document.activeElement as HTMLInputElement);
-    const next = boxes[Math.max(0, Math.min(boxes.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))];
-    if (next) { e.preventDefault(); next.focus(); }
-  };
 
   const rowButton: React.CSSProperties = {
     display: 'block', width: '100%', textAlign: 'left', padding: sp('5px 8px'), borderRadius: rad(5), cursor: 'pointer',
@@ -88,7 +80,7 @@ export function SessionChooser({ anchor, sessions, chosen, onClose }: {
           {harnesses.map((h) => <FilterChip key={h} label={harnessLabel(h)} active={harness === h} onClick={() => setHarness(harness === h ? null : h)} />)}
         </div>
       )}
-      <div ref={list} data-own-arrows="" onKeyDown={onListKey} role="group" aria-label="Sessions" style={{ flex: 1, minHeight: 80, overflowY: 'auto' }}>
+      <div ref={list} data-own-arrows="" onKeyDown={(e) => moveFocusIn(list.current, 'input[type=checkbox]', e)} role="group" aria-label="Sessions" style={{ flex: 1, minHeight: 80, overflowY: 'auto' }}>
         {sessions === null ? <div style={{ fontSize: 11.5, color: 'var(--text-faint)', padding: sp(8) }}>Reading the sessions…</div>
           : shown.length === 0 ? <div style={{ fontSize: 11.5, color: 'var(--text-faint)', padding: sp(8) }}>No session matches.</div>
             : shown.slice(0, MAX_ROWS).map((s) => (
