@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { join, relative } from 'path';
 import { tmpdir } from 'os';
 import { MANIFEST, StoreError, ensureInside, readManifest } from './store-files.js';
@@ -63,6 +63,15 @@ describe('Generate', () => {
     const { root, generator } = makeGenerator(garden());
     await generator.generate();
     expect(readFileSync(join(root, 'silica', 'silica.config.yaml'), 'utf8')).toContain('- { id: layman, path: "store" }');
+  });
+
+  it('names a store outside the silica folder by its host path (Layman in Docker)', async () => {
+    const { root, generator, where } = makeGenerator(garden());
+    where.storeDir = join(root, 'elsewhere', 'kb');
+    // The generator works on the real path (macOS's /var is /private/var).
+    where.hostPath = (p) => p.replace(realpathSync(root), '/Users/me');
+    await generator.generate();
+    expect(readFileSync(join(root, 'silica', 'silica.config.yaml'), 'utf8')).toContain('- { id: layman, path: "/Users/me/elsewhere/kb" }');
   });
 
   it('records what it made in the manifest', async () => {

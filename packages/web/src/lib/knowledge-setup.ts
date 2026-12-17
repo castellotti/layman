@@ -7,6 +7,9 @@
 /** The store's id in the deployment file Layman writes (`stores: - { id: layman, … }`). */
 export const STORE_ID = 'layman';
 
+/** The most characters of one Silica result Pi's extension accepts (its settings' ceiling). */
+export const PI_MAX_OUTPUT = 1_000_000;
+
 /** Where Pi's extension reads its settings. */
 export const PI_SETTINGS_FILE = '~/.pi/agent/silica.json';
 
@@ -38,6 +41,8 @@ export function inSessionSetup(paths: { store: string; deployment: string }): In
       'npm ci && npm run build:pi',
       'pi -e packages/pi-extension/dist/extension.mjs',
     ].join('\n'),
-    piSettings: `${JSON.stringify({ store: STORE_ID, config: paths.deployment }, null, 2)}\n`,
+    // maxOutput: Silica's default (32,000 characters) drops every fact of a lookup whose first turn is
+    // long, which is why Layman's own service runs with --max-output; 1,000,000 is Pi's ceiling.
+    piSettings: `${JSON.stringify({ store: STORE_ID, config: paths.deployment, maxOutput: PI_MAX_OUTPUT }, null, 2)}\n`,
   };
 }

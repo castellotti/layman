@@ -401,7 +401,9 @@ claude plugin install silica@silica --config store_path=$HOME/.local/share/layma
 ```
 
 (`/plugin configure silica@silica` changes the setting later.) The plugin's tools are recorded as
-`mcp__plugin_silica_silica__silica_lookup` and so on.
+`mcp__plugin_silica_silica__silica_lookup` and so on. Its results are cut at Silica's default of 32,000
+characters and the plugin has no setting for it, so a lookup that meets a very long recorded answer may
+come back with fewer facts (Layman's own service runs with `--max-output` for this reason).
 
 **Pi.** In the same checkout, build the extension and run Pi with it, and name Layman's deployment file
 and its store in `~/.pi/agent/silica.json`:
@@ -414,12 +416,16 @@ pi -e packages/pi-extension/dist/extension.mjs
 ```json
 {
   "store": "layman",
-  "config": "/home/you/.local/share/layman/silica/silica.config.yaml"
+  "config": "/home/you/.local/share/layman/silica/silica.config.yaml",
+  "maxOutput": 1000000
 }
 ```
 
-Both paths must be absolute: Pi reads a relative `config` from its own folder and does not expand `~`.
-Settings writes them out in full, as your host names them (also when Layman runs in Docker). The
+`config` must be absolute: Pi reads a relative one from its own folder and does not expand `~`. Settings
+writes it out in full, as your host names it (also when Layman runs in Docker, where a store kept outside
+the data folder is also named by its host path inside the file). `maxOutput` is Pi's ceiling: Silica's
+default of 32,000 characters drops every fact of a lookup whose first turn is long. The set-up is shown
+once the store exists: the deployment file is written with it. The
 deployment file is the one Layman writes for the Silica service; through it the session's Silica keeps its
 counters in the same `state/` folder as the service.
 

@@ -723,7 +723,9 @@ Rules that must not be relaxed casually:
   mixed case), and two ids that differ only in case must not share a file.
 - **The deployment file names `state: state`**: without it Silica keeps its state in its default
   folder whatever `SILICA_STATE_DIR` says. The store path in it is relative when the store is
-  inside `<data dir>/silica`, so the file works for a host service and a containerized Layman alike.
+  inside `<data dir>/silica`, so the file works for a host service and a containerized Layman alike, and
+  otherwise the host's path (`toHostPath`): a host Silica, or Pi inside a session, reads the file, and a
+  container's `/root/…` means nothing there.
 - The generator reads turns with `extractTurns` directly, not `TurnStore.listTurns`, whose memo
   would keep every session's turns after a full Generate. It yields (`setImmediate`) between
   sessions so hooks are not stalled.

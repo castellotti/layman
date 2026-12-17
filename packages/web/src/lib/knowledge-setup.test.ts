@@ -9,7 +9,7 @@ describe('inSessionSetup', () => {
   });
 
   it('names the deployment file and its store for Pi, as JSON', () => {
-    expect(JSON.parse(setup.piSettings)).toEqual({ store: 'layman', config: '/Users/me/.local/share/layman/silica/silica.config.yaml' });
+    expect(JSON.parse(setup.piSettings)).toEqual({ store: 'layman', config: '/Users/me/.local/share/layman/silica/silica.config.yaml', maxOutput: 1_000_000 });
     expect(setup.piRun).toContain('pi -e packages/pi-extension/dist/extension.mjs');
   });
 

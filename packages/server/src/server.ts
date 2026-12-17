@@ -728,6 +728,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
         return { harnesses, includeRemoteHosts };
       },
       baseUrl: () => resolveInstanceUrl(getConfig()),
+      hostPath: toHostPath,
     });
     // The only address the knowledge code sends a request to is `silica.url`.
     const silicaClient = new SilicaClient(() => ({ url: getConfig().silica.url, token: getConfig().silica.token }));

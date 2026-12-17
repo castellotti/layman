@@ -54,7 +54,7 @@ export function makeGenerator(db: Database, settings: Partial<StoreSettings> = {
   const store = new BookmarkStore(db);
   const current: StoreSettings = { harnesses: {}, includeRemoteHosts: false, ...settings };
   /** What the generator reads per call, so a test can change the folder or the address base. */
-  const where = { storeDir: join(root, 'silica', 'store'), baseUrl: 'http://layman.example:8880' };
+  const where = { storeDir: join(root, 'silica', 'store'), baseUrl: 'http://layman.example:8880', hostPath: (p: string) => p };
   const generator = new KnowledgeGenerator({
     db,
     eventsFor: (id) => store.getEventsForSession(id),
@@ -62,6 +62,7 @@ export function makeGenerator(db: Database, settings: Partial<StoreSettings> = {
     silicaDir: () => join(root, 'silica'),
     settings: () => current,
     baseUrl: () => where.baseUrl,
+    hostPath: (p) => where.hostPath(p),
     now: () => T0 + 86_400_000,
   });
   return { root, dir: where.storeDir, generator, settings: current, where };

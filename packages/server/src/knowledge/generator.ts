@@ -67,6 +67,12 @@ export interface GeneratorDeps {
   settings: () => StoreSettings;
   /** The base of the addresses written into concepts (`resolveInstanceUrl`). */
   baseUrl: () => string;
+  /**
+   * A path as the host names it (`toHostPath`), for a store outside `<data dir>/silica`, which the
+   * deployment file then names in full: a Silica (or Pi) on the host reads it, and in Docker the
+   * container's own path (`/root/…`) means nothing there.
+   */
+  hostPath?: (path: string) => string;
   now?: () => number;
 }
 
@@ -397,7 +403,7 @@ export class KnowledgeGenerator {
   /** The deployment file, when its content would change. The store path is relative when it is inside. */
   private writeDeployment(storeDir: string): void {
     const real = realExisting(this.deps.silicaDir());
-    const text = deploymentConfig(within(storeDir, real) ? relative(real, storeDir).split(sep).join('/') : storeDir);
+    const text = deploymentConfig(within(storeDir, real) ? relative(real, storeDir).split(sep).join('/') : (this.deps.hostPath ?? ((p) => p))(storeDir));
     writeIfDiffers(this.deploymentPath(), text);
   }
 }

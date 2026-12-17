@@ -224,7 +224,14 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
             </div>
           </CustomRow>
 
-          {status && <InSession paths={status.inSession} />}
+          {status && (status.store.exists && !status.store.foreign
+            ? <InSession paths={status.inSession} />
+            : (
+              <>
+                <div style={subhead}>Inside your sessions</div>
+                <CustomRow><span style={help}>Generate the store first: Silica inside a session reads it, and the file its set-up names is written with it.</span></CustomRow>
+              </>
+            ))}
         </>
       )}
 
@@ -271,11 +278,15 @@ function InSession({ paths }: { paths: { store: string; deployment: string } }) 
       <CustomRow>
         <div style={{ display: 'flex', flexDirection: 'column', gap: sp(8) }}>
           <span style={{ fontSize: 11.5, color: 'var(--text-body)' }}>
-            The same store can be searched from inside Claude Code and Pi by Silica&rsquo;s own plugin. Those lookups appear in
-            the Knowledge tab&rsquo;s Activity under the session&rsquo;s name. Layman installs nothing for this.
+            The same store can be searched from inside Claude Code and Pi by Silica&rsquo;s own plugin and extension. The calls the
+            agent makes to Silica&rsquo;s tools appear in the Knowledge tab&rsquo;s Activity under the session&rsquo;s name; Silica&rsquo;s
+            own lookup before each prompt does not. Layman installs nothing for this.
           </span>
           <span style={help}>Store folder: <Code>{paths.store}</Code> <CopyButton text={paths.store} title="Copy the store folder" /></span>
-          <span style={help}>Claude Code: build and install Silica&rsquo;s plugin, with <Code>store_path</Code> set to the store.</span>
+          <span style={help}>
+            Claude Code: build and install Silica&rsquo;s plugin, with <Code>store_path</Code> set to the store. Its results are cut at
+            32,000 characters (the plugin has no setting for it), so a lookup that meets a very long answer may return fewer facts.
+          </span>
           <CopyBlock label="Claude Code set-up" text={setup.claudeCode} />
           <span style={help}>Pi: build Silica&rsquo;s extension and run Pi with it, and put this in <Code>{PI_SETTINGS_FILE}</Code>.</span>
           <CopyBlock label="Pi set-up" text={setup.piRun} />
