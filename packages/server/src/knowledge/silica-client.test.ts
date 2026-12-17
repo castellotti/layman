@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SilicaClient, SilicaError, TOO_OLD, parseReply } from './silica-client.js';
+import { SilicaClient, SilicaError, TOO_OLD, containerState, parseReply, startCommand } from './silica-client.js';
 
 type Handler = (body: { method: string; params: { name?: string; arguments?: Record<string, unknown> } }, init: RequestInit) => Response | Promise<Response>;
 
@@ -88,5 +88,20 @@ describe('SilicaClient', () => {
       const down = new SilicaClient(() => ({ url: 'http://127.0.0.1:1/mcp', token: '' }), (async () => { throw new TypeError('x'); }) as unknown as typeof fetch);
       expect(await down.probe()).toEqual({ reachable: false, within: false, layman: false, error: 'Silica is not reachable at http://127.0.0.1:1/mcp.' });
     });
+  });
+});
+
+describe('Silica beside a containerized Layman', () => {
+  const env = { LAYMAN_SILICA_URL: 'http://silica:8787/mcp', LAYMAN_SILICA_TOKEN: 't'.repeat(16) };
+
+  it('is known by the overlay\'s token, and says when a saved URL or token is used instead', () => {
+    expect(containerState({}, { url: 'http://127.0.0.1:8787/mcp', token: '' })).toBeNull();
+    expect(containerState(env, { url: 'http://silica:8787/mcp', token: 't'.repeat(16) })).toEqual({ url: 'http://silica:8787/mcp', urlOverridden: false, tokenOverridden: false });
+    expect(containerState(env, { url: 'http://host.docker.internal:8787/mcp', token: 'u'.repeat(16) })).toEqual({ url: 'http://silica:8787/mcp', urlOverridden: true, tokenOverridden: true });
+  });
+
+  it('is started by restarting both containers, not by the native command', () => {
+    expect(startCommand('~/x/silica.config.yaml')).toBe('silica mcp --http --max-output 2000000 --config ~/x/silica.config.yaml');
+    expect(startCommand('~/x/silica.config.yaml', true)).toBe('make docker-stop docker-run');
   });
 });

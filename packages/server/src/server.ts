@@ -48,9 +48,10 @@ import { expandHome, laymanDataDir, settingDir, silicaDir, silicaStoreDir } from
 import { KnowledgeGenerator } from './knowledge/generator.js';
 import { registerKnowledgeRoutes } from './knowledge/routes.js';
 import { QueryStore } from './knowledge/queries.js';
-import { SilicaClient, startCommand } from './knowledge/silica-client.js';
+import { ActivityReader } from './knowledge/activity.js';
+import { containerState, SILICA_TOKEN_ENV, SilicaClient, startCommand } from './knowledge/silica-client.js';
 import { resolveInstanceUrl } from './export/urls.js';
-import { tildeHostPath } from './netobs/discovery.js';
+import { tildeHostPath, toHostPath } from './netobs/discovery.js';
 import { SqliteNetHistory } from './netobs/persist.js';
 import { registerTtsRoutes } from './routes/tts.js';
 import { registerFsBrowseRoutes } from './routes/fs-browse.js';
@@ -727,9 +728,19 @@ export function createServer(config: LaymanConfig): LaymanServer {
         return { harnesses, includeRemoteHosts };
       },
       baseUrl: () => resolveInstanceUrl(getConfig()),
+      hostPath: toHostPath,
+      tokenEnv: () => (process.env[SILICA_TOKEN_ENV] ? SILICA_TOKEN_ENV : undefined),
     });
+    // Before the Silica container starts (it waits for Layman's health check): a token set since the
+    // store was made must be in the deployment file, or Silica refuses to listen.
+    try {
+      knowledgeGenerator.refreshDeployment();
+    } catch (err) {
+      fastify.log.warn({ err }, 'Could not update the Silica deployment file');
+    }
     // The only address the knowledge code sends a request to is `silica.url`.
     const silicaClient = new SilicaClient(() => ({ url: getConfig().silica.url, token: getConfig().silica.token }));
+    const silicaContainer = () => containerState(process.env, getConfig().silica);
     const knowledgeQueries = new QueryStore(db);
     knowledgeQueries.failRunning('Layman restarted while this question was running.');
     turnStore.resolveKnowledge(() => getConfig().silica.enabled);
@@ -739,9 +750,11 @@ export function createServer(config: LaymanConfig): LaymanServer {
       analysis: () => getConfig().analysis,
       broadcast,
       showPath: tildeHostPath,
+      hostPath: toHostPath,
       recordedHarnesses: () => countRecordedSessionsByAgentType(db),
-      silica: { url: () => silicaClient.url(), probe: () => silicaClient.probe() },
+      silica: { url: () => silicaClient.url(), probe: () => silicaClient.probe(), container: silicaContainer },
       queries: knowledgeQueries,
+      activity: new ActivityReader(db),
       filterText: (text) => (getConfig().piiFilter ? redactString(text) : text),
       pipeline: () => {
         const { facts, maxAnswerTokens, expandQueries } = getConfig().silica;
@@ -753,7 +766,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
             ? { complete: (system, user, options) => analysisEngine.complete(system, user, options, 'high') }
             : null),
           settings: () => ({ facts, maxAnswerTokens, expandQueries }),
-          startCommand: () => startCommand(tildeHostPath(knowledgeGenerator.deploymentPath())),
+          startCommand: () => startCommand(tildeHostPath(knowledgeGenerator.deploymentPath()), silicaContainer() !== null),
         };
       },
     });

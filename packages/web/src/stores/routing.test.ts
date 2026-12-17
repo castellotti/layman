@@ -87,6 +87,7 @@ beforeEach(() => {
     knowledgeQueryId: null,
     knowledgeSessions: null,
     knowledgeRange: null,
+    knowledgeActivity: false,
     sessions: [],
     dashboardFocusedSession: null,
   });
@@ -742,6 +743,16 @@ describe('Knowledge (Silica)', () => {
     expect(read()).toBe('/?view=knowledge');
   });
 
+  it('Activity is kept across Back to the tab, and left for a kept question', async () => {
+    useSessionStore.setState({ viewMode: 'knowledge', knowledgeActivity: true });
+    expect(read()).toBe('/?view=knowledge');
+    // Back from a call opened in Logs: the list is still there.
+    await useSessionStore.getState().hydrateFromRoute({ kind: 'dashboard' }, { view: 'knowledge' });
+    expect(useSessionStore.getState().knowledgeActivity).toBe(true);
+    await useSessionStore.getState().hydrateFromRoute({ kind: 'knowledge', queryId: 'q-1' }, {});
+    expect(useSessionStore.getState().knowledgeActivity).toBe(false);
+  });
+
   it('several sessions and the switches are tab state, never the address', () => {
     useSessionStore.setState({ viewMode: 'knowledge', activeSessionId: null, knowledgeSessions: ['a', 'b'], knowledgeInterim: true });
     expect(read()).toBe('/?view=knowledge');
@@ -751,6 +762,11 @@ describe('Knowledge (Silica)', () => {
     useSessionStore.setState({ knowledgeSessions: ['a', 'b'] });
     useSessionStore.getState().setActiveSession('sess-1');
     expect(useSessionStore.getState().knowledgeSessions).toBeNull();
+  });
+
+  it('an event link shown as its session replaces, so Back leaves it', () => {
+    expect(historyModeFor(parsePath('/s/sess-1/e/ev-1'), { kind: 'session', sessionId: 'sess-1' }, {})).toBe('replace');
+    expect(historyModeFor(parsePath('/s/sess-1/e/ev-1'), { kind: 'session', sessionId: 'sess-2' }, {})).toBe('push');
   });
 
   it('opening a question pushes; changing the scope replaces; a prefix made whole replaces', () => {

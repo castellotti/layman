@@ -333,4 +333,11 @@ describe('the deployment file', () => {
       "
     `);
   });
+
+  it('names the token variable, never a token, when one is to be required', () => {
+    const text = deploymentConfig('store', 'LAYMAN_SILICA_TOKEN');
+    expect(text).toContain('server: { port: 8787, tokens: [{ label: layman, env: LAYMAN_SILICA_TOKEN }] }\n');
+    // Its comment no longer offers the native command, which would start without the token.
+    expect(text.split('\n')[0]).toBe("# Written by Layman. Silica's container beside Layman starts with it (docker-compose.silica.yml), the token in LAYMAN_SILICA_TOKEN");
+  });
 });

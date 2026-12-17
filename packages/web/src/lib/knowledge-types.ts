@@ -86,3 +86,32 @@ export interface KnowledgeScopeInfo {
   prefixes: number;
   tooWide: boolean;
 }
+
+/**
+ * `GET /api/knowledge/activity` (mirror of `packages/server/src/knowledge/activity.ts`): every Silica
+ * action Layman knows of, newest first. A question the Knowledge tab asked (actor Layman)…
+ */
+export interface ActivityQuestion {
+  kind: 'question';
+  id: string;
+  at: number;
+  question: string;
+  status: KnowledgeQuery['status'];
+  error: string | null;
+  facts: Array<{ verdict: Pick<KnowledgeVerdict, 'level' | 'problem'>; repaired: boolean }>;
+}
+
+/** …or a Silica call recorded in a session (actor that session), as `extensionOf` read it. */
+export interface ActivityCall {
+  kind: 'call';
+  id: string;
+  at: number;
+  sessionId: string;
+  harness: string;
+  action: string;
+  via: 'mcp' | 'tool' | 'shell';
+  subject: string;
+  result: 'ok' | 'failed' | 'denied' | 'open';
+}
+
+export type ActivityRow = ActivityQuestion | ActivityCall;

@@ -6,6 +6,7 @@ import { AnalysisConfigSchema } from '../config/schema.js';
 import { MAX_RUNNING, parseScope, registerKnowledgeRoutes, type KnowledgeMessage, type KnowledgeQueryMessage, type KnowledgeStoreMessage } from './routes.js';
 import { modelState } from '../analysis/engine.js';
 import { QueryStore, type KnowledgeQuery } from './queries.js';
+import { ActivityReader } from './activity.js';
 import { emptyOutcome } from './pipeline.js';
 import type { SilicaProbe } from './silica-client.js';
 import type { SilicaLookup } from './silica-types.js';
@@ -41,6 +42,7 @@ function setup(enabled = true) {
       else queryFrames.push(m);
     },
     showPath: (p) => p.replace(g.root, '~/data'),
+    hostPath: (p) => p.replace(g.root, '/home/me/data'),
     recordedHarnesses: () => ({ pi: 1, 'claude-code': 1 }),
     silica: {
       url: () => 'http://127.0.0.1:8787/mcp',
@@ -51,6 +53,7 @@ function setup(enabled = true) {
       },
     },
     queries,
+    activity: new ActivityReader(db),
     filterText: (text) => text.replace(/hunter2/g, '[REDACTED]'),
     pipeline: () => ({
       store: { prepare: (s) => g.generator.prepare(s), repair: (f) => g.generator.repair(f) },
@@ -91,7 +94,7 @@ function setup(enabled = true) {
   };
   const ask = (question: string, scope: object = { sessions: null, from: null, to: null }) =>
     app.inject({ method: 'POST', url: '/api/knowledge/queries', payload: { question, scope } });
-  return { ...g, all, frames, queryFrames, state, hold, queries, ended, answered, generated, ask };
+  return { ...g, db, all, frames, queryFrames, state, hold, queries, ended, answered, generated, ask };
 }
 
 describe('knowledge routes', () => {
@@ -108,6 +111,7 @@ describe('knowledge routes', () => {
       ['GET', '/api/knowledge/queries/abc'],
       ['DELETE', '/api/knowledge/queries/abc'],
       ['DELETE', '/api/knowledge/queries'],
+      ['GET', '/api/knowledge/activity'],
     ] as const) {
       expect((await app.inject({ method, url })).statusCode).toBe(404);
     }
@@ -127,6 +131,7 @@ describe('knowledge routes', () => {
       model: { configured: true, name: 'qwen3 (openai-compatible)' },
       harnesses: { pi: 1, 'claude-code': 1 },
       deployment: '~/data/silica/silica.config.yaml',
+      inSession: { store: '/home/me/data/silica/store', deployment: '/home/me/data/silica/silica.config.yaml' },
     });
   });
 
@@ -342,6 +347,22 @@ describe('kept questions', () => {
     expect(store.find('query-0')).toBeNull();
     expect(store.find('query-04')).toMatchObject({ ambiguous: expect.any(Array) });
     expect(store.find('query-0501')).toMatchObject({ id: 'query-0501' });
+  });
+});
+
+describe('activity', () => {
+  it('merges the questions and the sessions\' Silica calls, narrowed by the query string', async () => {
+    const { db, queries } = setup();
+    const call = db.prepare("INSERT INTO recorded_events (id, session_id, type, timestamp, agent_type, data_json) VALUES (?, ?, 'tool_call_completed', ?, 'pi', ?)");
+    call.run('e-look', 's-garden', 5_000, JSON.stringify({ toolName: 'silica_lookup', toolInput: { query: 'water' } }));
+    call.run('e-code', 's-code', 6_000, JSON.stringify({ toolName: 'silica_status', toolInput: {} }));
+    queries.create({ id: 'q-all-0001', askedAt: 7_000, question: 'Water?', scope: { sessions: null, from: null, to: null, interim: false, tools: false }, ...emptyOutcome(), status: 'done' });
+    const ids = async (qs: string) => ((await app.inject({ method: 'GET', url: `/api/knowledge/activity${qs}` })).json() as { rows: Array<{ id: string }> }).rows.map((r) => r.id);
+    expect(await ids('')).toEqual(['q-all-0001', 'e-code', 'e-look']);
+    expect(await ids('?sessions=s-garden')).toEqual(['q-all-0001', 'e-look']);
+    expect(await ids('?from=5500&to=7000')).toEqual(['q-all-0001', 'e-code']);
+    expect(await ids('?limit=1')).toEqual(['q-all-0001']);
+    expect((await app.inject({ method: 'GET', url: '/api/knowledge/activity?from=9&to=1' })).statusCode).toBe(400);
   });
 });
 

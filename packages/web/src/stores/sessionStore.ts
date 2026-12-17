@@ -168,6 +168,7 @@ export function viewModeForName(name: ViewName): ViewMode {
  * several chosen earlier.
  */
 function knowledgeArrival(opts: RouteOptions): Partial<SessionState> {
+  // Not `knowledgeActivity`: Back from a call opened in Logs arrives here and must find Activity as it was left.
   return { knowledgeQueryId: null, knowledgeRange: opts.range ?? null, knowledgeSessions: null };
 }
 
@@ -385,6 +386,8 @@ export interface SessionState {
   /** Also search the agent's interim messages / the names of the tools each turn used. */
   knowledgeInterim: boolean;
   knowledgeTools: boolean;
+  /** The tab shows Activity (every Silica action, with who made it) instead of the question. Not in the address. */
+  knowledgeActivity: boolean;
 
   // Dashboard view
   dashboardFocusedSession: string | null;
@@ -469,6 +472,7 @@ export interface SessionState {
   setKnowledgeSessions: (ids: string[] | null) => void;
   setKnowledgeRange: (range: NetRange | null) => void;
   setKnowledgeSwitch: (which: 'interim' | 'tools', on: boolean) => void;
+  setKnowledgeActivity: (on: boolean) => void;
   /** Choosing a glove session (the Network picker, the header's): every session tab follows it. */
   pickGlove: (token: string) => void;
   setSetupStatus: (status: SetupStatus) => void;
@@ -651,6 +655,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   knowledgeRange: null,
   knowledgeInterim: false,
   knowledgeTools: false,
+  knowledgeActivity: false,
 
   dashboardFocusedSession: null,
   dashboardSessionOrder: [],
@@ -1069,10 +1074,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   setDashboardSortMode: (dashboardSortMode) => set({ dashboardSortMode }),
   setNetRange: (netRange) => set((s) => (sameRange(s.netRange, netRange) ? {} : { netRange })),
 
-  showKnowledgeQuery: (knowledgeQueryId) => set({ viewMode: 'knowledge', ...viewModeFlags('knowledge'), knowledgeQueryId }),
+  showKnowledgeQuery: (knowledgeQueryId) => set({ viewMode: 'knowledge', ...viewModeFlags('knowledge'), knowledgeQueryId, knowledgeActivity: false }),
   setKnowledgeSessions: (ids) => set({ knowledgeSessions: ids && ids.length > 0 ? [...ids] : null }),
   setKnowledgeRange: (knowledgeRange) => set((s) => (sameRange(s.knowledgeRange, knowledgeRange) ? {} : { knowledgeRange })),
   setKnowledgeSwitch: (which, on) => set(which === 'interim' ? { knowledgeInterim: on } : { knowledgeTools: on }),
+  setKnowledgeActivity: (knowledgeActivity) => set({ knowledgeActivity }),
 
   // An explicit user navigation to one turn — the URL becomes /s/<sid>/t/<pid>.
   selectTurn: (sessionId, promptEventId) => set({
@@ -1228,6 +1234,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           viewMode: 'knowledge',
           ...viewModeFlags('knowledge'),
           knowledgeQueryId: route.queryId,
+          knowledgeActivity: false,
           viewingSessionId: null,
           selectedTurnPromptEventId: null,
           selectedHighlightId: null,

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'path';
 import { homedir, tmpdir } from 'os';
-import { mkdtempSync } from 'fs';
+import { mkdtempSync, writeFileSync } from 'fs';
 import { loadConfig, setConfig, updateConfig, withoutEnvSilica } from './config.js';
 import { LaymanConfigSchema, SilicaConfigSchema, type ConfigUpdate } from './schema.js';
 import { silicaDir, silicaStoreDir } from './paths.js';
@@ -19,6 +19,8 @@ const DEFAULTS = {
 };
 
 describe('silica config', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   it('is off by default, with the loopback service and the default store', () => {
     expect(LaymanConfigSchema.parse({}).silica).toEqual(DEFAULTS);
     expect(SilicaConfigSchema.parse({})).toEqual(DEFAULTS);
@@ -48,6 +50,28 @@ describe('silica config', () => {
     const config = await loadConfig();
     vi.unstubAllEnvs();
     expect(config.silica).toMatchObject({ enabled: false, url: 'http://silica:8787/mcp', token: 't'.repeat(16), facts: 8 });
+  });
+
+  it('takes them over saved defaults (any save writes the whole block), never over values chosen', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'layman-silica-'));
+    vi.stubEnv('LAYMAN_DATA_DIR', dir);
+    vi.stubEnv('LAYMAN_SILICA_URL', 'http://silica:8787/mcp');
+    vi.stubEnv('LAYMAN_SILICA_TOKEN', 't'.repeat(16));
+    writeFileSync(join(dir, 'layman.json'), JSON.stringify({ silica: { ...DEFAULTS, enabled: true } }));
+    expect((await loadConfig()).silica).toMatchObject({ enabled: true, url: 'http://silica:8787/mcp', token: 't'.repeat(16) });
+    writeFileSync(join(dir, 'layman.json'), JSON.stringify({ silica: { ...DEFAULTS, url: 'http://other:8787/mcp', token: 'u'.repeat(16) } }));
+    expect((await loadConfig()).silica).toMatchObject({ url: 'http://other:8787/mcp', token: 'u'.repeat(16) });
+    writeFileSync(join(dir, 'layman.json'), JSON.stringify({ port: 8880 }));
+    expect((await loadConfig()).silica).toMatchObject({ url: 'http://silica:8787/mcp', token: 't'.repeat(16) });
+  });
+
+  it('gives way to them again at once when a chosen URL or token is cleared or set back to the default', () => {
+    vi.stubEnv('LAYMAN_SILICA_URL', 'http://silica:8787/mcp');
+    vi.stubEnv('LAYMAN_SILICA_TOKEN', 't'.repeat(16));
+    setConfig(LaymanConfigSchema.parse({ silica: { url: 'http://other:8787/mcp', token: 'u'.repeat(16) } }));
+    const next = updateConfig({ silica: { url: DEFAULTS.url, token: '' } } as unknown as ConfigUpdate);
+    expect(next.silica).toMatchObject({ url: 'http://silica:8787/mcp', token: 't'.repeat(16) });
+    expect(updateConfig({ silica: { url: '' } } as unknown as ConfigUpdate).silica.url).toBe('http://silica:8787/mcp');
   });
 
   it('does not save a URL or token that came from the environment, so the variable stays in charge', () => {

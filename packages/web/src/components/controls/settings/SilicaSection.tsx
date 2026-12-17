@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ClientMessage } from '../../../lib/ws-protocol.js';
 import type { LaymanConfig, SilicaConfig } from '../../../lib/types.js';
 import { SectionTitle, SectionIntro, ToggleRow, FieldRow, ActionRow, CustomRow, SubRows, Code } from './primitives.js';
@@ -6,6 +6,7 @@ import { PathRow } from './PathRow.js';
 import { ConfirmDialog, CopyButton } from '../../primitives/index.js';
 import { useKnowledgeStatus, storeAction } from '../../../hooks/useKnowledgeStatus.js';
 import { progressLine, recordedHarnesses, resultLine, silicaLine, storeLine } from '../../../lib/knowledge-format.js';
+import { inSessionSetup, PI_SETTINGS_FILE } from '../../../lib/knowledge-setup.js';
 import { useSessionStore } from '../../../stores/sessionStore.js';
 import { sp, rad } from '../../../lib/density.js';
 
@@ -55,6 +56,14 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
   // The server deep-merges silica and silica.harnesses, so only the changed field is sent.
   const update = (changes: Partial<SilicaConfig>) => onSend({ type: 'config:update', config: { silica: changes } as Partial<LaymanConfig> });
   const { status, running, last, error, refresh, test, testing } = useKnowledgeStatus(silica.enabled);
+  // The status says whether a saved URL or token beats the container's: read it again once the server
+  // has the new value (session:config), or the note outlives the value it was about.
+  const seenService = useRef<string | null>(null);
+  useEffect(() => {
+    const key = `${silica.url}\n${silica.token}`;
+    if (seenService.current !== null && seenService.current !== key) refresh();
+    seenService.current = key;
+  }, [silica.url, silica.token, refresh]);
   const openSettings = useSessionStore((s) => s.openSettings);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -71,6 +80,7 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
   const harnesses = recordedHarnesses(status?.harnesses ?? {});
   const service = status ? silicaLine(status.silica) : null;
   const start = status?.silica.start ?? 'silica mcp --http --max-output 2000000 --config <data dir>/silica/silica.config.yaml';
+  const container = status?.silica.container ?? null;
 
   return (
     <>
@@ -102,10 +112,26 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
                 {service && !status?.silica.reachable ? 'Start it with:' : 'Started with:'}{' '}
                 <Code>{start}</Code> <CopyButton text={start} title="Copy the command" />
               </span>
-              <span style={help}>
-                The file is the one Layman writes beside the store when it generates or updates it. <Code>--max-output</Code> lets an
-                answer hold long turns whole. Bound to anything but loopback, Silica asks for a token of 16 characters or more.
-              </span>
+              {container ? (
+                <>
+                  <span style={help}>
+                    Silica runs in its own container beside Layman (<Code>docker-compose.silica.yml</Code>), with a token both
+                    containers share. The command restarts both.
+                  </span>
+                  {(container.urlOverridden || container.tokenOverridden) && (
+                    <span style={{ ...help, color: 'var(--warn)' }}>
+                      {container.urlOverridden ? `The URL above is used instead of the container's (${container.url})` : 'The token above is used instead of the container\'s'}
+                      {container.urlOverridden && container.tokenOverridden ? ', and so is the token' : ''}. Clear{' '}
+                      {container.urlOverridden && container.tokenOverridden ? 'them' : 'it'} to use the container&rsquo;s Silica.
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span style={help}>
+                  The file is the one Layman writes beside the store when it generates or updates it. <Code>--max-output</Code> lets an
+                  answer hold long turns whole. Bound to anything but loopback, Silica asks for a token of 16 characters or more.
+                </span>
+              )}
             </div>
           </CustomRow>
 
@@ -222,6 +248,15 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
               </button>
             </div>
           </CustomRow>
+
+          {status && (
+            <>
+              <div style={subhead}>Inside your sessions</div>
+              {status.store.exists && !status.store.foreign
+                ? <InSession paths={status.inSession} />
+                : <CustomRow><span style={help}>Generate the store first: Silica inside a session reads it, and the file its set-up names is written with it.</span></CustomRow>}
+            </>
+          )}
         </>
       )}
 
@@ -238,5 +273,56 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
         />
       )}
     </>
+  );
+}
+
+/** Text to copy, kept as written (several lines), with Copy. */
+function CopyBlock({ label, text }: { label: string; text: string }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'flex-start', gap: sp(8) }}>
+      <pre aria-label={label} style={{
+        flex: 1, minWidth: 0, margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontFamily: 'var(--font-mono)', fontSize: 10.5, lineHeight: 1.5,
+        padding: sp('6px 8px'), borderRadius: rad(5), background: 'var(--bg-code)', color: 'var(--code)',
+      }}>
+        {text}
+      </pre>
+      <CopyButton text={text} title={`Copy: ${label}`} />
+    </div>
+  );
+}
+
+/**
+ * Silica inside a monitored Claude Code or Pi session, searching this same store: Silica's own
+ * set-up with Layman's paths filled in, to copy. Layman installs nothing for it.
+ */
+function InSession({ paths }: { paths: { store: string; deployment: string } }) {
+  const setup = inSessionSetup(paths);
+  return (
+    <CustomRow>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: sp(8) }}>
+        <span style={{ fontSize: 11.5, color: 'var(--text-body)' }}>
+          The same store can be searched from inside Claude Code and Pi by Silica&rsquo;s own plugin and extension. The calls the
+          agent makes to Silica&rsquo;s tools appear in the Knowledge tab&rsquo;s Activity under the session&rsquo;s name; Silica&rsquo;s
+          own lookup before each prompt does not. Layman installs nothing for this.
+        </span>
+        <span style={help}>Store folder: <Code>{paths.store}</Code> <CopyButton text={paths.store} title="Copy the store folder" /></span>
+        <span style={help}>
+          Claude Code: build and install Silica&rsquo;s plugin, with <Code>store_path</Code> set to the store. Its results are cut at
+          32,000 characters (the plugin has no setting for it), so a lookup that meets a very long answer may return fewer facts.
+        </span>
+        <CopyBlock label="Claude Code set-up" text={setup.claudeCode} />
+        <span style={help}>Pi: build Silica&rsquo;s extension and run Pi with it, and put this in <Code>{PI_SETTINGS_FILE}</Code>.</span>
+        <CopyBlock label="Pi set-up" text={setup.piRun} />
+        <CopyBlock label={PI_SETTINGS_FILE} text={setup.piSettings} />
+        <span style={help}>
+          Read it from a session, never write it: the store&rsquo;s write mode is <Code>recipe</Code>, so a session&rsquo;s Silica only
+          describes a change and never makes one; Layman keeps the store.
+        </span>
+        <span style={help}>
+          A sandboxed session cannot see this folder until glove mounts it: see{' '}
+          <a href={`${DOC}#inside-your-sessions`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>docs/extensions/silica.md</a>.
+        </span>
+      </div>
+    </CustomRow>
   );
 }

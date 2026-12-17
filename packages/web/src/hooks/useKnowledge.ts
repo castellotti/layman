@@ -3,7 +3,7 @@
  * questions. Layman's own `/api/` only (the server asks Silica and the model).
  */
 import { useEffect, useState } from 'react';
-import type { KnowledgeQuery, KnowledgeQuerySummary, KnowledgeScope, KnowledgeScopeInfo } from '../lib/knowledge-types.js';
+import type { ActivityRow, KnowledgeQuery, KnowledgeQuerySummary, KnowledgeScope, KnowledgeScopeInfo } from '../lib/knowledge-types.js';
 import { scopeKey } from '../lib/knowledge-scope.js';
 import { useKnowledgeStore } from '../stores/knowledgeStore.js';
 import { getJson } from './useNetTrace.js';
@@ -86,4 +86,34 @@ export async function deleteAllQuestions(): Promise<number> {
   const { deleted } = await send<{ deleted: number }>('queries', 'DELETE');
   useKnowledgeStore.getState().removeEnded();
   return deleted;
+}
+
+/** The address of a scope's Activity: its sessions (absent: all) and its time range. */
+function activityUrl(scope: Pick<KnowledgeScope, 'sessions' | 'from' | 'to'>, limit = 200): string {
+  const q = new URLSearchParams();
+  if (scope.sessions !== null) q.set('sessions', scope.sessions.join(','));
+  if (scope.from !== null) q.set('from', String(scope.from));
+  if (scope.to !== null) q.set('to', String(scope.to));
+  q.set('limit', String(limit));
+  return `/api/knowledge/activity?${q.toString()}`;
+}
+
+/**
+ * Every Silica action in the scope, newest first (`GET /api/knowledge/activity`): read when the
+ * scope's sessions or time change and when `bump` does (a question ended, the refresh button, the
+ * window's focus). Nothing polls.
+ */
+export function useKnowledgeActivity(enabled: boolean, scope: KnowledgeScope, bump: number): { rows: ActivityRow[] | null; error: string | null } {
+  const url = activityUrl(scope);
+  const [state, setState] = useState<{ url: string; rows: ActivityRow[] | null; error: string | null }>({ url, rows: null, error: null });
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    getJson<{ rows: ActivityRow[] }>(url)
+      .then((d) => { if (live) setState({ url, rows: d.rows, error: null }); })
+      .catch((e: Error) => { if (live) setState({ url, rows: null, error: e.message }); });
+    return () => { live = false; };
+  }, [enabled, url, bump]);
+  // Another scope's rows are kept until this one's arrive, so the list does not flash empty.
+  return { rows: state.rows, error: state.url === url ? state.error : null };
 }

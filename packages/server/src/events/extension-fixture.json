@@ -1,0 +1,493 @@
+{
+  "about": "Which extension a recorded tool call belongs to (extension.ts). Read by the server's and the web's suites; a new extension or tool name is a new row. `harness` is where the name is recorded.",
+  "tools": [
+    {
+      "harness": "claude-code",
+      "tool": "mcp__plugin_silica_silica__silica_lookup",
+      "input": {
+        "query": "water tomato",
+        "limit": 8
+      },
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "mcp",
+        "subject": "water tomato"
+      },
+      "why": "the Claude Code plugin's local server"
+    },
+    {
+      "harness": "claude-code",
+      "tool": "mcp__plugin_silica_silica-remote__silica_verify",
+      "input": {
+        "keys": [
+          "turns/a/b#turn",
+          "sessions/a#turns"
+        ]
+      },
+      "expected": {
+        "extension": "silica",
+        "action": "verify",
+        "via": "mcp",
+        "subject": "turns/a/b#turn, sessions/a#turns"
+      },
+      "why": "the plugin's remote server"
+    },
+    {
+      "harness": "claude-code",
+      "tool": "mcp__plugin_silica_silica__silica_verify",
+      "input": {
+        "fact": {
+          "value": "x",
+          "source": {
+            "kind": "url",
+            "url": "https://e.org"
+          }
+        }
+      },
+      "expected": {
+        "extension": "silica",
+        "action": "verify",
+        "via": "mcp",
+        "subject": "a value and its source"
+      },
+      "why": "a claim checked without storing"
+    },
+    {
+      "harness": "claude-code",
+      "tool": "mcp__plugin_silica_silica__silica_status",
+      "input": {},
+      "expected": {
+        "extension": "silica",
+        "action": "status",
+        "via": "mcp",
+        "subject": ""
+      }
+    },
+    {
+      "harness": "claude-code",
+      "tool": "mcp__silica__silica_submit",
+      "input": {
+        "value": "78",
+        "source": {
+          "kind": "file",
+          "path": "x"
+        },
+        "target": "turns/a/b#turn"
+      },
+      "expected": {
+        "extension": "silica",
+        "action": "submit",
+        "via": "mcp",
+        "subject": "turns/a/b#turn"
+      },
+      "why": "a server added by hand (claude mcp add silica …)"
+    },
+    {
+      "harness": "pi",
+      "tool": "mcp__silica__silica_lookup",
+      "input": {
+        "query": "heat wave"
+      },
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "mcp",
+        "subject": "heat wave"
+      },
+      "why": "Pi's remote mode"
+    },
+    {
+      "harness": "pi",
+      "tool": "silica_lookup",
+      "input": {
+        "query": "mulch"
+      },
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "tool",
+        "subject": "mulch"
+      },
+      "why": "Pi's extension"
+    },
+    {
+      "harness": "pi",
+      "tool": "silica_verify",
+      "input": {
+        "keys": [
+          "turns/a/b#turn"
+        ]
+      },
+      "expected": {
+        "extension": "silica",
+        "action": "verify",
+        "via": "tool",
+        "subject": "turns/a/b#turn"
+      }
+    },
+    {
+      "harness": "pi",
+      "tool": "silica_submit",
+      "input": {
+        "value": "v",
+        "source": {},
+        "title": "Tomato spacing"
+      },
+      "expected": {
+        "extension": "silica",
+        "action": "submit",
+        "via": "tool",
+        "subject": "Tomato spacing"
+      },
+      "why": "no target: the title"
+    },
+    {
+      "harness": "pi",
+      "tool": "silica_status",
+      "input": {},
+      "expected": {
+        "extension": "silica",
+        "action": "status",
+        "via": "tool",
+        "subject": ""
+      }
+    },
+    {
+      "harness": "cline",
+      "tool": "McpTool",
+      "input": {
+        "server_name": "silica",
+        "tool_name": "silica_lookup",
+        "arguments": "{\"query\":\"compost\"}"
+      },
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "mcp",
+        "subject": "compost"
+      },
+      "why": "Cline names an MCP call McpTool"
+    },
+    {
+      "harness": "claude-code",
+      "tool": "mcp__silica__search",
+      "input": {
+        "query": "x"
+      },
+      "expected": null,
+      "why": "a server named silica whose tool is not silica_…"
+    },
+    {
+      "harness": "claude-code",
+      "tool": "mcp__other__silica_lookup",
+      "input": {
+        "query": "x"
+      },
+      "expected": null,
+      "why": "another server's tool of the same name"
+    },
+    {
+      "harness": "claude-code",
+      "tool": "mcp__plugin_other_silica__silica_lookup",
+      "input": {
+        "query": "x"
+      },
+      "expected": null,
+      "why": "another plugin's server named silica"
+    },
+    {
+      "harness": "pi",
+      "tool": "silica_frobnicate",
+      "input": {},
+      "expected": null,
+      "why": "not one of Silica's four tools, so not recognised bare"
+    },
+    {
+      "harness": "claude-code",
+      "tool": "Read",
+      "input": {
+        "file_path": "/repo/silica.config.yaml"
+      },
+      "expected": null
+    },
+    {
+      "harness": "claude-code",
+      "tool": "Grep",
+      "input": {
+        "pattern": "silica_lookup",
+        "path": "/repo"
+      },
+      "expected": null,
+      "why": "a search for the name is not a call"
+    },
+    {
+      "harness": "codex",
+      "tool": "exec_command",
+      "input": {
+        "cmd": [
+          "bash",
+          "-lc",
+          "silica status"
+        ]
+      },
+      "expected": {
+        "extension": "silica",
+        "action": "status",
+        "via": "shell",
+        "subject": ""
+      },
+      "why": "Codex's argv form"
+    },
+    {
+      "harness": "mistral-vibe",
+      "tool": "silica_silica_lookup",
+      "input": {
+        "query": "compost"
+      },
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "mcp",
+        "subject": "compost"
+      },
+      "why": "Vibe names an MCP tool <server>_<tool>"
+    },
+    {
+      "harness": "opencode",
+      "tool": "silica_silica_verify",
+      "input": {
+        "keys": [
+          "turns/a/b#turn"
+        ]
+      },
+      "expected": {
+        "extension": "silica",
+        "action": "verify",
+        "via": "mcp",
+        "subject": "turns/a/b#turn"
+      },
+      "why": "so does OpenCode"
+    },
+    {
+      "harness": "mistral-vibe",
+      "tool": "silica_silica_frobnicate",
+      "input": {},
+      "expected": null,
+      "why": "not one of Silica's tools"
+    }
+  ],
+  "lines": [
+    {
+      "line": "silica lookup \"water tomato\" --limit 5",
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "shell",
+        "subject": "water tomato"
+      }
+    },
+    {
+      "line": "npx silica verify --all",
+      "expected": {
+        "extension": "silica",
+        "action": "verify",
+        "via": "shell",
+        "subject": "all facts"
+      }
+    },
+    {
+      "line": "npx -y silica verify turns/a/b#turn sessions/a#turns",
+      "expected": {
+        "extension": "silica",
+        "action": "verify",
+        "via": "shell",
+        "subject": "turns/a/b#turn, sessions/a#turns"
+      }
+    },
+    {
+      "line": "SILICA_STORE_PATH=/tmp/s silica lookup -- -x --within turns/a/ y",
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "shell",
+        "subject": "-x --within turns/a/ y"
+      }
+    },
+    {
+      "line": "silica lookup tomato --within turns/a/ --within sessions/a",
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "shell",
+        "subject": "tomato"
+      }
+    },
+    {
+      "line": "env SILICA_HOME=/tmp/h time silica check-store",
+      "expected": {
+        "extension": "silica",
+        "action": "check-store",
+        "via": "shell",
+        "subject": ""
+      }
+    },
+    {
+      "line": "node packages/cli/dist/silica.mjs check-store fixtures/vault-obsidian",
+      "expected": {
+        "extension": "silica",
+        "action": "check-store",
+        "via": "shell",
+        "subject": ""
+      }
+    },
+    {
+      "line": "cd ~/silica && node packages/cli/dist/silica.mjs lookup tomato",
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "shell",
+        "subject": "tomato"
+      }
+    },
+    {
+      "line": "export SILICA_HOME=/tmp/x; node /opt/silica/packages/cli/dist/silica.mjs submit --target turns/a/b#turn --value 78 --file snapshots/a.json",
+      "expected": {
+        "extension": "silica",
+        "action": "submit",
+        "via": "shell",
+        "subject": "turns/a/b#turn"
+      }
+    },
+    {
+      "line": "bash -c 'silica mcp --http --port 8787'",
+      "expected": {
+        "extension": "silica",
+        "action": "mcp",
+        "via": "shell",
+        "subject": ""
+      }
+    },
+    {
+      "line": "silica --help",
+      "expected": {
+        "extension": "silica",
+        "action": "help",
+        "via": "shell",
+        "subject": ""
+      }
+    },
+    {
+      "line": "silica",
+      "expected": {
+        "extension": "silica",
+        "action": "run",
+        "via": "shell",
+        "subject": ""
+      }
+    },
+    {
+      "line": "echo silica",
+      "expected": null
+    },
+    {
+      "line": "grep silica file",
+      "expected": null
+    },
+    {
+      "line": "cd silica && ls",
+      "expected": null
+    },
+    {
+      "line": "cat ./silica.config.yaml",
+      "expected": null
+    },
+    {
+      "line": "./silica.config.yaml",
+      "expected": null
+    },
+    {
+      "line": "node -e 'console.log(1)' silica",
+      "expected": null
+    },
+    {
+      "line": "grep -rn \"silica lookup\" docs",
+      "expected": null
+    },
+    {
+      "line": "cat <<'EOF'\nsilica lookup x\nEOF",
+      "expected": null
+    },
+    {
+      "line": "node --import tsx scripts/silica.mjs lookup foo",
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "shell",
+        "subject": "foo"
+      }
+    },
+    {
+      "line": "npx --package silica silica lookup foo",
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "shell",
+        "subject": "foo"
+      }
+    },
+    {
+      "line": "npx -p silica silica verify --all",
+      "expected": {
+        "extension": "silica",
+        "action": "verify",
+        "via": "shell",
+        "subject": "all facts"
+      }
+    },
+    {
+      "line": "pnpm dlx silica lookup x",
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "shell",
+        "subject": "x"
+      }
+    },
+    {
+      "line": "npm exec -- silica status",
+      "expected": {
+        "extension": "silica",
+        "action": "status",
+        "via": "shell",
+        "subject": ""
+      }
+    },
+    {
+      "line": "bun run silica lookup x",
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "shell",
+        "subject": "x"
+      }
+    },
+    {
+      "line": "deno run -A silica.ts lookup x",
+      "expected": {
+        "extension": "silica",
+        "action": "lookup",
+        "via": "shell",
+        "subject": "x"
+      }
+    },
+    {
+      "line": "node -p silica",
+      "expected": null
+    },
+    {
+      "line": "pnpm install silica",
+      "expected": null
+    }
+  ]
+}

@@ -267,7 +267,8 @@ Two deliberately asymmetric directions:
 
 `replaceState` is used when the addressed entity is unchanged (a view toggle) and `pushState` when
 it changes (opening a session, selecting a turn), so Back leaves a session rather than unwinding
-panel toggles. A module-level `applyingRoute` flag stops the outbound half from overwriting a URL
+panel toggles. An event's address (`/s/<id>/e/<event>`) re-emitted as its session's is the
+same place (`historyModeFor` replaces), or Back lands on the event address, which pushes the session again. A module-level `applyingRoute` flag stops the outbound half from overwriting a URL
 the inbound half is still reading — without it, the default store state races hydration and
 rewrites a deep link to `/` on mount.
 
@@ -614,10 +615,13 @@ packages/server/src/knowledge/prompts.ts      pure: the plan and answer prompts,
 packages/server/src/knowledge/pipeline.ts     runQuery: prepare, plan, lookup, repair, answer, each step reported as it runs
 packages/server/src/knowledge/pipeline.silica.test.ts   the pipeline against the real service (a stale concept found and corrected)
 packages/server/src/knowledge/queries.ts      kept questions: the knowledge_queries table (migration 8), at most 500, local only
+packages/server/src/knowledge/activity.ts     Activity: the kept questions and the sessions' Silica calls (extensionOf), merged newest first
+packages/server/src/events/extension.ts       extensionOf: which extension a tool call is (Silica), byte-identical in packages/web/src/lib/
 packages/web/src/lib/knowledge-types.ts        the scope, facts, steps and kept question (mirror of the server's)
 packages/web/src/lib/knowledge-format.ts       the status types (mirror), harness labels, the state line; KNOWLEDGE_LEGEND, verdictState, stepRows
 packages/web/src/lib/knowledge-scope.ts        pure: scopeOf (the store's selection → the scope sent), the scope and a range in words
 packages/web/src/lib/knowledge-cite.ts         pure: an answer's [n] → links to its sources (never inside code), a fact's address, Copy's text
+packages/web/src/lib/knowledge-activity.ts     pure: an Activity row in words (actor, action, what, result)
 packages/web/src/hooks/useKnowledgeStatus.ts   the status, refetched when an operation ends; the frames' own small store
 packages/web/src/hooks/useKnowledge.ts         the scope's counts (debounced), a question by id or prefix, ask, the kept questions
 packages/web/src/stores/knowledgeStore.ts      the questions by id, fed by knowledge:query frames; an older frame never replaces a newer state
@@ -656,6 +660,25 @@ The **Knowledge tab** (`ViewMode` `'knowledge'`, `K`, listed last while `silica.
   tab mounts.
 - Nothing polls: the status is read on mount, on window focus, when a store operation or a question ends,
   and on the refresh button (which probes again); the scope's counts 300 ms after the scope changes.
+- **Two Silicas, told apart by construction** (Activity, `knowledgeActivity`, not in the address). The
+  tab's own questions never pass through a harness or `EventStore`, so they are only ever `knowledge_queries`
+  rows (actor Layman); a session's Silica is its recorded tool calls, recognised at read time by
+  `extensionOf(toolName, toolInput)` (`events/extension.ts`, **byte-identical** in `packages/web/src/lib/`,
+  one fixture `events/extension-fixture.json` read by both suites, the web one failing if the files differ:
+  `station.ts`'s arrangement). Unlike `station.ts` it has one import, `./station.js`, the same line in both
+  packages, so the shell scanner is not written twice. An MCP name is structural (`mcp__plugin_silica_<server>__silica_*`,
+  `mcp__silica__silica_*`, Vibe's and OpenCode's `silica_silica_*`, Cline's `McpTool`; a `silica` server's other tools
+  are not Silica); a bare name only for Silica's four tools; a shell line is a reading (`silica`, `npx silica`, `node …/silica.mjs`, after wrappers). A new
+  extension or tool name is a fixture row. The route selects candidates in SQL (every type a call ends as, since a decision
+  rewrites it, but not `tool_call_delegated`, which is recorded again on completion; `instr(lower(data_json), 'silica')`,
+  case-blind like `nameOf`; session and time first) and confirms each with `extensionOf`, stopping at the limit; only the
+  name and input leave SQLite. A call's result is its event's state; nothing is parsed from its output, and
+  its subject is its arguments only. The plugin's own hook lookups are not recorded and the view says so.
+  `ExtensionChip` puts a **Silica** chip on a Logs row and an Activity feed row only while `silica.enabled`.
+- **Silica inside a session is documented, never installed** (Settings → Silica → "Inside your sessions",
+  `lib/knowledge-setup.ts`): Silica's own steps with Layman's paths, from the status's `inSession`, which is
+  absolute (`toHostPath`), not `~/…`: Pi's settings read a relative path from `~/.pi/agent` and expand no `~`.
+  A glove sandbox gets the store only by a glove mount, which is glove's to make.
 
 **Off means off**: with `silica.enabled` false there is no tab and every `/api/knowledge/` route answers
 404, checked per request (as Styx does). Generate and Update answer 202 and report through
@@ -700,7 +723,9 @@ Rules that must not be relaxed casually:
   mixed case), and two ids that differ only in case must not share a file.
 - **The deployment file names `state: state`**: without it Silica keeps its state in its default
   folder whatever `SILICA_STATE_DIR` says. The store path in it is relative when the store is
-  inside `<data dir>/silica`, so the file works for a host service and a containerized Layman alike.
+  inside `<data dir>/silica`, so the file works for a host service and a containerized Layman alike, and
+  otherwise the host's path (`toHostPath`): a host Silica, or Pi inside a session, reads the file, and a
+  container's `/root/…` means nothing there.
 - The generator reads turns with `extractTurns` directly, not `TurnStore.listTurns`, whose memo
   would keep every session's turns after a full Generate. It yields (`setImmediate`) between
   sessions so hooks are not stalled.
@@ -852,6 +877,24 @@ Four rules that must not be relaxed casually:
 - **`EventStore.setStringFilter()`**: `attachLaymans()` writes `event.laymans.explanation` directly, bypassing `EventData` and therefore the `dataFilter` PII redaction every other field gets. A separate `stringFilter` hook (wired in `server.ts` next to `setDataFilter`) redacts it at the same point. Any future field that rides outside `EventData` needs the same treatment — it will not be filtered by default.
 
 - **Docker mounts**: The container mounts `${HOME}/.local/share/layman` (Layman's own data dir — `layman.db` and `layman.json`; see storage note below), `${HOME}/.claude` (Claude Code hooks/commands/StatusLine relay), `${HOME}/.config` (OpenCode detection/commands), `${HOME}/.vibe` (Vibe log watching), `${HOME}/Documents/Cline` (Cline hook script installation), `${HOME}/.codex` (Codex hook script installation and hooks.json), and `${HOME}/.pi` (pi extension installation). The `HookInstaller` runs inside the container and writes through these mounts to the host filesystem. **glove is not mounted by `docker-compose.yml`**: Layman and glove are independent projects that meet only when the glove extension is enabled, and someone who only uses Layman must never get a `~/.glove` folder (Docker creates a missing bind source). The glove mounts are opt-in overlays the Makefile adds only when glove's own folders already exist: `docker-compose.glove.yml` mounts `${HOME}/.glove` **read-only** for `GloveSource` and the network views, because writing into a sandbox is exactly what the feature must not do; `docker-compose.glove-control.yml` mounts `${HOME}/.glove/control` writable over it, only if it exists, so Layman can write a session's `rules.json` — and nothing else — by glove's ownership contract (`netobs/writer.ts`; never create the directory; Layman-only temp file, explicit `chmod 0644`, no chown, atomic rename). **Layman never creates, chmods or relabels anything under `~/.glove`**; anything glove needs there (folders, permissions, SELinux labels) is glove's to do, and is asked of glove through a plan in its `docs/planning/`. SELinux-enforcing hosts are unsupported for the glove integration (glove itself does not run there yet); never add `z`/`Z` to the glove mounts. The whole `~/.glove` is mounted (not just `observe/`) so Layman can read `~/.glove/registry.json` — glove's list of sessions and their grants — alongside the observe exports; session directories themselves are never mounted (see `docs/extensions/glove.md`).
+
+- **Silica beside a containerized Layman is an opt-in overlay too** (`docker-compose.silica.yml`, added by
+  `scripts/silica-compose.sh`, the one copy of the rule, only when the deployment file exists for the default store
+  folder **and** the user's own Silica image exists; Layman ships no Silica image). Rules: the whole
+  `<data dir>/silica` is mounted **read-only** into Silica with `state/` writable over it, never the store alone
+  (Generate swaps the store in by rename, and a mount of the store would keep the deleted folder), so Silica reads
+  and Layman writes, the corrections included; the state mount is `/config/state`, because the deployment file's
+  `state: state` is relative to the file and beats `SILICA_STATE_DIR`. Silica runs as `0:0`, capabilities dropped:
+  the same user as Layman's container, which owns the folder (root under rootful Docker; Generate makes the store
+  0700), and Layman makes `state/` beside the deployment file, so the host-side script writes nothing in `silica/`.
+  Silica listens on `0.0.0.0` there and refuses to without a token: `LAYMAN_SILICA_TOKEN` (created once by `--token`
+  in `<data dir>/silica.token`, mode 0600) is the only thing that
+  makes the generated deployment file name `server.tokens` (the variable, never the token), Layman rewrites the
+  file at startup (`KnowledgeGenerator.refreshDeployment`) and the `silica` service waits for Layman's health check,
+  so a store made before the overlay still starts. No published port. `LAYMAN_SILICA_URL` / `LAYMAN_SILICA_TOKEN`
+  replace a **saved default** (the loopback URL, an empty value: any Settings save writes the whole block), on load
+  and on update, but never a value the user chose (`envOverDefaults`, `config.ts`); the status's
+  `silica.container` (`containerState`) tells Settings when a chosen value beats the overlay's.
 
 - **Storage is harness-agnostic, not inside `~/.claude`** (`config/paths.ts`). Layman's SQLite
   database and runtime config are its own data, not Claude Code's — a user may run only Codex, Vibe,

@@ -13,6 +13,7 @@ import type { ClientMessage } from '../../lib/ws-protocol.js';
 import { sp, rad } from '../../lib/density.js';
 import type { SubagentLane } from '../../lib/subagent-lanes.js';
 import { SubagentChip } from '../shared/SubagentChip.js';
+import { ExtensionChip } from '../shared/ExtensionChip.js';
 
 interface LogRowProps {
   event: TimelineEvent;
@@ -88,6 +89,7 @@ export const LogRow = React.memo(function LogRow({ event, index, hasDetail, isEx
         {lane && subagentId && (
           <SubagentChip lane={lane} active={laneActive} onClick={onLaneClick ? () => onLaneClick(subagentId) : undefined} />
         )}
+        {station && <ExtensionChip toolName={event.data.toolName} toolInput={event.data.toolInput} />}
         <span style={{
           fontFamily: 'var(--font-mono)', fontSize: 10, flex: 1, minWidth: expanded ? 120 : 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           color: expanded ? 'var(--text)' : 'var(--text-body)', fontWeight: expanded ? 500 : undefined,

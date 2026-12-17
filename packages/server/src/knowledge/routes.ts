@@ -10,10 +10,11 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { AnalysisConfigType } from '../config/schema.js';
 import { modelState } from '../analysis/engine.js';
 import { NoStoreError, StoreBusyError, type KnowledgeGenerator, type StoreOp, type StoreProgress, type StoreResult } from './generator.js';
+import { ACTIVITY_LIMIT, MAX_ACTIVITY_LIMIT, type ActivityReader } from './activity.js';
 import { emptyOutcome, runQuery, type PipelineDeps } from './pipeline.js';
 import type { KnowledgeQuery, QueryStore } from './queries.js';
 import { TOO_WIDE, type KnowledgeScope } from './scope.js';
-import { startCommand, type SilicaProbe } from './silica-client.js';
+import { startCommand, type SilicaContainer, type SilicaProbe } from './silica-client.js';
 import { StoreError } from './store-files.js';
 
 /** The `knowledge:store` frame (mirrored in the web's ws-protocol.ts). */
@@ -40,9 +41,11 @@ export interface KnowledgeDeps {
   /** The Models section's settings: the model that will write answers. */
   analysis: () => AnalysisConfigType;
   broadcast: (message: KnowledgeMessage) => void;
-  /** The Silica service: its URL as requests go to it, and the probe. */
-  silica: { url: () => string; probe: () => Promise<SilicaProbe> };
+  /** The Silica service: its URL as requests go to it, the probe, and the compose overlay's Silica. */
+  silica: { url: () => string; probe: () => Promise<SilicaProbe>; container?: () => SilicaContainer | null };
   queries: QueryStore;
+  /** Every Silica action Layman knows of: its own questions and the sessions' Silica calls. */
+  activity: ActivityReader;
   /** What a question runs with (the service, the model, the settings), read when it is asked. */
   pipeline: () => PipelineDeps;
   /** The PII string filter, applied to a question before it is kept or sent anywhere. */
@@ -51,6 +54,8 @@ export interface KnowledgeDeps {
   recordedHarnesses: () => Record<string, number>;
   /** A path as the user's host names it (`tildeHostPath`), so it reads the same natively and in Docker. */
   showPath: (path: string) => string;
+  /** The same, absolute (`toHostPath`): for a file another program reads, which may not expand `~`. */
+  hostPath: (path: string) => string;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
 }
@@ -122,12 +127,16 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     if (!deps.enabled()) return off(reply);
     const store = deps.generator.status();
     const deployment = deps.showPath(deps.generator.deploymentPath());
+    const container = deps.silica.container?.() ?? null;
     return {
       store: { ...store, dir: deps.showPath(store.dir) },
-      silica: { url: deps.silica.url(), ...(await probe(request.query.probe === '1')), start: startCommand(deployment) },
+      silica: { url: deps.silica.url(), ...(await probe(request.query.probe === '1')), start: startCommand(deployment, container !== null), container },
       model: modelState(deps.analysis(), deps.env),
       harnesses: deps.recordedHarnesses(),
       deployment,
+      // For Silica inside a session (Settings' "Inside your sessions"): Pi's settings resolve a path
+      // that is not absolute from its own folder and never expand `~`.
+      inSession: { store: deps.hostPath(store.dir), deployment: deps.hostPath(deps.generator.deploymentPath()) },
     };
   });
 
@@ -290,6 +299,20 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     if (running.has(found.id)) return reply.code(409).send({ error: 'The question is still running.' });
     if (!deps.queries.delete(found.id)) return reply.code(404).send({ error: 'No such question.' });
     return { deleted: 1 };
+  });
+
+  // `sessions` is a comma-separated list (absent: all), `from`/`to` ms (`to` exclusive).
+  fastify.get<{ Querystring: { sessions?: string; from?: string; to?: string; limit?: string } }>('/api/knowledge/activity', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    const q = request.query;
+    const scope = parseScope({
+      sessions: q.sessions === undefined ? null : q.sessions.split(',').filter(Boolean),
+      from: q.from === undefined ? null : Number(q.from),
+      to: q.to === undefined ? null : Number(q.to),
+    });
+    if (typeof scope === 'string') return reply.code(400).send({ error: scope });
+    const limit = Math.min(Math.max(Number.parseInt(q.limit ?? '', 10) || ACTIVITY_LIMIT, 1), MAX_ACTIVITY_LIMIT);
+    return { rows: deps.activity.read(scope, limit) };
   });
 
   fastify.delete('/api/knowledge/queries', async (_request, reply) => {

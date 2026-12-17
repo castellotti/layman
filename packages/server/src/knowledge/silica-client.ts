@@ -158,9 +158,34 @@ export class SilicaClient {
   }
 }
 
-/** The command that starts the service on Layman's deployment file. */
-export const startCommand = (deployment: string): string =>
-  `silica mcp --http --max-output ${MAX_OUTPUT} --config ${deployment}`;
+/**
+ * The command that starts the service on Layman's deployment file; beside a containerized Layman
+ * (the compose overlay), the one that restarts both containers.
+ */
+export const startCommand = (deployment: string, beside = false): string =>
+  beside ? 'make docker-stop docker-run' : `silica mcp --http --max-output ${MAX_OUTPUT} --config ${deployment}`;
+
+/** The variable the compose overlay hands both containers the token in; the deployment file names it. */
+export const SILICA_TOKEN_ENV = 'LAYMAN_SILICA_TOKEN';
+
+/** Silica in its container beside Layman, and whether a saved URL or token is used instead of its. */
+export interface SilicaContainer {
+  url: string;
+  urlOverridden: boolean;
+  tokenOverridden: boolean;
+}
+
+/**
+ * The compose overlay's Silica, known by `LAYMAN_SILICA_TOKEN` (the overlay sets it; it is also what
+ * makes the deployment file require a token), or null. `silica` is the config in use: a saved URL
+ * or token the user chose beats the overlay's (`envOverDefaults`), and Settings says so.
+ */
+export function containerState(env: NodeJS.ProcessEnv, silica: { url: string; token: string }): SilicaContainer | null {
+  const token = env[SILICA_TOKEN_ENV];
+  if (!token) return null;
+  const url = env.LAYMAN_SILICA_URL ?? silica.url;
+  return { url, urlOverridden: silica.url !== url, tokenOverridden: silica.token !== token };
+}
 
 export const TOO_OLD = 'This Silica is too old for scoped search: update and rebuild it.';
 

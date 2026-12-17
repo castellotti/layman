@@ -324,6 +324,16 @@ already exist, and defaults `LAYMAN_HOST_NAME` to `$(hostname)`. Both take that 
 from `scripts/glove-compose.sh`, its one copy, so they cannot drift apart again. A bare
 `docker compose up` does neither, so it starts Layman blind to glove sessions.
 
+The Silica overlay (`docker-compose.silica.yml`) follows the same pattern through
+`scripts/silica-compose.sh`: it is added only when Layman has written
+`~/.local/share/layman/silica/silica.config.yaml` for a store inside that folder and the Silica image
+exists (`make silica-build` builds `silica:local` from `SILICA_DIR`, default `../silica`). The check
+runs when the recipe runs, so `make silica-build docker-run` works in one go. The script's `--token`
+creates the token the two containers share (outside the `silica/` folder, which Layman's container
+owns), and a failure to create it fails the target. Every `up` and `down` removes orphans, so the
+`silica` container goes once the overlay no longer applies. Natively, `make silica-native` prints the
+start command. The token, mounts and user: `docs/extensions/silica.md` → Running Silica.
+
 Podman runs the same `docker-compose.yml` unchanged. Two engine differences are worth
 knowing:
 

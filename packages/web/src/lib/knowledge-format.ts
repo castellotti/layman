@@ -45,6 +45,11 @@ export interface SilicaState {
   layman: boolean;
   error: string | null;
   start: string;
+  /**
+   * Silica in its container beside Layman (the compose overlay), or null; whether a saved URL or
+   * token is used instead of its. Mirrors `SilicaContainer` (`silica-client.ts`).
+   */
+  container: { url: string; urlOverridden: boolean; tokenOverridden: boolean } | null;
 }
 
 /** `GET /api/knowledge/status`. */
@@ -57,6 +62,8 @@ export interface KnowledgeStatus {
   harnesses: Record<string, number>;
   /** The deployment file Silica is started with, as the host names it. */
   deployment: string;
+  /** The store and the deployment file as absolute host paths, for Silica inside a session. */
+  inSession: { store: string; deployment: string };
 }
 
 /** Harness names as Settings → Connection → Harnesses shows them, plus Open WebUI (an extension). */
@@ -245,7 +252,7 @@ const PROBLEM_WORDS: Record<string, string> = {
 };
 
 /** A fact's state: a key of the legend. A correction Layman wrote makes a re-derived fact Updated. */
-export function verdictState(fact: Pick<KnowledgeFact, 'verdict' | 'repaired'>): KnowledgeStateKey {
+export function verdictState(fact: { verdict: Pick<KnowledgeFact['verdict'], 'level' | 'problem'>; repaired: boolean }): KnowledgeStateKey {
   const { level, problem } = fact.verdict;
   if (level === 're-derived') return fact.repaired ? 'updated' : 'verified';
   if (level === 'unchanged') return 'unchanged';

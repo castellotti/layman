@@ -19,6 +19,7 @@ import { countLabel, formatDuration } from '../../lib/format.js';
 import type { TimelineEvent } from '../../lib/types.js';
 import { ActivityMap } from './ActivityMap.js';
 import { StationGlyph } from './StationGlyph.js';
+import { ExtensionChip } from '../shared/ExtensionChip.js';
 
 const NAMES_ONLY_KEY = 'layman.activity.namesOnly';
 const FEED_ROWS = 40;
@@ -169,7 +170,8 @@ export default function ActivityMapView() {
           {rows.length === 0 && <div style={{ padding: sp(16), color: 'var(--text-faint)' }}>{loading ? '' : 'Nothing recorded yet.'}</div>}
           {rows.map(({ entry, times, tookMs }) => {
             const style = STATION_STYLE[entry.station];
-            const label = entryLabel(byId.get(entry.eventId), entry.station, namesOnly, setup);
+            const event = byId.get(entry.eventId);
+            const label = entryLabel(event, entry.station, namesOnly, setup);
             const selected = entry.eventId === selectedEventId;
             return (
               // Not a <button>: print hides every button, and a row is content. Keyboard reaches it.
@@ -191,6 +193,7 @@ export default function ActivityMapView() {
                 <span style={{ color: style.color }}>{style.label}</span>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: 'var(--font-mono)', fontSize: 10.5 }}>
                   {entry.from === 'agents' && <span style={{ color: STATION_STYLE.agents.color }}>subagent · </span>}
+                  {entry.station !== 'guard' && event && <span style={{ marginRight: sp(6) }}><ExtensionChip toolName={event.data.toolName} toolInput={event.data.toolInput} /></span>}
                   {label}
                   {times > 1 && <span style={{ color: 'var(--text-faint)' }}>{` +${times - 1}`}</span>}
                 </span>
