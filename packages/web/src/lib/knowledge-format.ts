@@ -105,26 +105,56 @@ const SESSION_FIELD_WORDS: Record<string, string> = {
 const SHORT_PROMPT = 16;
 
 /**
- * What a source is called in the list and in Copy. A turn is its prompt's first line, and when that is
- * a short reply the response's first line after it ("y → Done. Both live cards are updated…"). A
- * session fact is its field and value ("Project: ha-plant-control"), since its title, the session's
- * name, is the same for all five and is already on the row's second line.
+ * A session fact's field and value in words ("Project", "ha-plant-control"), or null when its key
+ * names no field Layman writes (then the row shows the value as text, since the label cannot).
+ */
+export function sessionField(fact: Pick<KnowledgeFact, 'kind' | 'key' | 'value'>, zone?: string): { word: string; shown: string } | null {
+  if (fact.kind !== 'session') return null;
+  const field = fact.key.slice(fact.key.lastIndexOf('#') + 1);
+  const word = SESSION_FIELD_WORDS[field];
+  if (!word) return null;
+  const v = fact.value.trim();
+  const at = field === 'started' || field === 'last-active' ? Date.parse(v) : NaN;
+  // A session run from the home folder has no project (`projectOf` in `render.ts`).
+  const shown = !v ? '(none)' : field === 'harness' ? harnessLabel(v) : Number.isFinite(at) ? shortTime(at, zone) : v;
+  return { word, shown };
+}
+
+/** `turnText`'s placeholder (`render.ts`) for a turn with no answer: not a line worth naming it by. */
+const NO_RESPONSE = '_No response recorded._';
+
+/**
+ * The first line of a one-line prompt's response that has words, without its Markdown marks: the
+ * body is exactly `## Prompt\n\n<prompt>\n\n## Response\n\n<response>` (`turnText` in `render.ts`),
+ * so the response is found there and nowhere else (a prompt or answer may hold its own "## Response").
+ */
+function replyLine(value: string, prompt: string): string | null {
+  const head = `## Prompt\n\n${prompt}\n\n## Response\n\n`;
+  const body = value.trimStart();
+  if (!body.startsWith(head)) return null;
+  let fenced = false;
+  for (const raw of body.slice(head.length).split('\n')) {
+    const line = raw.trim();
+    if (line.startsWith('```') || line.startsWith('~~~')) { fenced = !fenced; continue; }
+    if (fenced || !line || line === NO_RESPONSE) continue;
+    const text = line.replace(/^(#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)+/, '').replace(/\*\*|__|`/g, '').trim();
+    if (text) return text;
+  }
+  return null;
+}
+
+/**
+ * What a source is called in the list and in Copy. A turn is its prompt's first line, and when the
+ * prompt is a short reply on one line, the response's first line of words after it ("y → Done. Both
+ * live cards are updated…"). A session fact is its field and value ("Project: ha-plant-control"),
+ * since its title, the session's name, is the same for all five and is already on the row's second line.
  */
 export function factLabel(fact: Pick<KnowledgeFact, 'kind' | 'key' | 'title' | 'value'>, zone?: string): string {
   const title = fact.title.trim();
-  if (fact.kind === 'session') {
-    const field = fact.key.slice(fact.key.lastIndexOf('#') + 1);
-    const word = SESSION_FIELD_WORDS[field];
-    if (word) {
-      const v = fact.value.trim();
-      const at = field === 'started' || field === 'last-active' ? Date.parse(v) : NaN;
-      const shown = field === 'harness' ? harnessLabel(v) : Number.isFinite(at) ? shortTime(at, zone) : v;
-      return `${word}: ${shown}`;
-    }
-  }
+  const field = sessionField(fact, zone);
+  if (field) return `${field.word}: ${field.shown}`;
   if (fact.kind === 'turn' && title.length < SHORT_PROMPT) {
-    const m = /(?:^|\n)## Response\s*\n+([^\n]+)/.exec(fact.value);
-    const reply = m?.[1].trim();
+    const reply = replyLine(fact.value, title);
     if (reply) return title ? `${title} → ${reply}` : reply;
   }
   return title || fact.key;

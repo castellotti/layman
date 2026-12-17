@@ -294,20 +294,22 @@ It is one screen in three bands:
   button to Settings; a question brings the sessions it asks about up to date first), whether Silica
   answers, and a button that asks it again.
 - **The question**: one field, Enter asks. It is disabled, with the reason as its placeholder, while
-  there is no store, Silica does not answer, or the scope holds no turn. **History** lists the kept
+  the store's state is being read, there is no store, Silica does not answer, or the scope holds no turn. **History** lists the kept
   questions, newest first (the question, when, the scope in words, how it ended), each with Delete, and
   **Delete all** asks first. ↑/↓ move in the list.
 - **The answer and its checks**, side by side (stacked when the tab is narrower than 900 px). The answer
   is the model's, in Markdown, under the question and its scope; each `[n]` is a button that lights its
   source when pointed at and opens it when pressed. Below it, the model, the tokens and the time. Copy
-  takes the question, the answer and the cited sources' titles and addresses; the speaker reads the
+  takes the question, the answer and the cited sources' names (as listed, with the session's name for a
+  session's fact) and addresses; the speaker reads the
   answer aloud (with text to speech on); the link button copies the question's address. With no model
   set, the tab says so and the checked records are the result. **Checks** lists the five steps as they
   run (a step that did not run says why: no model set, nothing to search, not reached), then
   **Sources**: the cited ones first, then the rest under "Not cited". A turn is named by its prompt's
   first line, and when that is a short reply ("y", "go on") by the start of the answer after it
   (`y → Done. Both cards are updated.`); a session's fact by its field and value (`Project: ha-plant-control`,
-  `Turns: 39`), since the session's name is on the line below. A source opens to its text (wrapped),
+  `Turns: 39`), since the session's name is on the line below. A source opens to its text (wrapped; a
+  session's fact has none beyond its label),
   Silica's sentence about the check, the snapshot it was checked against and its revision, and **Open
   turn** (a session's fact opens the session).
 

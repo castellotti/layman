@@ -119,13 +119,15 @@ export function factPath(fact: Pick<KnowledgeFact, 'sessionId' | 'promptEventId'
 
 /** Copy on an answer: the question, the answer, and the cited sources' titles and addresses. */
 export function answerCopyText(
-  q: { question: string; answer: string | null; facts: ReadonlyArray<Pick<KnowledgeFact, 'n' | 'kind' | 'key' | 'title' | 'value' | 'cited' | 'sessionId' | 'promptEventId'>> },
+  q: { question: string; answer: string | null; facts: ReadonlyArray<Pick<KnowledgeFact, 'n' | 'kind' | 'key' | 'title' | 'value' | 'sessionName' | 'cited' | 'sessionId' | 'promptEventId'>> },
   instanceUrl: string,
 ): string {
   const cited = q.facts.filter((f) => f.cited).sort((a, b) => a.n - b.n);
   const sources = cited.map((f) => {
     const r = factRoute(f);
-    return `[${f.n}] ${factLabel(f)}${r ? ` ${buildUrl(instanceUrl, r)}` : ''}`;
+    // A session fact's label names a field; without its row's second line it needs the session's name.
+    const of = f.kind === 'session' && f.sessionName ? ` (${f.sessionName})` : '';
+    return `[${f.n}] ${factLabel(f)}${of}${r ? ` ${buildUrl(instanceUrl, r)}` : ''}`;
   });
   return [q.question, q.answer ?? '', sources.length ? sources.join('\n') : ''].filter(Boolean).join('\n\n') + '\n';
 }

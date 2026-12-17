@@ -4,7 +4,7 @@
  */
 import React, { useEffect, useRef } from 'react';
 import type { KnowledgeFact, KnowledgeQuery } from '../../lib/knowledge-types.js';
-import { factLabel, harnessLabel, KNOWLEDGE_LEGEND, orderedFacts, seconds, shortTime, stateSentence, stepRows, verdictState, type StepState } from '../../lib/knowledge-format.js';
+import { factLabel, harnessLabel, sessionField, KNOWLEDGE_LEGEND, orderedFacts, seconds, shortTime, stateSentence, stepRows, verdictState, type StepState } from '../../lib/knowledge-format.js';
 import { factRoute } from '../../lib/knowledge-cite.js';
 import { buildPath } from '../../lib/layman-url.js';
 import { usePrinting } from '../../hooks/usePrinting.js';
@@ -82,8 +82,8 @@ function SourceRow({ fact, open, lit, dim, onToggle }: { fact: KnowledgeFact; op
           {state === 'updated' && (
             <div style={{ color: 'var(--info)' }}>The store said something else; Silica answered from Layman’s record and the file was corrected.</div>
           )}
-          {/* A session fact's value is already in its label ("Turns: 39"). */}
-          {fact.kind !== 'session' && <PlainBlock text={fact.value.trim()} tone="prose" maxLines={12} />}
+          {/* A session fact's value is already in its label ("Turns: 39") when the field is known. */}
+          {!sessionField(fact) && <PlainBlock text={fact.value.trim()} tone="prose" maxLines={12} />}
           <div>{stateSentence(fact)}{fact.verdict.detail ? ` ${fact.verdict.detail}` : ''}</div>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--text-faint)', overflowWrap: 'anywhere' }}>
             {[sid ? `snapshots/${sid}.json` : '', fact.verdict.sourceRev ? `rev ${fact.verdict.sourceRev.slice(0, 12)}` : '', checked ? `checked ${checked}` : '', fact.verdict.cached ? 'from Silica’s cache' : '']

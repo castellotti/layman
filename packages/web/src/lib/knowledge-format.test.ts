@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  agoWords, answerLine, factLabel, KNOWLEDGE_LEGEND, KNOWLEDGE_STATES, orderedFacts, progressLine, recordedHarnesses, resultLine, shortTime, silicaLine,
+  agoWords, answerLine, factLabel, sessionField, KNOWLEDGE_LEGEND, KNOWLEDGE_STATES, orderedFacts, progressLine, recordedHarnesses, resultLine, shortTime, silicaLine,
   stateSentence, stepRows, storeLine, verdictState, type StoreStatus,
 } from './knowledge-format.js';
 import type { KnowledgeQuery, KnowledgeStep, KnowledgeVerdict } from './knowledge-types.js';
@@ -156,6 +156,12 @@ describe('factLabel', () => {
       .toBe('How should the seedlings be watered?');
     expect(factLabel(turn('y', '\n## Prompt\n\ny\n\n## Response\n\nDone. Both cards are updated.\nMore.'))).toBe('y → Done. Both cards are updated.');
     expect(factLabel(turn('go on', 'no response heading'))).toBe('go on');
+    const body = (prompt: string, response: string) => `\n## Prompt\n\n${prompt}\n\n## Response\n\n${response}\n`;
+    expect(factLabel(turn('y', body('y', '## Summary\n\n**Done.** Both cards')))).toBe('y → Summary');
+    expect(factLabel(turn('y', body('y', '```bash\nls\n```\n\n- `make` ran')))).toBe('y → make ran');
+    expect(factLabel(turn('y', body('y', '_No response recorded._')))).toBe('y');
+    // The response is found only right after a one-line prompt, never inside a longer one.
+    expect(factLabel(turn('fix:', body('fix:\n## Response\n\npasted', 'Fixed.')))).toBe('fix:');
     expect(factLabel(turn('', ''))).toBe('turns/s/p#turn');
   });
   it('is a session fact\'s field and value, not the session\'s name', () => {
@@ -165,5 +171,8 @@ describe('factLabel', () => {
     expect(factLabel(f('harness', 'claude-code'))).toBe('Harness: Claude Code');
     expect(factLabel(f('last-active', '2026-06-10T22:05:55.000Z'), 'UTC')).toBe('Last active: 10 Jun 22:05');
     expect(factLabel(f('unknown', 'x'))).toBe('Plant control');
+    expect(factLabel(f('project', ''))).toBe('Project: (none)');
+    expect(sessionField(f('unknown', 'x'))).toBeNull();
+    expect(sessionField({ kind: 'turn', key: 'turns/s/p#turn', value: 'x' })).toBeNull();
   });
 });

@@ -44,9 +44,10 @@ describe('a fact’s address and the Copy text', () => {
       { n: 2, kind: 'turn' as const, key: 'k', value: '', title: 'Mulch', cited: true, sessionId: 's', promptEventId: 'p2' },
       { n: 1, kind: 'turn' as const, key: 'k', value: '', title: 'Watering', cited: true, sessionId: 's', promptEventId: 'p1' },
       { n: 3, kind: 'turn' as const, key: 'k', value: '', title: 'Other', cited: false, sessionId: 's', promptEventId: 'p3' },
-    ];
-    expect(answerCopyText({ question: 'Q?', answer: 'A [1][2].', facts }, 'http://h:8880/'))
-      .toBe('Q?\n\nA [1][2].\n\n[1] Watering http://h:8880/s/s/t/p1\n[2] Mulch http://h:8880/s/s/t/p2\n');
+      { n: 4, kind: 'session' as const, key: 'sessions/s#turns', value: '39', title: 'Plants', cited: true, sessionId: 's', promptEventId: null },
+    ].map((f) => ({ sessionName: 'Plants', ...f }));
+    expect(answerCopyText({ question: 'Q?', answer: 'A [1][2][4].', facts }, 'http://h:8880/'))
+      .toBe('Q?\n\nA [1][2][4].\n\n[1] Watering http://h:8880/s/s/t/p1\n[2] Mulch http://h:8880/s/s/t/p2\n[4] Turns: 39 (Plants) http://h:8880/s/s\n');
   });
 });
 
