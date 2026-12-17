@@ -42,6 +42,7 @@ function setup(enabled = true) {
       else queryFrames.push(m);
     },
     showPath: (p) => p.replace(g.root, '~/data'),
+    hostPath: (p) => p.replace(g.root, '/home/me/data'),
     recordedHarnesses: () => ({ pi: 1, 'claude-code': 1 }),
     silica: {
       url: () => 'http://127.0.0.1:8787/mcp',
@@ -130,6 +131,7 @@ describe('knowledge routes', () => {
       model: { configured: true, name: 'qwen3 (openai-compatible)' },
       harnesses: { pi: 1, 'claude-code': 1 },
       deployment: '~/data/silica/silica.config.yaml',
+      inSession: { store: '/home/me/data/silica/store', deployment: '/home/me/data/silica/silica.config.yaml' },
     });
   });
 

@@ -54,6 +54,8 @@ export interface KnowledgeDeps {
   recordedHarnesses: () => Record<string, number>;
   /** A path as the user's host names it (`tildeHostPath`), so it reads the same natively and in Docker. */
   showPath: (path: string) => string;
+  /** The same, absolute (`toHostPath`): for a file another program reads, which may not expand `~`. */
+  hostPath: (path: string) => string;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
 }
@@ -131,6 +133,9 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
       model: modelState(deps.analysis(), deps.env),
       harnesses: deps.recordedHarnesses(),
       deployment,
+      // For Silica inside a session (Settings' "Inside your sessions"): Pi's settings resolve a path
+      // that is not absolute from its own folder and never expand `~`.
+      inSession: { store: deps.hostPath(store.dir), deployment: deps.hostPath(deps.generator.deploymentPath()) },
     };
   });
 

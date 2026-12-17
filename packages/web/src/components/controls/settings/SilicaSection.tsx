@@ -6,6 +6,7 @@ import { PathRow } from './PathRow.js';
 import { ConfirmDialog, CopyButton } from '../../primitives/index.js';
 import { useKnowledgeStatus, storeAction } from '../../../hooks/useKnowledgeStatus.js';
 import { progressLine, recordedHarnesses, resultLine, silicaLine, storeLine } from '../../../lib/knowledge-format.js';
+import { inSessionSetup, PI_SETTINGS_FILE } from '../../../lib/knowledge-setup.js';
 import { useSessionStore } from '../../../stores/sessionStore.js';
 import { sp, rad } from '../../../lib/density.js';
 
@@ -222,6 +223,8 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
               </button>
             </div>
           </CustomRow>
+
+          {status && <InSession paths={status.inSession} />}
         </>
       )}
 
@@ -237,6 +240,56 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
           }}
         />
       )}
+    </>
+  );
+}
+
+/** Text to copy, kept as written (several lines), with Copy. */
+function CopyBlock({ label, text }: { label: string; text: string }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'flex-start', gap: sp(8) }}>
+      <pre aria-label={label} style={{
+        flex: 1, minWidth: 0, margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontFamily: 'var(--font-mono)', fontSize: 10.5, lineHeight: 1.5,
+        padding: sp('6px 8px'), borderRadius: rad(5), background: 'var(--bg-code)', color: 'var(--code)',
+      }}>
+        {text}
+      </pre>
+      <CopyButton text={text} title={`Copy: ${label}`} />
+    </div>
+  );
+}
+
+/**
+ * Silica inside a monitored Claude Code or Pi session, searching this same store: Silica's own
+ * set-up with Layman's paths filled in, to copy. Layman installs nothing for it.
+ */
+function InSession({ paths }: { paths: { store: string; deployment: string } }) {
+  const setup = inSessionSetup(paths);
+  return (
+    <>
+      <div style={subhead}>Inside your sessions</div>
+      <CustomRow>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: sp(8) }}>
+          <span style={{ fontSize: 11.5, color: 'var(--text-body)' }}>
+            The same store can be searched from inside Claude Code and Pi by Silica&rsquo;s own plugin. Those lookups appear in
+            the Knowledge tab&rsquo;s Activity under the session&rsquo;s name. Layman installs nothing for this.
+          </span>
+          <span style={help}>Store folder: <Code>{paths.store}</Code> <CopyButton text={paths.store} title="Copy the store folder" /></span>
+          <span style={help}>Claude Code: build and install Silica&rsquo;s plugin, with <Code>store_path</Code> set to the store.</span>
+          <CopyBlock label="Claude Code set-up" text={setup.claudeCode} />
+          <span style={help}>Pi: build Silica&rsquo;s extension and run Pi with it, and put this in <Code>{PI_SETTINGS_FILE}</Code>.</span>
+          <CopyBlock label="Pi set-up" text={setup.piRun} />
+          <CopyBlock label={PI_SETTINGS_FILE} text={setup.piSettings} />
+          <span style={help}>
+            Read it from a session, never write it: the store&rsquo;s write mode is <Code>recipe</Code>, so a session&rsquo;s Silica only
+            describes a change and never makes one; Layman keeps the store.
+          </span>
+          <span style={help}>
+            A sandboxed session cannot see this folder until glove mounts it: see{' '}
+            <a href={`${DOC}#inside-your-sessions`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>docs/extensions/silica.md</a>.
+          </span>
+        </div>
+      </CustomRow>
     </>
   );
 }

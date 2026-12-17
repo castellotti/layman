@@ -675,6 +675,10 @@ The **Knowledge tab** (`ViewMode` `'knowledge'`, `K`, listed last while `silica.
   name and input leave SQLite. A call's result is its event's state; nothing is parsed from its output, and
   its subject is its arguments only. The plugin's own hook lookups are not recorded and the view says so.
   `ExtensionChip` puts a **Silica** chip on a Logs row and an Activity feed row only while `silica.enabled`.
+- **Silica inside a session is documented, never installed** (Settings → Silica → "Inside your sessions",
+  `lib/knowledge-setup.ts`): Silica's own steps with Layman's paths, from the status's `inSession`, which is
+  absolute (`toHostPath`), not `~/…`: Pi's settings read a relative path from `~/.pi/agent` and expand no `~`.
+  A glove sandbox gets the store only by a glove mount, which is glove's to make.
 
 **Off means off**: with `silica.enabled` false there is no tab and every `/api/knowledge/` route answers
 404, checked per request (as Styx does). Generate and Update answer 202 and report through

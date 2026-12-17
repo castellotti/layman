@@ -57,6 +57,8 @@ export interface KnowledgeStatus {
   harnesses: Record<string, number>;
   /** The deployment file Silica is started with, as the host names it. */
   deployment: string;
+  /** The store and the deployment file as absolute host paths, for Silica inside a session. */
+  inSession: { store: string; deployment: string };
 }
 
 /** Harness names as Settings → Connection → Harnesses shows them, plus Open WebUI (an extension). */

@@ -51,7 +51,7 @@ import { QueryStore } from './knowledge/queries.js';
 import { ActivityReader } from './knowledge/activity.js';
 import { SilicaClient, startCommand } from './knowledge/silica-client.js';
 import { resolveInstanceUrl } from './export/urls.js';
-import { tildeHostPath } from './netobs/discovery.js';
+import { tildeHostPath, toHostPath } from './netobs/discovery.js';
 import { SqliteNetHistory } from './netobs/persist.js';
 import { registerTtsRoutes } from './routes/tts.js';
 import { registerFsBrowseRoutes } from './routes/fs-browse.js';
@@ -740,6 +740,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
       analysis: () => getConfig().analysis,
       broadcast,
       showPath: tildeHostPath,
+      hostPath: toHostPath,
       recordedHarnesses: () => countRecordedSessionsByAgentType(db),
       silica: { url: () => silicaClient.url(), probe: () => silicaClient.probe() },
       queries: knowledgeQueries,

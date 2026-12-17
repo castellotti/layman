@@ -383,6 +383,60 @@ Layman does not read them from transcripts; they show only when the agent then c
 Once a session has used Silica, its turns, with what Silica told it, are records like any other and go
 into the store at the next Update.
 
+## Inside your sessions
+
+The store Layman keeps can also be searched from inside a monitored Claude Code or Pi session, by
+Silica's own plugin (Claude Code) or extension (Pi). The agent then looks facts up in your past sessions
+itself, each checked against Layman's record as in the tab. **Layman installs nothing for this**: the
+steps are Silica's own, and Settings → Extensions → Silica → **Inside your sessions** shows them with
+your paths filled in, each with Copy.
+
+**Claude Code.** In a checkout of [Silica](https://github.com/castellotti/silica) (Node 26 or later),
+build the plugin and install it with its `store_path` setting pointed at the store:
+
+```sh
+npm ci && npm run build:plugin
+claude plugin marketplace add ./
+claude plugin install silica@silica --config store_path=$HOME/.local/share/layman/silica/store
+```
+
+(`/plugin configure silica@silica` changes the setting later.) The plugin's tools are recorded as
+`mcp__plugin_silica_silica__silica_lookup` and so on.
+
+**Pi.** In the same checkout, build the extension and run Pi with it, and name Layman's deployment file
+and its store in `~/.pi/agent/silica.json`:
+
+```sh
+npm ci && npm run build:pi
+pi -e packages/pi-extension/dist/extension.mjs
+```
+
+```json
+{
+  "store": "layman",
+  "config": "/home/you/.local/share/layman/silica/silica.config.yaml"
+}
+```
+
+Both paths must be absolute: Pi reads a relative `config` from its own folder and does not expand `~`.
+Settings writes them out in full, as your host names them (also when Layman runs in Docker). The
+deployment file is the one Layman writes for the Silica service; through it the session's Silica keeps its
+counters in the same `state/` folder as the service.
+
+**Read it, never write it.** A session should only read a store that Layman keeps. Its write mode is
+`recipe`: a session's Silica only describes a correction and never makes one, and Layman rewrites the
+store from its records at every Update anyway.
+
+**What Layman can tell apart.** A session's Silica calls are listed in the tab's
+[Activity](#activity-who-used-silica) under the session's name, and wear a **Silica** chip in Logs. Its
+plugin's own lookup before each prompt, and its end-of-turn check, are not recorded by Layman: they show
+only when the agent then calls a Silica tool. Once a session has used Silica, its turns (with what Silica
+told it) are records like any other and go into the store at the next Update.
+
+**Sandboxed sessions (glove).** A session that glove runs in a sandbox cannot see Layman's data folder,
+so it cannot read the store until glove mounts it into the sandbox, read-only. That is glove's to do, and
+not done yet: Layman never creates or changes anything under `~/.glove`.
+
 ## The API
 
 All under `/api/knowledge/`, all 404 while the extension is off.
