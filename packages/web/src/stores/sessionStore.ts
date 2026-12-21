@@ -1221,7 +1221,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           // One that does not name it (Back from such a link) no longer waits for it.
           ...(isSessionView(mode) && opts.glove ? { ...gloveChoice(cur, opts.glove), ...netTokenChange(cur, opts.glove) } : {}),
           ...(isSessionView(mode) && !opts.glove && cur.awaitingGlove ? { awaitingGlove: null } : {}),
-          ...(mode === 'knowledge' ? knowledgeArrival(opts) : {}),
+          // An old link to the tab on an awaited glove: its Layman session once there is one, else the tab as it is.
+          ...(mode === 'knowledge' ? knowledgeArrival(opts, opts.glove ? gloveLaymanSession(opts.glove, cur.sessions) ?? undefined : undefined) : {}),
         });
         return;
       }
@@ -1240,10 +1241,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         return;
 
       case 'session':
-        // An old address of the tab on one session (links already shared): that session is its scope.
-        // Nothing is read for it, and the header's session is left alone.
+        // An old address of the tab on one session (links already shared): that session is its scope,
+        // resolved first (an id may be a prefix, and a bad link must say so rather than ask about nothing).
+        // Its events are not read, and the header's session is left alone.
         if (opts.view === 'knowledge') {
-          done({ ...knowledgeArrival(opts, route.sessionId), viewingSessionId: null, selectedTurnPromptEventId: null, selectedHighlightId: null });
+          const resolved = await resolveOrFail(route.sessionId, (r) => r.kind === 'session', 'session');
+          if (!resolved) return;
+          done({ ...knowledgeArrival(opts, resolved.id), viewingSessionId: null, selectedTurnPromptEventId: null, selectedHighlightId: null });
           return;
         }
         await openSession(route.sessionId, {});

@@ -732,15 +732,33 @@ describe('Knowledge (Silica)', () => {
 
   it('an old /s/<id>?view=knowledge arrives as that session for the scope, and reads back as the tab', async () => {
     useSessionStore.setState({ activeSessionId: 'header-1' });
+    // A prefix is resolved to the whole id.
+    stubFetch({ resolve: { kind: 'session', id: 'sess-1-full' } });
     await useSessionStore.getState().hydrateFromRoute({ kind: 'session', sessionId: 'sess-1' }, { view: 'knowledge', range: RANGE });
     const s = useSessionStore.getState();
     expect(s.viewMode).toBe('knowledge');
-    expect(s.knowledgeSessions).toEqual(['sess-1']);
+    expect(s.knowledgeSessions).toEqual(['sess-1-full']);
     // The header's session is not the tab's business.
     expect(s.activeSessionId).toBe('header-1');
     expect(read()).toBe('/?view=knowledge&from=2026-11-02T00:00:00.000Z&to=2026-11-09T00:00:00.000Z');
     // Shown as the tab's address, it replaces: Back must not land on the old one and push again.
     expect(historyModeFor(parsePath('/s/sess-1', '?view=knowledge'), { kind: 'dashboard' }, { view: 'knowledge', range: RANGE })).toBe('replace');
+  });
+
+  it('an old /s/<id>?view=knowledge naming no session says so rather than asking about nothing', async () => {
+    stubFetch({ resolveStatus: 404 });
+    await useSessionStore.getState().hydrateFromRoute({ kind: 'session', sessionId: 'gone-123' }, { view: 'knowledge' });
+    expect(useSessionStore.getState().routeError?.message).toContain('gone-123');
+    expect(useSessionStore.getState().knowledgeSessions).toBeNull();
+  });
+
+  it('an old ?glove= link on the tab is that glove\'s Layman session when it has one, else ignored', async () => {
+    useSessionStore.setState({ sessions: [{ sessionId: 'sess-g', sessionName: 'pi-x-abc123', cwd: '', lastSeen: 1 } as never] });
+    await useSessionStore.getState().hydrateFromRoute({ kind: 'dashboard' }, { view: 'knowledge', glove: 'pi-x-abc123' });
+    expect(useSessionStore.getState().knowledgeSessions).toEqual(['sess-g']);
+    useSessionStore.setState({ knowledgeSessions: null });
+    await useSessionStore.getState().hydrateFromRoute({ kind: 'dashboard' }, { view: 'knowledge', glove: 'pi-y-def456' });
+    expect(useSessionStore.getState().knowledgeSessions).toBeNull();
   });
 
   it('/?view=knowledge leaves the header alone and keeps the tab\'s sessions', async () => {

@@ -633,9 +633,9 @@ The **Knowledge tab** (`ViewMode` `'knowledge'`, `K`, listed last while `silica.
 `knowledgeTabVisible`; user doc `docs/extensions/silica.md` → "The Knowledge tab"). Rules:
 
 - **The selection lives in `sessionStore`, the questions in `knowledgeStore`.** The question shown
-  (`knowledgeQueryId`), several chosen sessions (`knowledgeSessions`), the tab's range
+  (`knowledgeQueryId`), the sessions chosen (`knowledgeSessions`, null for all), the tab's range
   (`knowledgeRange`, never `netRange`, or a range chosen here would move the network tabs) and the two
-  switches are store state, so leaving the tab keeps them and the address can name them. Questions take a
+  switches are store state, so leaving the tab keeps them; the address names only the question or the range. Questions take a
   frame per step, so they have their own store (as `netStore`), and `isNewer` keeps a frame that arrives
   late from replacing a later state (ended beats running, then finished steps).
 - **The tab owns its scope** (`scopeOf` reads `knowledgeSessions` and nothing else: null is all
@@ -645,8 +645,9 @@ The **Knowledge tab** (`ViewMode` `'knowledge'`, `K`, listed last while `silica.
   (`SESSION_VIEW_MODES`): `setActiveSession` and `pickGlove` leave `knowledgeSessions` alone, the
   chooser never calls them, the header may auto-select while the tab is shown, and the address never
   names the header's session. The tab is addressed `/?view=knowledge` (plus its range); an old
-  `/s/<id>?view=knowledge` arrives as `knowledgeSessions: [id]` and is replaced, not pushed, by the tab's
-  address (`entityKey`). The sessions and the switches are never in the address (arriving at
+  `/s/<id>?view=knowledge` arrives as `knowledgeSessions: [id]` (resolved first, so a prefix works and a bad
+  id says so) and is replaced, not pushed, by the tab's address (`entityKey`); an old `?glove=` on the tab
+  becomes that glove's Layman session when it has one. The sessions and the switches are never in the address (arriving at
   `/?view=knowledge`, Back included, keeps them), and a kept question's scope is in its record. A scope's `to` is **exclusive** on the
   server (`inRange`, `prepare.ts`): the Calendar ends a day at the next midnight.
 - **Print**: the scope bar is not printed (the answer states its scope in words); the panes are

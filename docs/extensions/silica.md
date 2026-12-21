@@ -379,13 +379,13 @@ Addresses:
 
 | Address | Opens |
 |---|---|
-| `/?view=knowledge` | The tab, all sessions |
-| `/s/<session id>?view=knowledge` | The tab on one session |
+| `/?view=knowledge` | The tab, on the sessions last chosen in it (all sessions in a new window) |
+| `/s/<session id>?view=knowledge` | Older links: the tab on that one session (the address then reads `/?view=knowledge`) |
 | `…&from=<iso>&to=<iso or now>` | …with a time range, written as the network tabs write it |
 | `/k/<question id>` | A kept question (an 8-character prefix of its id works) |
 
 Opening a question is a new history entry; changing the scope is not, so Back leaves the question rather
-than stepping through scope changes. Several chosen sessions and the two switches are kept while you are
+than stepping through scope changes. The sessions chosen and the two switches are kept while you are
 away from the tab, but are not part of the address: a kept question's own scope is in its record.
 
 Print (Export to PDF) gives the question, the answer and every source opened in full.
