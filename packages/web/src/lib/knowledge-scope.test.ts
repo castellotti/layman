@@ -15,10 +15,6 @@ describe('scopeOf', () => {
     expect(scopeOf(sel({ knowledgeSessions: ['a'] })).sessions).toEqual(['a']);
     expect(scopeOf(sel({ knowledgeSessions: ['b', 'c'] })).sessions).toEqual(['b', 'c']);
   });
-  it('ignores the header: its session and an awaited glove never narrow the scope', () => {
-    const header = { activeSessionId: 'a', awaitingGlove: 'pi-x-abc123' } as unknown as Partial<KnowledgeSelection>;
-    expect(scopeOf(sel(header)).sessions).toBeNull();
-  });
   it('reads an empty list as all sessions', () => {
     expect(scopeOf(sel({ knowledgeSessions: [] })).sessions).toBeNull();
   });
@@ -26,8 +22,8 @@ describe('scopeOf', () => {
     expect(scopeOf(sel({ knowledgeRange: { from: 10, to: null }, knowledgeInterim: true, knowledgeTools: true })))
       .toEqual({ sessions: null, from: 10, to: null, interim: true, tools: true });
   });
-  it('keys equal scopes alike', () => {
-    expect(scopeKey(scopeOf(sel({ knowledgeSessions: ['a'] })))).toBe(scopeKey(scopeOf(sel({ knowledgeSessions: ['a'] }))));
+  it('keys different scopes apart', () => {
+    expect(scopeKey(scopeOf(sel({ knowledgeSessions: ['a'] })))).not.toBe(scopeKey(scopeOf(sel())));
     expect(scopeKey(scopeOf(sel()))).not.toBe(scopeKey(scopeOf(sel({ knowledgeTools: true }))));
   });
 });

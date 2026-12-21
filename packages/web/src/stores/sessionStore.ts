@@ -167,10 +167,12 @@ export function viewModeForName(name: ViewName): ViewMode {
  * the link names. The sessions are the tab's and not in the address, so they are kept (Back from a call
  * opened in Logs must find the scope as it was left); an old `/s/<id>?view=knowledge` names one session.
  */
-function knowledgeArrival(opts: RouteOptions, sessionId?: string): Partial<SessionState> {
+function knowledgeArrival(opts: RouteOptions, sessionId: string | null = null): Partial<SessionState> {
   // Not `knowledgeActivity` either, for the same Back.
   return {
-    viewMode: 'knowledge', ...viewModeFlags('knowledge'), knowledgeQueryId: null, knowledgeRange: opts.range ?? null,
+    viewMode: 'knowledge', ...viewModeFlags('knowledge'),
+    viewingSessionId: null, selectedTurnPromptEventId: null, selectedHighlightId: null,
+    knowledgeQueryId: null, knowledgeRange: opts.range ?? null,
     ...(sessionId ? { knowledgeSessions: [sessionId] } : {}),
   };
 }
@@ -1222,7 +1224,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           ...(isSessionView(mode) && opts.glove ? { ...gloveChoice(cur, opts.glove), ...netTokenChange(cur, opts.glove) } : {}),
           ...(isSessionView(mode) && !opts.glove && cur.awaitingGlove ? { awaitingGlove: null } : {}),
           // An old link to the tab on an awaited glove: its Layman session once there is one, else the tab as it is.
-          ...(mode === 'knowledge' ? knowledgeArrival(opts, opts.glove ? gloveLaymanSession(opts.glove, cur.sessions) ?? undefined : undefined) : {}),
+          ...(mode === 'knowledge' ? knowledgeArrival(opts, opts.glove ? gloveLaymanSession(opts.glove, cur.sessions) : null) : {}),
         });
         return;
       }
@@ -1247,7 +1249,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         if (opts.view === 'knowledge') {
           const resolved = await resolveOrFail(route.sessionId, (r) => r.kind === 'session', 'session');
           if (!resolved) return;
-          done({ ...knowledgeArrival(opts, resolved.id), viewingSessionId: null, selectedTurnPromptEventId: null, selectedHighlightId: null });
+          done(knowledgeArrival(opts, resolved.id));
           return;
         }
         await openSession(route.sessionId, {});
