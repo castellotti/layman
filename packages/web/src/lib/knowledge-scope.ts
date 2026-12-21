@@ -1,17 +1,14 @@
 /**
  * The Knowledge tab's scope: what the store's selection asks about, and the same in words. Pure.
  *
- * The session part follows the header's choice (`activeSessionId`: one session, or none for all)
- * unless several were chosen in the tab (`knowledgeSessions`). A glove awaited before its first
- * prompt has no Layman session yet: its scope is empty, never every session (CLAUDE.md, "One
- * session across the tabs").
+ * The tab owns its scope: `knowledgeSessions` (null: every session) and nothing else. The header's
+ * session never enters it, because a question asked of the header's session while the Sessions button
+ * said nothing about it was a question asked of one session by someone who believed they asked all.
  */
 import type { NetRange } from './netobs-types.js';
 import type { KnowledgeScope } from './knowledge-types.js';
 
 export interface KnowledgeSelection {
-  activeSessionId: string | null;
-  awaitingGlove: string | null;
   knowledgeSessions: string[] | null;
   knowledgeRange: NetRange | null;
   knowledgeInterim: boolean;
@@ -19,13 +16,9 @@ export interface KnowledgeSelection {
 }
 
 export function scopeOf(sel: KnowledgeSelection): KnowledgeScope {
-  const sessions = sel.knowledgeSessions && sel.knowledgeSessions.length > 0
-    ? [...sel.knowledgeSessions]
-    : sel.activeSessionId ? [sel.activeSessionId]
-      : sel.awaitingGlove ? []
-        : null;
   return {
-    sessions,
+    // An empty list is never stored (`setKnowledgeSessions`); it is read as all here too.
+    sessions: sel.knowledgeSessions && sel.knowledgeSessions.length > 0 ? [...sel.knowledgeSessions] : null,
     from: sel.knowledgeRange?.from ?? null,
     to: sel.knowledgeRange?.to ?? null,
     interim: sel.knowledgeInterim,
@@ -36,11 +29,6 @@ export function scopeOf(sel: KnowledgeSelection): KnowledgeScope {
 /** Equal for equal scopes: what the scope's counts are fetched again on. */
 export function scopeKey(scope: KnowledgeScope): string {
   return JSON.stringify([scope.sessions, scope.from, scope.to, scope.interim, scope.tools]);
-}
-
-/** A scope with no session in it: an awaited glove, or nothing chosen. */
-export function isEmptyScope(scope: KnowledgeScope): boolean {
-  return scope.sessions !== null && scope.sessions.length === 0;
 }
 
 /** The session part in words: "All sessions", the session's name, or "3 sessions". */

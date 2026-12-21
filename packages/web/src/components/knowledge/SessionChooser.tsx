@@ -1,8 +1,7 @@
 /**
- * Choose the Knowledge tab's sessions: All sessions, the header's session, or several from the
- * recorded list (search, a harness filter, checkboxes). One session chosen here is the app's
- * ordinary choice (`setActiveSession`), so the header and the other tabs follow; several are the
- * tab's alone (`knowledgeSessions`).
+ * Choose the Knowledge tab's sessions: All sessions, the header's session, or some from the
+ * recorded list (search, a harness filter, checkboxes). The choice is the tab's alone
+ * (`knowledgeSessions`): the header and the other tabs never follow it, and it never follows them.
  */
 import React, { useMemo, useRef, useState } from 'react';
 import type { RecordedSession } from '../../lib/types.js';
@@ -40,15 +39,9 @@ export function SessionChooser({ anchor, sessions, chosen, onClose }: {
   }, [sessions, query, harness]);
 
   const store = useSessionStore.getState();
-  const all = () => { store.setActiveSession(null); onClose(); };
-  const header = () => { store.setKnowledgeSessions(null); onClose(); };
-  const apply = () => {
-    const ids = [...picked];
-    if (ids.length === 0) store.setActiveSession(null);
-    else if (ids.length === 1) store.setActiveSession(ids[0]);
-    else store.setKnowledgeSessions(ids);
-    onClose();
-  };
+  const all = () => { store.setKnowledgeSessions(null); onClose(); };
+  const header = () => { store.setKnowledgeSessions(activeSessionId ? [activeSessionId] : null); onClose(); };
+  const apply = () => { store.setKnowledgeSessions([...picked]); onClose(); };
   const toggle = (id: string) => setPicked((p) => {
     const next = new Set(p);
     if (next.has(id)) next.delete(id); else next.add(id);

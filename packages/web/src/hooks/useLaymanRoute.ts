@@ -41,13 +41,15 @@ function entityKey(route: LaymanRoute, opts: RouteOptions = {}): string {
     // A glove session and its time range are addressed entities (switching either
     // pushes, so Back returns to the previous range); the network tab and the
     // selected destination are view state (they replace).
+    // The Knowledge tab is one place whatever its scope: a range change replaces, and an old
+    // `/s/<id>?view=knowledge` shown as `/?view=knowledge` replaces too, or Back would land on it and push again.
     case 'dashboard': {
-      if (!opts.glove) return 'dashboard';
-      // Knowledge's range is its scope, which replaces (as on /s/<id>?view=knowledge); a network range pushes.
-      const range = opts.range && opts.view !== 'knowledge' ? `:range:${rangeKey(opts.range)}` : '';
+      if (!opts.glove || opts.view === 'knowledge') return 'dashboard';
+      // A network range pushes.
+      const range = opts.range ? `:range:${rangeKey(opts.range)}` : '';
       return `dashboard:glove:${opts.glove}${range}`;
     }
-    case 'session':   return `s:${route.sessionId}`;
+    case 'session':   return opts.view === 'knowledge' ? 'dashboard' : `s:${route.sessionId}`;
     case 'turn':      return `s:${route.sessionId}:t:${route.promptEventId}`;
     case 'event':     return `s:${route.sessionId}:e:${route.eventId}`;
     case 'highlight': return `h:${route.highlightId}`;
@@ -75,15 +77,13 @@ export function routeForState(state: SessionState): { route: LaymanRoute; opts: 
     return { route: { kind: 'dashboard' }, opts };
   }
 
-  // Knowledge: a kept question is its own address (its scope is in its record); otherwise the tab
-  // is addressed by its scope, the session (or the glove awaited) and the time range. The sessions
-  // chosen several at a time and the two switches are tab state, not the address.
+  // Knowledge: a kept question is its own address (its scope is in its record); otherwise the tab is
+  // addressed by its time range only. Its sessions and switches are tab state, not the address, and the
+  // header's session is not its scope, so it never names one.
   if (state.viewMode === 'knowledge') {
     if (state.knowledgeQueryId) return { route: { kind: 'knowledge', queryId: state.knowledgeQueryId }, opts: {} };
     const opts: RouteOptions = { view: 'knowledge' };
     if (state.knowledgeRange) opts.range = { ...state.knowledgeRange };
-    if (state.activeSessionId) return { route: { kind: 'session', sessionId: state.activeSessionId }, opts };
-    if (state.awaitingGlove) opts.glove = state.awaitingGlove;
     return { route: { kind: 'dashboard' }, opts };
   }
 

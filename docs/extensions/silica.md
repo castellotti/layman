@@ -334,11 +334,11 @@ offers Settings, rather than sending you elsewhere.
 
 It is one screen in three bands:
 
-- **The scope**, one row. *Sessions*: the session chosen in the header (all sessions when none is), or
-  several chosen here from a searchable list of recorded sessions with a harness filter. One session
-  chosen here is the header's choice too, so the other tabs follow; several apply to this tab only. A
-  glove session waiting for its first prompt has no turns yet, and the scope says so rather than falling
-  back to every session. *Time*: the network tabs' range picker. For one session that glove sandboxed it
+- **The scope**, one row. *Sessions*: **All sessions** unless you choose otherwise here, from a
+  searchable list of recorded sessions with a harness filter (or **This session**, the one chosen in the
+  header, as a shortcut). The choice is the tab's own: the header's session does not change it, and it
+  does not change the header or the other tabs, so what a question covers is always what this button
+  says. *Time*: the network tabs' range picker. For one session that glove sandboxed it
   offers that session's runs, bursts and agent sessions as well as the calendar; otherwise the calendar
   alone. *Also search*: **Messages** (what the agent wrote between tool calls) and **Tool names** (the
   names of the tools each turn used), both off by default. On the right: what the scope holds

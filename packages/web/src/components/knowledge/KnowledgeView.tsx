@@ -14,7 +14,7 @@ import type { RecordedSession } from '../../lib/types.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import { useKnowledgeStatus } from '../../hooks/useKnowledgeStatus.js';
 import { askQuestion, useKnowledgeActivity, useKnowledgeQuery, useKnowledgeScopeInfo } from '../../hooks/useKnowledge.js';
-import { isEmptyScope, scopeOf } from '../../lib/knowledge-scope.js';
+import { scopeOf } from '../../lib/knowledge-scope.js';
 import { silicaLine } from '../../lib/knowledge-format.js';
 import { sessionDisplayName } from '../../lib/session-state.js';
 import { useGloveToken } from '../network/NetworkForTurn.js';
@@ -73,7 +73,7 @@ function KnowledgePane() {
   }, [refresh]);
 
   const sel = useSessionStore(useShallow((s) => ({
-    activeSessionId: s.activeSessionId, awaitingGlove: s.awaitingGlove, knowledgeSessions: s.knowledgeSessions,
+    knowledgeSessions: s.knowledgeSessions,
     knowledgeRange: s.knowledgeRange, knowledgeInterim: s.knowledgeInterim, knowledgeTools: s.knowledgeTools,
   })));
   const queryId = useSessionStore((s) => s.knowledgeQueryId);
@@ -104,7 +104,7 @@ function KnowledgePane() {
   }, [ended, query?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const { info, error: infoError, stale } = useKnowledgeScopeInfo(ready, scope, bump + (status?.store.updatedAt ?? 0));
   // Activity needs no store: the questions are kept apart from it and the calls are Layman's records.
-  const { rows: activityRows, error: activityError } = useKnowledgeActivity(activity && !isEmptyScope(scope), scope, bump + activityBump);
+  const { rows: activityRows, error: activityError } = useKnowledgeActivity(activity, scope, bump + activityBump);
 
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
@@ -113,10 +113,9 @@ function KnowledgePane() {
   const blocked = status === null ? (statusError ? 'The store’s state could not be read' : 'Reading the store’s state…')
     : !ready ? 'Generate the store first'
     : silica && !silica.ok ? 'Silica is not reachable: start it, then ask'
-      : isEmptyScope(scope) ? (sel.awaitingGlove ? 'This glove session has no prompt yet' : 'Choose a session to ask about')
-        : !stale && info?.tooWide ? 'Narrow the time range or choose fewer sessions'
-          : !stale && info && info.turns === 0 ? 'No turns in this scope: widen it'
-            : null;
+      : !stale && info?.tooWide ? 'Narrow the time range or choose fewer sessions'
+        : !stale && info && info.turns === 0 ? 'No turns in this scope: widen it'
+          : null;
   const ask = async () => {
     const q = question.trim();
     if (!q || blocked || asking) return;
@@ -160,7 +159,6 @@ function KnowledgePane() {
 
   const content = (() => {
     if (activity) {
-      if (isEmptyScope(scope)) return <Centered>{sel.awaitingGlove ? 'This glove session has no prompt yet.' : 'Choose a session.'}</Centered>;
       return <ActivityPane rows={activityRows} error={activityError} name={name} onRefresh={() => setActivityBump((n) => n + 1)} />;
     }
     if (status === null) return <Centered>{statusError ? `The store’s state could not be read: ${statusError}` : 'Reading the store’s state…'}</Centered>;
