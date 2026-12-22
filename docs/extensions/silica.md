@@ -348,12 +348,17 @@ It is one screen in three bands:
   (`214 turns in 12 sessions`), whether the store is in step with the records (`3 sessions behind` is a
   button to Settings; a question brings the sessions it asks about up to date first), whether Silica
   answers, and a button that asks it again.
-- **The question**: one field, Enter asks. It is disabled, with the reason as its placeholder, while
+- **The question**: one field, Enter asks, and beside it in muted text what it will cover (`Asking: All
+  sessions · all time · with messages`), updated as the scope changes. It is disabled, with the reason as its placeholder, while
   the store's state is being read, there is no store, Silica does not answer, or the scope holds no turn. **History** lists the kept
   questions, newest first (the question, when, the scope in words, how it ended), each with Delete, and
   **Delete all** asks first. ↑/↓ move in the list.
 - **The answer and its checks**, side by side (stacked when the tab is narrower than 900 px). The answer
-  is the model's, in Markdown, under the question and its scope; each `[n]` is a button that lights its
+  is the model's, in Markdown, under the question and its scope, in the format the question asks for (a
+  list, a table, steps) also when the records answer only part of it: that part is answered, then what
+  the records do not cover is said. Under an answer asked of some sessions, **Ask again across all
+  sessions** asks the same question, with the same time range and switches, of every session (a new kept
+  question); each `[n]` is a button that lights its
   source when pointed at and opens it when pressed. Below it, the model, the tokens and the time. Copy
   takes the question, the answer and the cited sources' names (as listed, with the session's name for a
   session's fact) and addresses; the speaker reads the
@@ -395,7 +400,7 @@ Print (Export to PDF) gives the question, the answer and every source opened in 
 
 ## Activity: who used Silica
 
-**Ask | Activity**, at the left of the question's row, switches the tab to a list of every Silica action
+**Query | Activity**, at the left of the question's row, switches the tab to a list of every Silica action
 Layman knows of in the scope (the same sessions and time range), newest first:
 
 ![Activity: the tab's own questions and the sessions' own Silica calls](../images/knowledge-activity.png)

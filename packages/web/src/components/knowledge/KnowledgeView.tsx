@@ -14,7 +14,7 @@ import type { RecordedSession } from '../../lib/types.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import { useKnowledgeStatus } from '../../hooks/useKnowledgeStatus.js';
 import { askQuestion, useKnowledgeActivity, useKnowledgeQuery, useKnowledgeScopeInfo } from '../../hooks/useKnowledge.js';
-import { scopeOf } from '../../lib/knowledge-scope.js';
+import { scopeOf, scopeWords } from '../../lib/knowledge-scope.js';
 import { silicaLine } from '../../lib/knowledge-format.js';
 import { sessionDisplayName } from '../../lib/session-state.js';
 import { useGloveToken } from '../network/NetworkForTurn.js';
@@ -218,7 +218,8 @@ function KnowledgePane() {
       <form data-print-hide="" onSubmit={(e) => { e.preventDefault(); void ask(); }} style={{
         display: 'flex', alignItems: 'center', gap: sp(8), padding: sp('8px 16px'), flexShrink: 0, borderBottom: 'var(--stroke) solid var(--border)',
       }}>
-        <SegmentedControl options={[{ value: 'ask', label: 'Ask' }, { value: 'activity', label: 'Activity' }]}
+        {/* "Query", not "Ask": the row's submit button is Ask, and two buttons of one name read as one. */}
+        <SegmentedControl options={[{ value: 'ask', label: 'Query' }, { value: 'activity', label: 'Activity' }]}
           value={activity ? 'activity' : 'ask'} onChange={(v) => useSessionStore.getState().setKnowledgeActivity(v === 'activity')} />
         <input type="text" aria-label="Question" value={question} onChange={(e) => setQuestion(e.target.value)}
           disabled={blocked !== null} placeholder={blocked ?? 'Ask about these sessions…'}
@@ -226,6 +227,15 @@ function KnowledgePane() {
             flex: 1, minWidth: 0, height: 30, padding: sp('0 10px'), fontSize: 13, fontFamily: 'var(--font-ui)', color: 'var(--text)',
             background: 'var(--bg-card)', border: 'var(--stroke) solid var(--border-strong)', borderRadius: rad(6), outline: 'none',
           }} />
+        {/* What a question will cover, before it is asked: the scope is the tab's own and easy to forget. */}
+        {!activity && (
+          <span title={`Asking: ${scopeWords(scope, name)}`} style={{
+            flexShrink: 1, minWidth: 0, maxWidth: '38%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            fontSize: 11.5, color: 'var(--text-muted)',
+          }}>
+            Asking: {scopeWords(scope, name)}
+          </span>
+        )}
         <button type="submit" disabled={blocked !== null || asking || !question.trim()} style={{ ...buttonStyle('primary'), opacity: blocked || !question.trim() ? 0.5 : 1 }}>Ask</button>
         <button type="button" data-popover-button="" aria-haspopup="dialog" aria-expanded={historyAt !== null} disabled={!ready}
           onClick={(e) => setHistoryAt(historyAt ? null : e.currentTarget.getBoundingClientRect())} style={buttonStyle('plain')}>History</button>

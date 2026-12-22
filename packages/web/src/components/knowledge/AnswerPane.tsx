@@ -2,13 +2,14 @@
  * The answer: the question, the answer as markdown with each `[n]` a button to its source, and one
  * line of model, tokens and time; or, while it runs, fails or has no model, what that means.
  */
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { KnowledgeQuery } from '../../lib/knowledge-types.js';
 import type { KnowledgeStatus } from '../../lib/knowledge-format.js';
 import { answerLine } from '../../lib/knowledge-format.js';
 import { answerCopyText, citeOf, linkCitations } from '../../lib/knowledge-cite.js';
 import { scopeWords } from '../../lib/knowledge-scope.js';
+import { askQuestion } from '../../hooks/useKnowledge.js';
 import { MARKDOWN_PROSE, REMARK_PLUGINS } from '../../lib/markdown.js';
 import { instanceUrlOf, useSessionStore } from '../../stores/sessionStore.js';
 import { asButton, CopyButton, CopyLinkButton } from '../primitives/index.js';
@@ -61,6 +62,18 @@ export function AnswerPane({ query, status, name, onHoverFact, onOpenFact }: {
   const nothing = !running && !failed && query.facts.length === 0;
   const unreachable = failed && status !== null && !status.silica.reachable;
   const openModels = () => useSessionStore.getState().openSettings('model');
+  // The same question over every session, as a new kept question with the same range and switches.
+  const [again, setAgain] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  const askAll = async () => {
+    setAgain({ busy: true, error: null });
+    try {
+      const id = await askQuestion(query.question, { ...query.scope, sessions: null });
+      setAgain({ busy: false, error: null });
+      useSessionStore.getState().showKnowledgeQuery(id);
+    } catch (e) {
+      setAgain({ busy: false, error: (e as Error).message });
+    }
+  };
 
   return (
     <section aria-label="Answer" style={{ display: 'flex', flexDirection: 'column', gap: sp(6), minWidth: 0 }}>
@@ -110,6 +123,15 @@ export function AnswerPane({ query, status, name, onHoverFact, onOpenFact }: {
           </div>
           <div style={{ fontSize: 11, color: 'var(--text-faint)', fontFamily: 'var(--font-mono)' }}>{answerLine(query)}</div>
         </>
+      )}
+      {!running && query.scope.sessions !== null && (
+        <div data-print-hide="" style={{ fontSize: 12, marginTop: sp(4), display: 'flex', alignItems: 'center', gap: sp(8), flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => void askAll()} disabled={again.busy} style={{ ...linkButton, opacity: again.busy ? 0.5 : 1 }}
+            title="Ask the same question of every session, with the same time range and Also search">
+            Ask again across all sessions
+          </button>
+          {again.error && <span role="alert" style={{ color: 'var(--warn)' }}>{again.error}</span>}
+        </div>
       )}
     </section>
   );
