@@ -198,7 +198,8 @@ function KnowledgePane() {
         flex: 1, minHeight: 0, display: 'flex', flexDirection: stacked ? 'column' : 'row', overflow: stacked ? 'auto' : 'hidden',
       }}>
         <div style={{ flex: stacked ? 'none' : '3 1 0', minWidth: 0, overflowY: stacked ? 'visible' : 'auto', padding: sp('16px 20px') }}>
-          <AnswerPane query={query} status={status} name={name} onHoverFact={setLit} onOpenFact={openFact} />
+          {/* Keyed by the question: its own state (Ask again's progress and error) must not follow to another. */}
+          <AnswerPane key={query.id} query={query} status={status} name={name} blocked={blocked} onHoverFact={setLit} onOpenFact={openFact} />
         </div>
         <div style={{
           flex: stacked ? 'none' : '2 1 0', minWidth: 0, overflowY: stacked ? 'visible' : 'auto', padding: sp('16px 20px'),
@@ -224,7 +225,8 @@ function KnowledgePane() {
         <input type="text" aria-label="Question" value={question} onChange={(e) => setQuestion(e.target.value)}
           disabled={blocked !== null} placeholder={blocked ?? 'Ask about these sessions…'}
           style={{
-            flex: 1, minWidth: 0, height: 30, padding: sp('0 10px'), fontSize: 13, fontFamily: 'var(--font-ui)', color: 'var(--text)',
+            // A floor, or the scope line beside it takes the whole row on a narrow tab and the field vanishes.
+            flex: 1, minWidth: 160, height: 30, padding: sp('0 10px'), fontSize: 13, fontFamily: 'var(--font-ui)', color: 'var(--text)',
             background: 'var(--bg-card)', border: 'var(--stroke) solid var(--border-strong)', borderRadius: rad(6), outline: 'none',
           }} />
         {/* What a question will cover, before it is asked: the scope is the tab's own and easy to forget. */}

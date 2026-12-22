@@ -39,10 +39,12 @@ function Cite({ n, onHover, onOpen }: { n: number; onHover: (n: number | null) =
   );
 }
 
-export function AnswerPane({ query, status, name, onHoverFact, onOpenFact }: {
+export function AnswerPane({ query, status, name, blocked, onHoverFact, onOpenFact }: {
   query: KnowledgeQuery;
   status: KnowledgeStatus | null;
   name: (id: string) => string;
+  /** Why no question can be asked now (no store, Silica unreachable…), as the question field says; null when one can. */
+  blocked: string | null;
   onHoverFact: (n: number | null) => void;
   onOpenFact: (n: number) => void;
 }) {
@@ -126,8 +128,9 @@ export function AnswerPane({ query, status, name, onHoverFact, onOpenFact }: {
       )}
       {!running && query.scope.sessions !== null && (
         <div data-print-hide="" style={{ fontSize: 12, marginTop: sp(4), display: 'flex', alignItems: 'center', gap: sp(8), flexWrap: 'wrap' }}>
-          <button type="button" onClick={() => void askAll()} disabled={again.busy} style={{ ...linkButton, opacity: again.busy ? 0.5 : 1 }}
-            title="Ask the same question of every session, with the same time range and Also search">
+          <button type="button" onClick={() => void askAll()} disabled={again.busy || blocked !== null}
+            style={{ ...linkButton, opacity: again.busy || blocked ? 0.5 : 1, cursor: blocked ? 'not-allowed' : 'pointer' }}
+            title={blocked ?? 'Ask the same question of every session, with the same time range and Also search'}>
             Ask again across all sessions
           </button>
           {again.error && <span role="alert" style={{ color: 'var(--warn)' }}>{again.error}</span>}

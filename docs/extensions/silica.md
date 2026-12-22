@@ -356,8 +356,8 @@ It is one screen in three bands:
 - **The answer and its checks**, side by side (stacked when the tab is narrower than 900 px). The answer
   is the model's, in Markdown, under the question and its scope, in the format the question asks for (a
   list, a table, steps) also when the records answer only part of it: that part is answered, then what
-  the records do not cover is said. Under an answer asked of some sessions, **Ask again across all
-  sessions** asks the same question, with the same time range and switches, of every session (a new kept
+  the records do not cover is said. Under a question asked of some sessions (answered or not), **Ask again
+  across all sessions** asks the same question, with the same time range and switches, of every session (a new kept
   question); each `[n]` is a button that lights its
   source when pointed at and opens it when pressed. Below it, the model, the tokens and the time. Copy
   takes the question, the answer and the cited sources' names (as listed, with the session's name for a
