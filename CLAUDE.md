@@ -234,7 +234,7 @@ store for unrecorded sessions, and memoizes per session until a new event arrive
   &from=<iso>&to=<iso|now>           …and their time range (pushes: Back returns to the previous one)
 ?view=matrix|matrix2d|matrix3d       Styx (Matrix views; matrix is the Godot frame), session views: /s/<id>?view=matrix2d
 ?view=gibson|gibson2d|gibson3d       Styx (Gibson views), session views too: /s/<id>?view=gibson2d
-?view=knowledge                      Knowledge (Silica), all sessions; a session view: /s/<id>?view=knowledge
+?view=knowledge                      Knowledge (Silica); not a session view (an old /s/<id>?view=knowledge is that session as its scope)
   &from=<iso>&to=<iso|now>           …and its own time range (replaces: a scope change is not a history step)
 /?view=<session view>&glove=<token>  a session view on a glove session with no prompt yet (no Layman session to name)
 ```
@@ -620,6 +620,7 @@ packages/server/src/events/extension.ts       extensionOf: which extension a too
 packages/web/src/lib/knowledge-types.ts        the scope, facts, steps and kept question (mirror of the server's)
 packages/web/src/lib/knowledge-format.ts       the status types (mirror), harness labels, the state line; KNOWLEDGE_LEGEND, verdictState, stepRows
 packages/web/src/lib/knowledge-scope.ts        pure: scopeOf (the store's selection → the scope sent), the scope and a range in words
+packages/web/src/lib/knowledge-chooser.ts      pure: the Sessions chooser's rows shown, Select all, and what Use these applies
 packages/web/src/lib/knowledge-cite.ts         pure: an answer's [n] → links to its sources (never inside code), a fact's address, Copy's text
 packages/web/src/lib/knowledge-activity.ts     pure: an Activity row in words (actor, action, what, result)
 packages/web/src/hooks/useKnowledgeStatus.ts   the status, refetched when an operation ends; the frames' own small store
@@ -633,18 +634,24 @@ The **Knowledge tab** (`ViewMode` `'knowledge'`, `K`, listed last while `silica.
 `knowledgeTabVisible`; user doc `docs/extensions/silica.md` → "The Knowledge tab"). Rules:
 
 - **The selection lives in `sessionStore`, the questions in `knowledgeStore`.** The question shown
-  (`knowledgeQueryId`), several chosen sessions (`knowledgeSessions`), the tab's range
+  (`knowledgeQueryId`), the sessions chosen (`knowledgeSessions`, null for all), the tab's range
   (`knowledgeRange`, never `netRange`, or a range chosen here would move the network tabs) and the two
-  switches are store state, so leaving the tab keeps them and the address can name them. Questions take a
+  switches are store state, so leaving the tab keeps them; the address names only the question or the range. Questions take a
   frame per step, so they have their own store (as `netStore`), and `isNewer` keeps a frame that arrives
   late from replacing a later state (ended beats running, then finished steps).
-- **The scope follows the header** (`scopeOf`): `activeSessionId` (or all), unless several were chosen
-  in the tab; one chosen there goes through `setActiveSession` (and a glove through `pickGlove`), both of
-  which let go of the several. An awaited glove is an empty scope, never all sessions. Here null means
-  **all**, not "newest live": `/?view=knowledge` clears `activeSessionId` on arrival, and while the tab is
-  shown `setSessions` neither auto-selects a lone session nor follows `switchToNewestSession`, and
-  `setViewMode` does not take the network tabs' glove. The several sessions and the switches are never in
-  the address, and a kept question's scope is in its record. A scope's `to` is **exclusive** on the
+- **The tab owns its scope** (`scopeOf` reads `knowledgeSessions` and nothing else: null is all
+  sessions, the default). It used to follow the header's session, so a question was asked of one
+  session (often the newest live one, chosen by a default) while the Sessions button said nothing about
+  it and the person believed they were asking all of them. So Knowledge is **not a session view**
+  (`SESSION_VIEW_MODES`): `setActiveSession` and `pickGlove` leave `knowledgeSessions` alone, the
+  chooser never calls them, the header may auto-select while the tab is shown, and the address never
+  names the header's session. The tab is addressed `/?view=knowledge` (plus its range); an old
+  `/s/<id>?view=knowledge` arrives as `knowledgeSessions: [id]` (resolved first, so a prefix works and a bad
+  id says so) and is replaced, not pushed, by the tab's address (`entityKey`); an old `?glove=` on the tab
+  becomes that glove's Layman session when it has one. The chooser applies only rows **ticked and shown**
+  (`applied`, `lib/knowledge-chooser.ts`): a ticked row hidden by the search used to be asked about unseen.
+  Every recorded session ticked is sent as null, never as ids (Silica limits `within` to 2,000 prefixes). The sessions and the switches are never in the address (arriving at
+  `/?view=knowledge`, Back included, keeps them), and a kept question's scope is in its record. A scope's `to` is **exclusive** on the
   server (`inRange`, `prepare.ts`): the Calendar ends a day at the next midnight.
 - **Print**: the scope bar is not printed (the answer states its scope in words); the panes are
   `data-print-stream`, so the print rules un-clip them; a citation and a source's heading are content,
@@ -1019,7 +1026,7 @@ Four rules that must not be relaxed casually:
   default, `--density: 1`; Comfortable is 1.3) and Classic's 6px corners (`--radius-scale` is the
   theme's radius over 6). Not yet covered: px values in component `.css` files, SVG geometry.
 
-- **One session across the tabs** (`lib/session-selection.ts`, pure). The session views (Logs, Activity, Matrix, Gibson) show `activeSessionId`; the network tabs show `netToken`. They are kept as one choice: the header's `setActiveSession` also sets `netToken` for a gloved session, and the Network picker goes through `pickGlove`, which sets `activeSessionId` to that glove's newest Layman session (never `setNetToken`, which is only for filling in the default and must not move the other tabs), and a network `?glove=` link chooses the same way (`gloveChoice`); a glove the Network tabs filled in or kept from an earlier visit never replaces a session chosen on purpose, but with nothing chosen ("All sessions", which would show the newest live session) leaving the network tabs for a session view takes their glove (`setViewMode`), or the tabs disagree about what the user was just looking at. A glove session with no prompt yet has no Layman session (pi writes its transcript at the first prompt), so it is chosen as `awaitingGlove` (only with `activeSessionId` null), listed in the header's picker, addressed `?glove=` on a session view, and turned into its session by `setSessions` when one appears (`switchToNewestSession` does not overrule it). Only a live glove can be awaited (`selectGlove` takes its liveness): an ended or history-only glove with no listed session had its prompts, so choosing it leaves the selection alone, and an awaited glove that glove stops listing as live is dropped (a `useNetStore` subscription). While a glove is awaited, nothing that reads `activeSessionId === null` as "all sessions" may show other sessions' data (events, metrics, the prompt box, speech). A view picks its session with `viewTarget`, never `pickSession` alone, or the newest-live fallback overrules an awaited glove. The Styx feed takes the glove id as `session=` for it.
+- **One session across the tabs** (`lib/session-selection.ts`, pure). The session views (Logs, Activity, Matrix, Gibson; not Knowledge, which owns its scope) show `activeSessionId`; the network tabs show `netToken`. They are kept as one choice: the header's `setActiveSession` also sets `netToken` for a gloved session, and the Network picker goes through `pickGlove`, which sets `activeSessionId` to that glove's newest Layman session (never `setNetToken`, which is only for filling in the default and must not move the other tabs), and a network `?glove=` link chooses the same way (`gloveChoice`); a glove the Network tabs filled in or kept from an earlier visit never replaces a session chosen on purpose, but with nothing chosen ("All sessions", which would show the newest live session) leaving the network tabs for a session view takes their glove (`setViewMode`), or the tabs disagree about what the user was just looking at. A glove session with no prompt yet has no Layman session (pi writes its transcript at the first prompt), so it is chosen as `awaitingGlove` (only with `activeSessionId` null), listed in the header's picker, addressed `?glove=` on a session view, and turned into its session by `setSessions` when one appears (`switchToNewestSession` does not overrule it). Only a live glove can be awaited (`selectGlove` takes its liveness): an ended or history-only glove with no listed session had its prompts, so choosing it leaves the selection alone, and an awaited glove that glove stops listing as live is dropped (a `useNetStore` subscription). While a glove is awaited, nothing that reads `activeSessionId === null` as "all sessions" may show other sessions' data (events, metrics, the prompt box, speech). A view picks its session with `viewTarget`, never `pickSession` alone, or the newest-live fallback overrules an awaited glove. The Styx feed takes the glove id as `session=` for it.
 
 - **One tab order, one arrow-key rule.** `headerTabs()` (`lib/header-tabs.ts`, pure) is the only list of header tabs (the core tabs together, Dashboard to Prompts, then each extension's group; a new extension's tabs go after the core ones, never between them): the Header renders it and ←/→ walk it (`currentTabIndex`, `neighbourTab`), so they cannot disagree. `arrowKeysFree()` (`lib/arrow-keys.ts`) is the only rule for when a global arrow handler may act (not while typing, not with a modifier, not in a dialog, not inside `[data-own-arrows]` or an ARIA widget role); a component that uses arrows while it has focus marks itself `data-own-arrows`. Logs moved from ←/→ to ↑/↓ for this reason. Per-tab visibility (`styx.matrix`, `styx.gibson`, `styx.tabs.*`, `glove.network.tabs.*`, deep-merged in `loadConfig` **and** `updateConfig`) is decided only in `lib/tab-visibility.ts` and applied in `headerTabs()`, so the strip, ←/→ and the letter shortcuts agree; a hidden tab is unlisted, never unreachable: its deep link renders a "hidden" message, never a redirect.
 

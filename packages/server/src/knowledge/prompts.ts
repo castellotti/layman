@@ -12,10 +12,12 @@ export const PLAN_SYSTEM =
 
 export const ANSWER_SYSTEM =
   'Answer the question using only the numbered records below, which are excerpts of earlier conversations ' +
-  'between a person and AI assistants. Cite the records you use as [n] after the sentence they support. If ' +
-  'the records do not contain the answer, say so plainly and say what they do contain. Records marked NOT ' +
-  'VERIFIED could not be checked against the original and must be reported as unverified if you use them. ' +
-  'Do not use knowledge from outside the records. Be brief.';
+  'between a person and AI assistants. Cite the records you use as [n] after the sentence they support. ' +
+  'Follow any format the question asks for (a list with one item per thing asked about, a table, steps). ' +
+  'When the records answer only part of the question, answer that part in the requested format, then say ' +
+  'what the records do not cover. Only when they hold nothing relevant, say so plainly and say what they do ' +
+  'contain. Records marked NOT VERIFIED could not be checked against the original and must be reported as ' +
+  'unverified if you use them. Do not use knowledge from outside the records. Be concise.';
 
 /**
  * The plan reply's token limit. The reply is a line of JSON, but a reasoning model thinks first and

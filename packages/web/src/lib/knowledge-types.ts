@@ -88,7 +88,7 @@ export interface KnowledgeScopeInfo {
 }
 
 /**
- * `GET /api/knowledge/activity` (mirror of `packages/server/src/knowledge/activity.ts`): every Silica
+ * `POST /api/knowledge/activity` (or `GET`; mirror of `packages/server/src/knowledge/activity.ts`): every Silica
  * action Layman knows of, newest first. A question the Knowledge tab asked (actor Layman)…
  */
 export interface ActivityQuestion {

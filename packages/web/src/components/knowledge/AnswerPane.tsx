@@ -9,6 +9,7 @@ import type { KnowledgeStatus } from '../../lib/knowledge-format.js';
 import { answerLine } from '../../lib/knowledge-format.js';
 import { answerCopyText, citeOf, linkCitations } from '../../lib/knowledge-cite.js';
 import { scopeWords } from '../../lib/knowledge-scope.js';
+import { useAsk } from '../../hooks/useKnowledge.js';
 import { MARKDOWN_PROSE, REMARK_PLUGINS } from '../../lib/markdown.js';
 import { instanceUrlOf, useSessionStore } from '../../stores/sessionStore.js';
 import { asButton, CopyButton, CopyLinkButton } from '../primitives/index.js';
@@ -38,10 +39,12 @@ function Cite({ n, onHover, onOpen }: { n: number; onHover: (n: number | null) =
   );
 }
 
-export function AnswerPane({ query, status, name, onHoverFact, onOpenFact }: {
+export function AnswerPane({ query, status, name, blocked, onHoverFact, onOpenFact }: {
   query: KnowledgeQuery;
   status: KnowledgeStatus | null;
   name: (id: string) => string;
+  /** Why no question can be asked now (no store, Silica unreachable…), as the question field says; null when one can. */
+  blocked: string | null;
   onHoverFact: (n: number | null) => void;
   onOpenFact: (n: number) => void;
 }) {
@@ -61,6 +64,8 @@ export function AnswerPane({ query, status, name, onHoverFact, onOpenFact }: {
   const nothing = !running && !failed && query.facts.length === 0;
   const unreachable = failed && status !== null && !status.silica.reachable;
   const openModels = () => useSessionStore.getState().openSettings('model');
+  // The same question over every session, as a new kept question with the same range and switches.
+  const again = useAsk();
 
   return (
     <section aria-label="Answer" style={{ display: 'flex', flexDirection: 'column', gap: sp(6), minWidth: 0 }}>
@@ -110,6 +115,16 @@ export function AnswerPane({ query, status, name, onHoverFact, onOpenFact }: {
           </div>
           <div style={{ fontSize: 11, color: 'var(--text-faint)', fontFamily: 'var(--font-mono)' }}>{answerLine(query)}</div>
         </>
+      )}
+      {!running && query.scope.sessions !== null && (
+        <div data-print-hide="" style={{ fontSize: 12, marginTop: sp(4), display: 'flex', alignItems: 'center', gap: sp(8), flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => void again.ask(query.question, { ...query.scope, sessions: null })} disabled={again.asking || blocked !== null}
+            style={{ ...linkButton, opacity: again.asking || blocked ? 0.5 : 1, cursor: blocked ? 'not-allowed' : 'pointer' }}
+            title={blocked ?? 'Ask the same question of every session, with the same time range and Also search'}>
+            Ask again across all sessions
+          </button>
+          {again.error && <span role="alert" style={{ color: 'var(--warn)' }}>{again.error}</span>}
+        </div>
       )}
     </section>
   );

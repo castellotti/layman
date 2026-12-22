@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import type { RecordedSession } from './types.js';
+import { applied, chooserRows, hiddenTicked, selectAll, shownSessions, usedIds } from './knowledge-chooser.js';
+
+const row = (id: string, agentType = 'claude-code', cwd = `/home/u/infra/${id}`, sessionName?: string): RecordedSession =>
+  ({ sessionId: id, agentType, cwd, sessionName, startedAt: 0, lastSeen: 0 });
+const ALL = [row('alpha'), row('beta', 'pi'), row('gamma', 'codex', '/home/u/garden', 'Garden notes')];
+const none = { query: '', harness: null };
+
+describe('shownSessions', () => {
+  it('filters by harness and by a case-blind search of name, folder and id', () => {
+    expect(shownSessions(ALL, none)).toHaveLength(3);
+    expect(shownSessions(ALL, { query: '', harness: 'pi' }).map((s) => s.sessionId)).toEqual(['beta']);
+    expect(shownSessions(ALL, { query: 'GARDEN', harness: null }).map((s) => s.sessionId)).toEqual(['gamma']);
+    expect(shownSessions(ALL, { query: ' infra ', harness: null }).map((s) => s.sessionId)).toEqual(['alpha', 'beta']);
+    expect(shownSessions(ALL, { query: 'infra', harness: 'codex' })).toEqual([]);
+  });
+});
+
+describe('applied', () => {
+  it('none ticked and shown: none (the button is disabled)', () => {
+    expect(applied(new Set(), ALL, 3)).toBe('none');
+    // Ticked but hidden by the search: still none.
+    expect(applied(new Set(['alpha']), shownSessions(ALL, { query: 'garden', harness: null }), 3)).toBe('none');
+  });
+  it('one, or several: the ticked rows that are shown', () => {
+    expect(applied(new Set(['beta']), ALL, 3)).toEqual(['beta']);
+    expect(applied(new Set(['alpha', 'gamma']), ALL, 3)).toEqual(['alpha', 'gamma']);
+  });
+  it('a ticked row the search hides is not used, and is counted as hidden', () => {
+    const shown = shownSessions(ALL, { query: 'infra', harness: null });
+    const ticked = new Set(['alpha', 'gamma']);
+    expect(applied(ticked, shown, 3)).toEqual(['alpha']);
+    expect(hiddenTicked(ticked, shown, ALL)).toBe(1);
+    expect(hiddenTicked(ticked, ALL, ALL)).toBe(0);
+    // An id that is no row at all is not "hidden by the search".
+    expect(hiddenTicked(new Set(['nowhere']), ALL, ALL)).toBe(0);
+  });
+  it('every recorded session ticked and shown is all sessions, never the list', () => {
+    expect(applied(new Set(['alpha', 'beta', 'gamma']), ALL, 3)).toBeNull();
+    // All shown ticked, but a filter hides one: the list.
+    const shown = shownSessions(ALL, { query: 'infra', harness: null });
+    expect(applied(new Set(['alpha', 'beta', 'gamma']), shown, 3)).toEqual(['alpha', 'beta']);
+  });
+});
+
+describe('chooserRows', () => {
+  it('adds a chosen session the recorded list does not hold, from the live list, first', () => {
+    const live = [{ sessionId: 'live-1', cwd: '/home/u/infra/delta', agentType: 'pi', lastSeen: 9, sessionName: 'Delta' }];
+    const { rows, unrecorded } = chooserRows(ALL, ['beta', 'live-1', 'gone'], live);
+    expect(rows.map((s) => s.sessionId)).toEqual(['live-1', 'gone', 'alpha', 'beta', 'gamma']);
+    expect([...unrecorded]).toEqual(['live-1', 'gone']);
+    expect(rows[0]).toMatchObject({ agentType: 'pi', sessionName: 'Delta' });
+    // It is shown, so it is used and never counted as hidden.
+    const ticked = new Set(['beta', 'live-1']);
+    expect(applied(ticked, rows, rows.length)).toEqual(['live-1', 'beta']);
+    expect(hiddenTicked(ticked, rows, rows)).toBe(0);
+    expect(chooserRows(ALL, null, live).rows).toHaveLength(3);
+  });
+});
+
+describe('selectAll', () => {
+  it('ticks every shown row, past the rows drawn, and keeps what was ticked', () => {
+    const many = Array.from({ length: 450 }, (_, i) => row(`s${i}`, i % 2 ? 'pi' : 'codex'));
+    const shown = shownSessions(many, { query: '', harness: 'pi' });
+    const ticked = selectAll(new Set(['s0']), shown);
+    expect(ticked.size).toBe(226);
+    expect(usedIds(ticked, shown)).toHaveLength(225);
+    expect(ticked.has('s449')).toBe(true);
+    expect(applied(selectAll(new Set(), many), many, 450)).toBeNull();
+  });
+});

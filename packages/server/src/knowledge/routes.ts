@@ -301,18 +301,28 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     return { deleted: 1 };
   });
 
+  const activity = (reply: FastifyReply, body: unknown, rawLimit: unknown) => {
+    const scope = parseScope(body);
+    if (typeof scope === 'string') return reply.code(400).send({ error: scope });
+    const limit = Math.min(Math.max(Number.parseInt(String(rawLimit ?? ''), 10) || ACTIVITY_LIMIT, 1), MAX_ACTIVITY_LIMIT);
+    return { rows: deps.activity.read(scope, limit) };
+  };
   // `sessions` is a comma-separated list (absent: all), `from`/`to` ms (`to` exclusive).
   fastify.get<{ Querystring: { sessions?: string; from?: string; to?: string; limit?: string } }>('/api/knowledge/activity', async (request, reply) => {
     if (!deps.enabled()) return off(reply);
     const q = request.query;
-    const scope = parseScope({
+    return activity(reply, {
       sessions: q.sessions === undefined ? null : q.sessions.split(',').filter(Boolean),
       from: q.from === undefined ? null : Number(q.from),
       to: q.to === undefined ? null : Number(q.to),
-    });
-    if (typeof scope === 'string') return reply.code(400).send({ error: scope });
-    const limit = Math.min(Math.max(Number.parseInt(q.limit ?? '', 10) || ACTIVITY_LIMIT, 1), MAX_ACTIVITY_LIMIT);
-    return { rows: deps.activity.read(scope, limit) };
+    }, q.limit);
+  });
+  // The same with the scope in the body, as `/api/knowledge/scope` takes it: what the tab uses, because a
+  // list of hundreds of session ids in a query string passes Node's 16 KB header limit (431).
+  fastify.post<{ Body: unknown }>('/api/knowledge/activity', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    // parseScope refuses a body that is not an object.
+    return activity(reply, request.body, (request.body as { limit?: unknown } | null)?.limit);
   });
 
   fastify.delete('/api/knowledge/queries', async (_request, reply) => {

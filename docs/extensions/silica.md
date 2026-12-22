@@ -334,23 +334,31 @@ offers Settings, rather than sending you elsewhere.
 
 It is one screen in three bands:
 
-- **The scope**, one row. *Sessions*: the session chosen in the header (all sessions when none is), or
-  several chosen here from a searchable list of recorded sessions with a harness filter. One session
-  chosen here is the header's choice too, so the other tabs follow; several apply to this tab only. A
-  glove session waiting for its first prompt has no turns yet, and the scope says so rather than falling
-  back to every session. *Time*: the network tabs' range picker. For one session that glove sandboxed it
+- **The scope**, one row. *Sessions*: **All sessions** unless you choose otherwise here (or **This
+  session**, the one chosen in the header, as a shortcut). The choice is the tab's own: the header's
+  session does not change it, and it does not change the header or the other tabs, so what a question
+  covers is always what this button says. The chooser lists the recorded sessions with a search and a
+  row of harness filters, the scope's own sessions ticked. **Select all** ticks every session the search
+  and filter show (also those past the 200 drawn), **Clear** unticks all, and **Use these** uses only
+  the sessions that are ticked **and shown**: a ticked session the search hides is not used, and the
+  footer says how many are hidden that way. Ticking every recorded session is All sessions. *Time*: the network tabs' range picker. For one session that glove sandboxed it
   offers that session's runs, bursts and agent sessions as well as the calendar; otherwise the calendar
   alone. *Also search*: **Messages** (what the agent wrote between tool calls) and **Tool names** (the
   names of the tools each turn used), both off by default. On the right: what the scope holds
   (`214 turns in 12 sessions`), whether the store is in step with the records (`3 sessions behind` is a
   button to Settings; a question brings the sessions it asks about up to date first), whether Silica
   answers, and a button that asks it again.
-- **The question**: one field, Enter asks. It is disabled, with the reason as its placeholder, while
+- **The question**: one field, Enter asks, and beside it in muted text what it will cover (`Asking: All
+  sessions · all time · with messages`), updated as the scope changes. It is disabled, with the reason as its placeholder, while
   the store's state is being read, there is no store, Silica does not answer, or the scope holds no turn. **History** lists the kept
   questions, newest first (the question, when, the scope in words, how it ended), each with Delete, and
   **Delete all** asks first. ↑/↓ move in the list.
 - **The answer and its checks**, side by side (stacked when the tab is narrower than 900 px). The answer
-  is the model's, in Markdown, under the question and its scope; each `[n]` is a button that lights its
+  is the model's, in Markdown, under the question and its scope, in the format the question asks for (a
+  list, a table, steps) also when the records answer only part of it: that part is answered, then what
+  the records do not cover is said. Under a question asked of some sessions (answered or not), **Ask again
+  across all sessions** asks the same question, with the same time range and switches, of every session (a new kept
+  question); each `[n]` is a button that lights its
   source when pointed at and opens it when pressed. Below it, the model, the tokens and the time. Copy
   takes the question, the answer and the cited sources' names (as listed, with the session's name for a
   session's fact) and addresses; the speaker reads the
@@ -379,20 +387,20 @@ Addresses:
 
 | Address | Opens |
 |---|---|
-| `/?view=knowledge` | The tab, all sessions |
-| `/s/<session id>?view=knowledge` | The tab on one session |
+| `/?view=knowledge` | The tab, on the sessions last chosen in it (all sessions in a new window) |
+| `/s/<session id>?view=knowledge` | Older links: the tab on that one session (the address then reads `/?view=knowledge`) |
 | `…&from=<iso>&to=<iso or now>` | …with a time range, written as the network tabs write it |
 | `/k/<question id>` | A kept question (an 8-character prefix of its id works) |
 
 Opening a question is a new history entry; changing the scope is not, so Back leaves the question rather
-than stepping through scope changes. Several chosen sessions and the two switches are kept while you are
+than stepping through scope changes. The sessions chosen and the two switches are kept while you are
 away from the tab, but are not part of the address: a kept question's own scope is in its record.
 
 Print (Export to PDF) gives the question, the answer and every source opened in full.
 
 ## Activity: who used Silica
 
-**Ask | Activity**, at the left of the question's row, switches the tab to a list of every Silica action
+**Query | Activity**, at the left of the question's row, switches the tab to a list of every Silica action
 Layman knows of in the scope (the same sessions and time range), newest first:
 
 ![Activity: the tab's own questions and the sessions' own Silica calls](../images/knowledge-activity.png)
@@ -508,7 +516,7 @@ All under `/api/knowledge/`, all 404 while the extension is off.
 | `GET /queries?limit=&before=<id>` | Kept questions, newest first, without their steps and facts; `before` is the last id of the page before |
 | `GET /queries/:id` | One, whole; an unambiguous id prefix of 8 or more characters works |
 | `DELETE /queries/:id`, `DELETE /queries` | Delete one, or all that are not running |
-| `GET /activity?sessions=<id,id>&from=&to=&limit=` | Activity, newest first (at most 500, default 100): `{ rows }`, each a `question` (`id, at, question, status, error, facts` with each fact's verdict) or a `call` (`id` of the event, `at, sessionId, harness, action, via, subject, result`). No `sessions`: all |
+| `GET /activity?sessions=<id,id>&from=&to=&limit=`, or `POST /activity` with `{ sessions, from, to, limit }` (for a long list of sessions) | Activity, newest first (at most 500, default 100): `{ rows }`, each a `question` (`id, at, question, status, error, facts` with each fact's verdict) or a `call` (`id` of the event, `at, sessionId, harness, action, via, subject, result`). No `sessions`: all |
 
 A scope is `{ sessions: string[] | null, from: ms | null, to: ms | null, interim: boolean, tools: boolean }`;
 `to` is exclusive (a day ends at the next midnight, as the Calendar writes it), and null runs until now.

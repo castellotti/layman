@@ -29,7 +29,7 @@ export type ViewMode =
   | 'matrix' | 'matrix2d' | 'matrix3d'
   // Styx (Gibson views): the same, a second group.
   | 'gibson' | 'gibson2d' | 'gibson3d'
-  // Knowledge (Silica): questions to the knowledge store, scoped by the session in view; shown when `silica.enabled`.
+  // Knowledge (Silica): questions to the knowledge store, scoped by the tab's own choice; shown when `silica.enabled`.
   | 'knowledge';
 
 export const NETWORK_VIEW_MODES: readonly ViewMode[] = ['network', 'map', 'topology', 'trace'];
@@ -51,7 +51,7 @@ export function isGibsonView(mode: ViewMode): boolean {
 }
 
 /** Views that show one session open in the app (`activeSessionId`), addressed as `/s/<id>?view=…`. */
-const SESSION_VIEW_MODES: readonly ViewMode[] = ['stream', 'flowchart', 'activity', ...MATRIX_VIEW_MODES, ...GIBSON_VIEW_MODES, 'knowledge'];
+const SESSION_VIEW_MODES: readonly ViewMode[] = ['stream', 'flowchart', 'activity', ...MATRIX_VIEW_MODES, ...GIBSON_VIEW_MODES];
 
 export function isSessionView(mode: ViewMode): boolean {
   return (SESSION_VIEW_MODES as readonly string[]).includes(mode);
@@ -163,13 +163,18 @@ export function viewModeForName(name: ViewName): ViewMode {
 }
 
 /**
- * The Knowledge tab addressed by its scope (`/s/<id>?view=knowledge`, `/?view=knowledge&from=…`):
- * no question shown, the range the link names, and the one session it names (or none) rather than
- * several chosen earlier.
+ * The Knowledge tab addressed by its range (`/?view=knowledge&from=…`): no question shown and the range
+ * the link names. The sessions are the tab's and not in the address, so they are kept (Back from a call
+ * opened in Logs must find the scope as it was left); an old `/s/<id>?view=knowledge` names one session.
  */
-function knowledgeArrival(opts: RouteOptions): Partial<SessionState> {
-  // Not `knowledgeActivity`: Back from a call opened in Logs arrives here and must find Activity as it was left.
-  return { knowledgeQueryId: null, knowledgeRange: opts.range ?? null, knowledgeSessions: null };
+function knowledgeArrival(opts: RouteOptions, sessionId: string | null = null): Partial<SessionState> {
+  // Not `knowledgeActivity` either, for the same Back.
+  return {
+    viewMode: 'knowledge', ...viewModeFlags('knowledge'),
+    viewingSessionId: null, selectedTurnPromptEventId: null, selectedHighlightId: null,
+    knowledgeQueryId: null, knowledgeRange: opts.range ?? null,
+    ...(sessionId ? { knowledgeSessions: [sessionId] } : {}),
+  };
 }
 
 /** The base URL this instance advertises for links it generates. */
@@ -886,8 +891,6 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         const id = gloveLaymanSession(state.awaitingGlove, merged);
         if (id) return { sessions: merged, activeSessionId: id, awaitingGlove: null };
       }
-      // In Knowledge no session chosen means every session, asked for on purpose: neither default below may narrow it.
-      if (state.viewMode === 'knowledge') return { sessions: merged, activeSessionId: state.activeSessionId };
       // Auto-select when transitioning to exactly 1 session and none is currently selected
       if (merged.length === 1 && state.activeSessionId === null && state.awaitingGlove === null) {
         return { sessions: merged, activeSessionId: merged[0].sessionId };
@@ -905,12 +908,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }),
 
   // One selection for every tab: a gloved session also becomes the Network tabs' glove.
+  // Not the Knowledge tab's: it owns its scope (`knowledgeSessions`).
   setActiveSession: (activeSessionId) => set((s) => ({
-    // A session chosen anywhere is the Knowledge tab's choice too: the several chosen there are let go.
-    activeSessionId, awaitingGlove: null, knowledgeSessions: null,
+    activeSessionId, awaitingGlove: null,
     ...netTokenFor(s, sessionNameOf(activeSessionId, s.sessions)),
   })),
-  pickGlove: (token) => set((s) => ({ ...gloveChoice(s, token), ...netTokenChange(s, token), knowledgeSessions: null })),
+  pickGlove: (token) => set((s) => ({ ...gloveChoice(s, token), ...netTokenChange(s, token) })),
 
   setSetupStatus: (setupStatus) => set({ setupStatus }),
 
@@ -954,8 +957,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     // Leaving the network tabs with nothing chosen for the session tabs (they would show the newest live
     // session, often another one): the glove the network tabs showed, however it got there. A session
     // chosen on purpose is never replaced by a default.
-    // Not for Knowledge, where nothing chosen is every session rather than a default to fill in.
-    ...(isSessionView(mode) && mode !== 'knowledge' && isNetworkView(s.viewMode) && s.netToken && !s.activeSessionId && !s.awaitingGlove
+    ...(isSessionView(mode) && isNetworkView(s.viewMode) && s.netToken && !s.activeSessionId && !s.awaitingGlove
       ? gloveChoice(s, s.netToken) : {}),
   })),
 
@@ -1166,7 +1168,6 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           ...(mode === 'stream'
             ? { logsOverride: true, dashboardOverride: false, splitOverrides: {} }
             : {}),
-          ...(mode === 'knowledge' ? knowledgeArrival(opts) : {}),
         });
         return;
       }
@@ -1222,8 +1223,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           // One that does not name it (Back from such a link) no longer waits for it.
           ...(isSessionView(mode) && opts.glove ? { ...gloveChoice(cur, opts.glove), ...netTokenChange(cur, opts.glove) } : {}),
           ...(isSessionView(mode) && !opts.glove && cur.awaitingGlove ? { awaitingGlove: null } : {}),
-          // `/?view=knowledge` asks about every session: unlike Activity's "newest live", null means all here.
-          ...(mode === 'knowledge' ? { ...knowledgeArrival(opts), ...(opts.glove ? {} : { activeSessionId: null }) } : {}),
+          // An old link to the tab on an awaited glove: its Layman session once there is one, else the tab as it is.
+          ...(mode === 'knowledge' ? knowledgeArrival(opts, opts.glove ? gloveLaymanSession(opts.glove, cur.sessions) : null) : {}),
         });
         return;
       }
@@ -1242,6 +1243,15 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         return;
 
       case 'session':
+        // An old address of the tab on one session (links already shared): that session is its scope,
+        // resolved first (an id may be a prefix, and a bad link must say so rather than ask about nothing).
+        // Its events are not read, and the header's session is left alone.
+        if (opts.view === 'knowledge') {
+          const resolved = await resolveOrFail(route.sessionId, (r) => r.kind === 'session', 'session');
+          if (!resolved) return;
+          done(knowledgeArrival(opts, resolved.id));
+          return;
+        }
         await openSession(route.sessionId, {});
         return;
 

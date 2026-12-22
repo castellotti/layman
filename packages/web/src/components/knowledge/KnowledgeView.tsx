@@ -13,8 +13,8 @@ import { useShallow } from 'zustand/react/shallow';
 import type { RecordedSession } from '../../lib/types.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import { useKnowledgeStatus } from '../../hooks/useKnowledgeStatus.js';
-import { askQuestion, useKnowledgeActivity, useKnowledgeQuery, useKnowledgeScopeInfo } from '../../hooks/useKnowledge.js';
-import { isEmptyScope, scopeOf } from '../../lib/knowledge-scope.js';
+import { useAsk, useKnowledgeActivity, useKnowledgeQuery, useKnowledgeScopeInfo } from '../../hooks/useKnowledge.js';
+import { scopeOf, scopeWords } from '../../lib/knowledge-scope.js';
 import { silicaLine } from '../../lib/knowledge-format.js';
 import { sessionDisplayName } from '../../lib/session-state.js';
 import { useGloveToken } from '../network/NetworkForTurn.js';
@@ -73,7 +73,7 @@ function KnowledgePane() {
   }, [refresh]);
 
   const sel = useSessionStore(useShallow((s) => ({
-    activeSessionId: s.activeSessionId, awaitingGlove: s.awaitingGlove, knowledgeSessions: s.knowledgeSessions,
+    knowledgeSessions: s.knowledgeSessions,
     knowledgeRange: s.knowledgeRange, knowledgeInterim: s.knowledgeInterim, knowledgeTools: s.knowledgeTools,
   })));
   const queryId = useSessionStore((s) => s.knowledgeQueryId);
@@ -104,34 +104,24 @@ function KnowledgePane() {
   }, [ended, query?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const { info, error: infoError, stale } = useKnowledgeScopeInfo(ready, scope, bump + (status?.store.updatedAt ?? 0));
   // Activity needs no store: the questions are kept apart from it and the calls are Layman's records.
-  const { rows: activityRows, error: activityError } = useKnowledgeActivity(activity && !isEmptyScope(scope), scope, bump + activityBump);
+  const { rows: activityRows, error: activityError } = useKnowledgeActivity(activity, scope, bump + activityBump);
 
   const [question, setQuestion] = useState('');
-  const [asking, setAsking] = useState(false);
-  const [askError, setAskError] = useState<string | null>(null);
+  const { asking, error: askError, ask: askScope } = useAsk();
   const silica = status ? silicaLine(status.silica) : null;
   const blocked = status === null ? (statusError ? 'The store’s state could not be read' : 'Reading the store’s state…')
     : !ready ? 'Generate the store first'
     : silica && !silica.ok ? 'Silica is not reachable: start it, then ask'
-      : isEmptyScope(scope) ? (sel.awaitingGlove ? 'This glove session has no prompt yet' : 'Choose a session to ask about')
-        : !stale && info?.tooWide ? 'Narrow the time range or choose fewer sessions'
-          : !stale && info && info.turns === 0 ? 'No turns in this scope: widen it'
-            : null;
+      : !stale && info?.tooWide ? 'Narrow the time range or choose fewer sessions'
+        : !stale && info && info.turns === 0 ? 'No turns in this scope: widen it'
+          : null;
   const ask = async () => {
     const q = question.trim();
     if (!q || blocked || asking) return;
-    setAsking(true);
-    setAskError(null);
-    try {
-      const id = await askQuestion(q, scope);
-      setQuestion('');
-      useSessionStore.getState().showKnowledgeQuery(id);
-    } catch (e) {
-      setAskError((e as Error).message);
-    } finally {
-      setAsking(false);
-    }
+    if (await askScope(q, scope)) setQuestion('');
   };
+  // What a question will cover, before it is asked: the scope is the tab's own and easy to forget.
+  const scopeLine = `Asking: ${scopeWords(scope, name)}`;
 
   const [historyAt, setHistoryAt] = useState<DOMRect | null>(null);
   const closeHistory = useCallback(() => setHistoryAt(null), []);
@@ -160,7 +150,6 @@ function KnowledgePane() {
 
   const content = (() => {
     if (activity) {
-      if (isEmptyScope(scope)) return <Centered>{sel.awaitingGlove ? 'This glove session has no prompt yet.' : 'Choose a session.'}</Centered>;
       return <ActivityPane rows={activityRows} error={activityError} name={name} onRefresh={() => setActivityBump((n) => n + 1)} />;
     }
     if (status === null) return <Centered>{statusError ? `The store’s state could not be read: ${statusError}` : 'Reading the store’s state…'}</Centered>;
@@ -200,7 +189,8 @@ function KnowledgePane() {
         flex: 1, minHeight: 0, display: 'flex', flexDirection: stacked ? 'column' : 'row', overflow: stacked ? 'auto' : 'hidden',
       }}>
         <div style={{ flex: stacked ? 'none' : '3 1 0', minWidth: 0, overflowY: stacked ? 'visible' : 'auto', padding: sp('16px 20px') }}>
-          <AnswerPane query={query} status={status} name={name} onHoverFact={setLit} onOpenFact={openFact} />
+          {/* Keyed by the question: its own state (Ask again's progress and error) must not follow to another. */}
+          <AnswerPane key={query.id} query={query} status={status} name={name} blocked={blocked} onHoverFact={setLit} onOpenFact={openFact} />
         </div>
         <div style={{
           flex: stacked ? 'none' : '2 1 0', minWidth: 0, overflowY: stacked ? 'visible' : 'auto', padding: sp('16px 20px'),
@@ -220,14 +210,24 @@ function KnowledgePane() {
       <form data-print-hide="" onSubmit={(e) => { e.preventDefault(); void ask(); }} style={{
         display: 'flex', alignItems: 'center', gap: sp(8), padding: sp('8px 16px'), flexShrink: 0, borderBottom: 'var(--stroke) solid var(--border)',
       }}>
-        <SegmentedControl options={[{ value: 'ask', label: 'Ask' }, { value: 'activity', label: 'Activity' }]}
+        {/* "Query", not "Ask": the row's submit button is Ask, and two buttons of one name read as one. */}
+        <SegmentedControl options={[{ value: 'ask', label: 'Query' }, { value: 'activity', label: 'Activity' }]}
           value={activity ? 'activity' : 'ask'} onChange={(v) => useSessionStore.getState().setKnowledgeActivity(v === 'activity')} />
         <input type="text" aria-label="Question" value={question} onChange={(e) => setQuestion(e.target.value)}
           disabled={blocked !== null} placeholder={blocked ?? 'Ask about these sessions…'}
           style={{
-            flex: 1, minWidth: 0, height: 30, padding: sp('0 10px'), fontSize: 13, fontFamily: 'var(--font-ui)', color: 'var(--text)',
+            // A floor, or the scope line beside it takes the whole row on a narrow tab and the field vanishes.
+            flex: 1, minWidth: 160, height: 30, padding: sp('0 10px'), fontSize: 13, fontFamily: 'var(--font-ui)', color: 'var(--text)',
             background: 'var(--bg-card)', border: 'var(--stroke) solid var(--border-strong)', borderRadius: rad(6), outline: 'none',
           }} />
+        {!activity && (
+          <span title={scopeLine} style={{
+            flexShrink: 1, minWidth: 0, maxWidth: '38%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            fontSize: 11.5, color: 'var(--text-muted)',
+          }}>
+            {scopeLine}
+          </span>
+        )}
         <button type="submit" disabled={blocked !== null || asking || !question.trim()} style={{ ...buttonStyle('primary'), opacity: blocked || !question.trim() ? 0.5 : 1 }}>Ask</button>
         <button type="button" data-popover-button="" aria-haspopup="dialog" aria-expanded={historyAt !== null} disabled={!ready}
           onClick={(e) => setHistoryAt(historyAt ? null : e.currentTarget.getBoundingClientRect())} style={buttonStyle('plain')}>History</button>

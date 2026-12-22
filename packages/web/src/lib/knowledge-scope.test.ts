@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { isEmptyScope, rangeWords, scopeKey, scopeOf, scopeWords, sessionsWords, type KnowledgeSelection } from './knowledge-scope.js';
+import { rangeWords, scopeKey, scopeOf, scopeWords, sessionsWords, type KnowledgeSelection } from './knowledge-scope.js';
 
 const sel = (over: Partial<KnowledgeSelection> = {}): KnowledgeSelection => ({
-  activeSessionId: null, awaitingGlove: null, knowledgeSessions: null, knowledgeRange: null, knowledgeInterim: false, knowledgeTools: false, ...over,
+  knowledgeSessions: null, knowledgeRange: null, knowledgeInterim: false, knowledgeTools: false, ...over,
 });
 const T = (iso: string) => Date.parse(iso);
 const NOW = T('2026-12-16T12:00:00Z');
@@ -10,25 +10,20 @@ const names: Record<string, string> = { a: 'Garden notes', b: 'Recipes' };
 const name = (id: string) => names[id] ?? id;
 
 describe('scopeOf', () => {
-  it('follows the header: all sessions, or the one chosen', () => {
+  it("is the tab's own: all sessions by default, or those chosen in the tab", () => {
     expect(scopeOf(sel())).toEqual({ sessions: null, from: null, to: null, interim: false, tools: false });
-    expect(scopeOf(sel({ activeSessionId: 'a' })).sessions).toEqual(['a']);
+    expect(scopeOf(sel({ knowledgeSessions: ['a'] })).sessions).toEqual(['a']);
+    expect(scopeOf(sel({ knowledgeSessions: ['b', 'c'] })).sessions).toEqual(['b', 'c']);
   });
-  it('several chosen in the tab win over the header there', () => {
-    expect(scopeOf(sel({ activeSessionId: 'a', knowledgeSessions: ['b', 'c'] })).sessions).toEqual(['b', 'c']);
-  });
-  it('an awaited glove is an empty scope, never every session', () => {
-    const s = scopeOf(sel({ awaitingGlove: 'pi-x-abc123' }));
-    expect(s.sessions).toEqual([]);
-    expect(isEmptyScope(s)).toBe(true);
-    expect(isEmptyScope(scopeOf(sel()))).toBe(false);
+  it('reads an empty list as all sessions', () => {
+    expect(scopeOf(sel({ knowledgeSessions: [] })).sessions).toBeNull();
   });
   it('carries the range and the switches', () => {
     expect(scopeOf(sel({ knowledgeRange: { from: 10, to: null }, knowledgeInterim: true, knowledgeTools: true })))
       .toEqual({ sessions: null, from: 10, to: null, interim: true, tools: true });
   });
-  it('keys equal scopes alike', () => {
-    expect(scopeKey(scopeOf(sel({ activeSessionId: 'a' })))).toBe(scopeKey(scopeOf(sel({ knowledgeSessions: ['a'] }))));
+  it('keys different scopes apart', () => {
+    expect(scopeKey(scopeOf(sel({ knowledgeSessions: ['a'] })))).not.toBe(scopeKey(scopeOf(sel())));
     expect(scopeKey(scopeOf(sel()))).not.toBe(scopeKey(scopeOf(sel({ knowledgeTools: true }))));
   });
 });

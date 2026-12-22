@@ -730,16 +730,49 @@ describe('Knowledge (Silica)', () => {
     expect(read()).toBe('/k/q-123');
   });
 
-  it('the tab on one session and a range, and on all sessions', async () => {
-    stubFetch({ events: TURN_EVENTS });
+  it('an old /s/<id>?view=knowledge arrives as that session for the scope, and reads back as the tab', async () => {
+    useSessionStore.setState({ activeSessionId: 'header-1' });
+    // A prefix is resolved to the whole id.
+    stubFetch({ resolve: { kind: 'session', id: 'sess-1-full' } });
     await useSessionStore.getState().hydrateFromRoute({ kind: 'session', sessionId: 'sess-1' }, { view: 'knowledge', range: RANGE });
-    expect(useSessionStore.getState().activeSessionId).toBe('sess-1');
-    expect(read()).toBe('/s/sess-1?view=knowledge&from=2026-11-02T00:00:00.000Z&to=2026-11-09T00:00:00.000Z');
+    const s = useSessionStore.getState();
+    expect(s.viewMode).toBe('knowledge');
+    expect(s.knowledgeSessions).toEqual(['sess-1-full']);
+    // The header's session is not the tab's business.
+    expect(s.activeSessionId).toBe('header-1');
+    expect(read()).toBe('/?view=knowledge&from=2026-11-02T00:00:00.000Z&to=2026-11-09T00:00:00.000Z');
+    // Shown as the tab's address, it replaces: Back must not land on the old one and push again.
+    expect(historyModeFor(parsePath('/s/sess-1', '?view=knowledge'), { kind: 'dashboard' }, { view: 'knowledge', range: RANGE })).toBe('replace');
+  });
 
-    // /?view=knowledge asks about every session: the session chosen before is let go.
+  it('an old /s/<id>?view=knowledge naming no session says so rather than asking about nothing', async () => {
+    stubFetch({ resolveStatus: 404 });
+    await useSessionStore.getState().hydrateFromRoute({ kind: 'session', sessionId: 'gone-123' }, { view: 'knowledge' });
+    expect(useSessionStore.getState().routeError?.message).toContain('gone-123');
+    expect(useSessionStore.getState().knowledgeSessions).toBeNull();
+  });
+
+  it('an old ?glove= link on the tab is that glove\'s Layman session when it has one, else ignored', async () => {
+    useSessionStore.setState({ sessions: [{ sessionId: 'sess-g', sessionName: 'pi-x-abc123', cwd: '', lastSeen: 1 } as never] });
+    await useSessionStore.getState().hydrateFromRoute({ kind: 'dashboard' }, { view: 'knowledge', glove: 'pi-x-abc123' });
+    expect(useSessionStore.getState().knowledgeSessions).toEqual(['sess-g']);
+    useSessionStore.setState({ knowledgeSessions: null });
+    await useSessionStore.getState().hydrateFromRoute({ kind: 'dashboard' }, { view: 'knowledge', glove: 'pi-y-def456' });
+    expect(useSessionStore.getState().knowledgeSessions).toBeNull();
+  });
+
+  it('/?view=knowledge leaves the header alone and keeps the tab\'s sessions', async () => {
+    useSessionStore.setState({ activeSessionId: 'header-1', knowledgeSessions: ['a', 'b'] });
     await useSessionStore.getState().hydrateFromRoute({ kind: 'dashboard' }, { view: 'knowledge' });
-    expect(useSessionStore.getState().activeSessionId).toBeNull();
-    expect(useSessionStore.getState().knowledgeRange).toBeNull();
+    const s = useSessionStore.getState();
+    expect(s.activeSessionId).toBe('header-1');
+    expect(s.knowledgeSessions).toEqual(['a', 'b']);
+    expect(s.knowledgeRange).toBeNull();
+    expect(read()).toBe('/?view=knowledge');
+  });
+
+  it('the header\'s session is never the address', () => {
+    useSessionStore.setState({ viewMode: 'knowledge', activeSessionId: 'sess-1', awaitingGlove: null, knowledgeQueryId: null });
     expect(read()).toBe('/?view=knowledge');
   });
 
@@ -758,10 +791,10 @@ describe('Knowledge (Silica)', () => {
     expect(read()).toBe('/?view=knowledge');
   });
 
-  it('choosing a session anywhere lets go of the several chosen in the tab', () => {
+  it('choosing a session in the header leaves the tab\'s sessions alone', () => {
     useSessionStore.setState({ knowledgeSessions: ['a', 'b'] });
     useSessionStore.getState().setActiveSession('sess-1');
-    expect(useSessionStore.getState().knowledgeSessions).toBeNull();
+    expect(useSessionStore.getState().knowledgeSessions).toEqual(['a', 'b']);
   });
 
   it('an event link shown as its session replaces, so Back leaves it', () => {
@@ -784,29 +817,23 @@ describe('Knowledge (Silica)', () => {
     expect(read()).toBe('/?view=knowledge');
   });
 
-  it('picking a glove lets go of the several sessions too', () => {
+  it('picking a glove leaves the tab\'s sessions alone too', () => {
     useSessionStore.setState({ knowledgeSessions: ['a', 'b'] });
     useSessionStore.getState().pickGlove('pi-x-abc123');
+    expect(useSessionStore.getState().knowledgeSessions).toEqual(['a', 'b']);
+  });
+
+  it('the header may auto-select while the tab is shown: the tab\'s scope stays all sessions', () => {
+    useSessionStore.setState({ viewMode: 'knowledge', activeSessionId: null, knowledgeSessions: null });
+    useSessionStore.getState().setSessions([{ sessionId: 'only', cwd: '', lastSeen: 1 } as never]);
+    expect(useSessionStore.getState().activeSessionId).toBe('only');
     expect(useSessionStore.getState().knowledgeSessions).toBeNull();
   });
 
-  it('All sessions stays all: no session is chosen for it by default', () => {
-    useSessionStore.setState({ viewMode: 'knowledge', activeSessionId: null, config: { switchToNewestSession: true } as unknown as LaymanConfig });
-    useSessionStore.getState().setSessions([{ sessionId: 'only', cwd: '', lastSeen: 1 } as never]);
-    expect(useSessionStore.getState().activeSessionId).toBeNull();
-    // Arriving from the network tabs does not take their glove either.
-    useSessionStore.setState({ viewMode: 'network', netToken: 'pi-x-abc123', activeSessionId: null });
-    useSessionStore.getState().setViewMode('knowledge');
-    expect(useSessionStore.getState().activeSessionId).toBeNull();
-  });
-
-  it('a range change on an awaited glove replaces, as on a session', () => {
-    const cur = parsePath('/', '?view=knowledge&glove=g');
-    expect(historyModeFor(cur, { kind: 'dashboard' }, { view: 'knowledge', glove: 'g', range: RANGE })).toBe('replace');
-  });
-
-  it('an awaited glove keeps its name in the address', () => {
-    useSessionStore.setState({ viewMode: 'knowledge', awaitingGlove: 'pi-x-abc123' });
-    expect(read()).toBe('/?view=knowledge&glove=pi-x-abc123');
+  it('is not a session view: an awaited glove is not the address, and a range change replaces', () => {
+    useSessionStore.setState({ viewMode: 'knowledge', awaitingGlove: 'pi-x-abc123', knowledgeQueryId: null });
+    expect(read()).toBe('/?view=knowledge');
+    const cur = parsePath('/', '?view=knowledge');
+    expect(historyModeFor(cur, { kind: 'dashboard' }, { view: 'knowledge', range: RANGE })).toBe('replace');
   });
 });

@@ -6,7 +6,7 @@ import React, { useCallback, useState } from 'react';
 import type { KnowledgeScope, KnowledgeScopeInfo } from '../../lib/knowledge-types.js';
 import type { KnowledgeStatus } from '../../lib/knowledge-format.js';
 import type { RecordedSession } from '../../lib/types.js';
-import { isEmptyScope, rangeWords, sessionsWords } from '../../lib/knowledge-scope.js';
+import { rangeWords, sessionsWords } from '../../lib/knowledge-scope.js';
 import { count, silicaLine } from '../../lib/knowledge-format.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import { useStored } from '../../hooks/useStored.js';
@@ -43,7 +43,6 @@ export function ScopeBar({ scope, name, recorded, gloveToken, info, stale, infoE
   const [sessionsAt, setSessionsAt] = useState<DOMRect | null>(null);
   const [timeAt, setTimeAt] = useState<DOMRect | null>(null);
   const range = useSessionStore((s) => s.knowledgeRange);
-  const awaiting = useSessionStore((s) => s.awaitingGlove);
   const [gapHours, setGapHours] = useStored(GAP_KEY, 6, (raw) => (Number(raw) >= 1 && Number(raw) <= 24 ? Number(raw) : null));
   // A gloved session's runs, asked for only while the picker is open.
   const { segments, error: segmentsError } = useNetSegments(timeAt && gloveToken ? gloveToken : null, gapHours);
@@ -63,8 +62,8 @@ export function ScopeBar({ scope, name, recorded, gloveToken, info, stale, infoE
         <span style={label}>Sessions</span>
         <button type="button" data-popover-button="" aria-haspopup="dialog" aria-expanded={sessionsAt !== null}
           onClick={(e) => setSessionsAt(sessionsAt ? null : e.currentTarget.getBoundingClientRect())} style={scopeButton}
-          title={awaiting ? `The glove session ${awaiting} has no prompt yet, so there is nothing to ask about` : 'Choose the sessions to ask about'}>
-          {awaiting && isEmptyScope(scope) ? `${awaiting} (no prompt yet)` : sessionsWords(scope.sessions, name)} ▾
+          title="Choose the sessions to ask about">
+          {sessionsWords(scope.sessions, name)} ▾
         </button>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: sp(6) }}>
