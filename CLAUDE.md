@@ -620,6 +620,7 @@ packages/server/src/events/extension.ts       extensionOf: which extension a too
 packages/web/src/lib/knowledge-types.ts        the scope, facts, steps and kept question (mirror of the server's)
 packages/web/src/lib/knowledge-format.ts       the status types (mirror), harness labels, the state line; KNOWLEDGE_LEGEND, verdictState, stepRows
 packages/web/src/lib/knowledge-scope.ts        pure: scopeOf (the store's selection → the scope sent), the scope and a range in words
+packages/web/src/lib/knowledge-chooser.ts      pure: the Sessions chooser's rows shown, Select all, and what Use these applies
 packages/web/src/lib/knowledge-cite.ts         pure: an answer's [n] → links to its sources (never inside code), a fact's address, Copy's text
 packages/web/src/lib/knowledge-activity.ts     pure: an Activity row in words (actor, action, what, result)
 packages/web/src/hooks/useKnowledgeStatus.ts   the status, refetched when an operation ends; the frames' own small store
@@ -647,7 +648,9 @@ The **Knowledge tab** (`ViewMode` `'knowledge'`, `K`, listed last while `silica.
   names the header's session. The tab is addressed `/?view=knowledge` (plus its range); an old
   `/s/<id>?view=knowledge` arrives as `knowledgeSessions: [id]` (resolved first, so a prefix works and a bad
   id says so) and is replaced, not pushed, by the tab's address (`entityKey`); an old `?glove=` on the tab
-  becomes that glove's Layman session when it has one. The sessions and the switches are never in the address (arriving at
+  becomes that glove's Layman session when it has one. The chooser applies only rows **ticked and shown**
+  (`applied`, `lib/knowledge-chooser.ts`): a ticked row hidden by the search used to be asked about unseen.
+  Every recorded session ticked is sent as null, never as ids (Silica limits `within` to 2,000 prefixes). The sessions and the switches are never in the address (arriving at
   `/?view=knowledge`, Back included, keeps them), and a kept question's scope is in its record. A scope's `to` is **exclusive** on the
   server (`inRange`, `prepare.ts`): the Calendar ends a day at the next midnight.
 - **Print**: the scope bar is not printed (the answer states its scope in words); the panes are
