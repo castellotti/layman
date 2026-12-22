@@ -8,7 +8,25 @@
  * of ids, which would be large and is limited by Silica.
  */
 import type { RecordedSession } from './types.js';
+import type { SessionInfo } from './ws-protocol.js';
 import { sessionDisplayName } from './session-state.js';
+
+/**
+ * The chooser's rows: the recorded sessions, after any chosen session they do not hold yet (a live session
+ * recorded after the list was read, or not recorded at all), drawn from what the live list knows of it. A
+ * chosen session must be a row, or it could be neither seen nor unticked, and Use these would drop it.
+ */
+export function chooserRows(
+  recorded: readonly RecordedSession[], chosen: readonly string[] | null, live: readonly SessionInfo[],
+): { rows: RecordedSession[]; unrecorded: Set<string> } {
+  const known = new Set(recorded.map((s) => s.sessionId));
+  const unrecorded = new Set((chosen ?? []).filter((id) => !known.has(id)));
+  const extra = [...unrecorded].map((id): RecordedSession => {
+    const l = live.find((s) => s.sessionId === id);
+    return { sessionId: id, cwd: l?.cwd ?? '', agentType: l?.agentType ?? '', sessionName: l?.sessionName, startedAt: 0, lastSeen: l?.lastSeen ?? 0 };
+  });
+  return { rows: [...extra, ...recorded], unrecorded };
+}
 
 export interface ChooserFilters {
   /** The search, matched case-blind against the name, the folder and the id. */
@@ -31,7 +49,7 @@ export function usedIds(ticked: ReadonlySet<string>, shown: readonly RecordedSes
 
 /**
  * What "Use these" applies: 'none' when no shown row is ticked (the button is disabled), null (all
- * sessions) when every recorded session is shown and ticked, else the ticked shown rows.
+ * sessions) when every row of the chooser (`total`) is shown and ticked, else the ticked shown rows.
  */
 export function applied(ticked: ReadonlySet<string>, shown: readonly RecordedSession[], total: number): string[] | null | 'none' {
   const ids = usedIds(ticked, shown);
@@ -40,9 +58,10 @@ export function applied(ticked: ReadonlySet<string>, shown: readonly RecordedSes
   return ids;
 }
 
-/** Ticked rows the filters hide: shown in the footer as not used. */
-export function hiddenTicked(ticked: ReadonlySet<string>, shown: readonly RecordedSession[]): number {
-  return ticked.size - usedIds(ticked, shown).length;
+/** Ticked rows the filters hide (of `rows`, the chooser's whole list): shown in the footer as not used. */
+export function hiddenTicked(ticked: ReadonlySet<string>, shown: readonly RecordedSession[], rows: readonly RecordedSession[]): number {
+  const seen = new Set(shown.map((s) => s.sessionId));
+  return rows.filter((s) => ticked.has(s.sessionId) && !seen.has(s.sessionId)).length;
 }
 
 /** Select all: every row the filters show is ticked, as well as those already ticked. */

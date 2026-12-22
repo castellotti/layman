@@ -7,7 +7,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RecordedSession } from '../../lib/types.js';
 import { harnessLabel } from '../../lib/knowledge-format.js';
-import { applied, hiddenTicked, selectAll, shownSessions, usedIds } from '../../lib/knowledge-chooser.js';
+import { applied, chooserRows, hiddenTicked, selectAll, shownSessions, usedIds } from '../../lib/knowledge-chooser.js';
 import { sessionDisplayName } from '../../lib/session-state.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import { FilterChip, SearchInput } from '../primitives/index.js';
@@ -22,6 +22,10 @@ const EDGE = 16;
 
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const n = (x: number) => x.toLocaleString('en-US');
+/** A footer button's style, disabled or not: the popover is portalled outside every disabled rule. */
+const footerButton = (kind: 'ghost' | 'plain', disabled: boolean): React.CSSProperties => ({
+  ...buttonStyle(kind), ...(disabled ? { opacity: 0.45, cursor: 'not-allowed' } : {}),
+});
 
 export function SessionChooser({ anchor, sessions, chosen, onClose }: {
   anchor: DOMRect;
@@ -32,33 +36,44 @@ export function SessionChooser({ anchor, sessions, chosen, onClose }: {
   onClose: () => void;
 }) {
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const live = useSessionStore((s) => s.sessions);
   const [query, setQuery] = useState('');
   const [harness, setHarness] = useState<string | null>(null);
   // The scope's own sessions are ticked to begin with; none for all sessions.
   const [ticked, setTicked] = useState<Set<string>>(() => new Set(chosen ?? []));
   const list = useRef<HTMLDivElement>(null);
 
-  const all = useMemo(() => sessions ?? [], [sessions]);
-  const harnesses = useMemo(() => [...new Set(all.map((s) => s.agentType))].sort(), [all]);
+  // The chosen sessions the recorded list lacks are rows too (read once per visit, it misses newer ones).
+  // Read once, with the chooser: the live list changing under it must not move the rows.
+  const [liveAtOpen] = useState(() => live);
+  const { rows: all, unrecorded } = useMemo(() => chooserRows(sessions ?? [], sessions ? chosen : null, liveAtOpen), [sessions, chosen, liveAtOpen]);
+  const harnesses = useMemo(() => [...new Set(all.map((s) => s.agentType).filter(Boolean))].sort(), [all]);
   const shown = useMemo(() => shownSessions(all, { query, harness }), [all, query, harness]);
   const used = usedIds(ticked, shown).length;
-  const hidden = hiddenTicked(ticked, shown);
-  const result = applied(ticked, shown, all.length);
+  const hidden = hiddenTicked(ticked, shown, all);
+  const result = sessions === null ? 'none' : applied(ticked, shown, all.length);
 
-  // As wide as the harness chips need on one row, within the window: measured, since labels and density vary.
+  // As wide as the harness chips need on one row, within the window: measured, since labels, the chosen
+  // chip's weight and density vary. The chips' own box is watched, so any of them changing refits.
   const chips = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(MIN_WIDTH);
   useLayoutEffect(() => {
+    const row = chips.current;
+    if (!row) return;
     const fit = () => {
-      const row = chips.current;
-      const box = row?.parentElement;
-      if (!row || !box) return;
+      const box = row.parentElement;
+      const last = row.lastElementChild;
+      if (!box || !last) return;
+      // The chips' extent from the row's start (not scrollWidth, which rounds), plus the popover's padding.
+      const need = last.getBoundingClientRect().right - row.getBoundingClientRect().left + row.scrollLeft;
       const chrome = box.getBoundingClientRect().width - row.clientWidth;
-      setWidth(Math.min(Math.max(MIN_WIDTH, Math.ceil(row.scrollWidth + chrome)), window.innerWidth - 2 * EDGE));
+      setWidth(Math.min(Math.max(MIN_WIDTH, Math.ceil(need + chrome + 1)), window.innerWidth - 2 * EDGE));
     };
     fit();
+    const ro = new ResizeObserver(fit);
+    for (const c of row.children) ro.observe(c);
     window.addEventListener('resize', fit);
-    return () => window.removeEventListener('resize', fit);
+    return () => { ro.disconnect(); window.removeEventListener('resize', fit); };
   }, [harnesses]);
 
   const store = useSessionStore.getState();
@@ -114,7 +129,7 @@ export function SessionChooser({ anchor, sessions, chosen, onClose }: {
                   {sessionDisplayName(s.sessionName, s.cwd, s.sessionId)}
                 </span>
                 <span style={{ flexShrink: 0, fontSize: 10.5, color: 'var(--text-faint)', fontFamily: 'var(--font-mono)' }}>
-                  {harnessLabel(s.agentType)} · {day(s.lastSeen)}
+                  {[s.agentType ? harnessLabel(s.agentType) : '', unrecorded.has(s.sessionId) ? 'not recorded yet' : day(s.lastSeen)].filter(Boolean).join(' · ')}
                 </span>
               </label>
             ))}
@@ -126,15 +141,18 @@ export function SessionChooser({ anchor, sessions, chosen, onClose }: {
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: sp(8), marginTop: sp(8) }}>
         <button type="button" onClick={() => setTicked(selectAll(ticked, shown))} disabled={shown.length === 0}
-          title={`Tick every session shown (${n(shown.length)})`} style={buttonStyle('ghost')}>Select all</button>
-        <button type="button" onClick={() => setTicked(new Set())} disabled={ticked.size === 0} style={buttonStyle('ghost')}>Clear</button>
+          title={`Tick every session shown (${n(shown.length)})`} style={footerButton('ghost', shown.length === 0)}>Select all</button>
+        <button type="button" onClick={() => setTicked(new Set())} disabled={ticked.size === 0} style={footerButton('ghost', ticked.size === 0)}>Clear</button>
+        {/* The reason Use these is disabled is said here in words, not only in its title, which a disabled button never shows to a keyboard. */}
         <span aria-live="polite" style={{ flex: 1, minWidth: 0, fontSize: 11, color: 'var(--text-muted)' }}>
-          {n(used)} ticked
-          {hidden > 0 && <span style={{ color: 'var(--warn)' }}> · {n(hidden)} hidden by the {harness ? 'filters' : 'search'}, not used</span>}
+          {sessions === null ? '' : used === 0 ? 'None ticked: tick sessions, or choose All sessions' : `${n(used)} ticked`}
+          {sessions !== null && hidden > 0 && (
+            <span style={{ color: 'var(--warn)' }}> · {n(hidden)} hidden by the {query.trim() && harness ? 'search and filter' : query.trim() ? 'search' : 'filter'}, not used</span>
+          )}
         </span>
         <button type="button" disabled={result === 'none'} onClick={() => { if (result !== 'none') choose(result); }}
-          title={result === 'none' ? 'Tick sessions, or choose All sessions' : result === null ? 'Every session is ticked: asks about all sessions' : undefined}
-          style={{ ...buttonStyle('plain'), opacity: result === 'none' ? 0.5 : 1 }}>Use these</button>
+          title={result === null ? 'Every session is ticked: asks about all sessions' : undefined}
+          style={footerButton('plain', result === 'none')}>Use these</button>
       </div>
     </Popover>
   );

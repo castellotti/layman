@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RecordedSession } from './types.js';
-import { applied, hiddenTicked, selectAll, shownSessions, usedIds } from './knowledge-chooser.js';
+import { applied, chooserRows, hiddenTicked, selectAll, shownSessions, usedIds } from './knowledge-chooser.js';
 
 const row = (id: string, agentType = 'claude-code', cwd = `/home/u/infra/${id}`, sessionName?: string): RecordedSession =>
   ({ sessionId: id, agentType, cwd, sessionName, startedAt: 0, lastSeen: 0 });
@@ -31,14 +31,31 @@ describe('applied', () => {
     const shown = shownSessions(ALL, { query: 'infra', harness: null });
     const ticked = new Set(['alpha', 'gamma']);
     expect(applied(ticked, shown, 3)).toEqual(['alpha']);
-    expect(hiddenTicked(ticked, shown)).toBe(1);
-    expect(hiddenTicked(ticked, ALL)).toBe(0);
+    expect(hiddenTicked(ticked, shown, ALL)).toBe(1);
+    expect(hiddenTicked(ticked, ALL, ALL)).toBe(0);
+    // An id that is no row at all is not "hidden by the search".
+    expect(hiddenTicked(new Set(['nowhere']), ALL, ALL)).toBe(0);
   });
   it('every recorded session ticked and shown is all sessions, never the list', () => {
     expect(applied(new Set(['alpha', 'beta', 'gamma']), ALL, 3)).toBeNull();
     // All shown ticked, but a filter hides one: the list.
     const shown = shownSessions(ALL, { query: 'infra', harness: null });
     expect(applied(new Set(['alpha', 'beta', 'gamma']), shown, 3)).toEqual(['alpha', 'beta']);
+  });
+});
+
+describe('chooserRows', () => {
+  it('adds a chosen session the recorded list does not hold, from the live list, first', () => {
+    const live = [{ sessionId: 'live-1', cwd: '/home/u/infra/delta', agentType: 'pi', lastSeen: 9, sessionName: 'Delta' }];
+    const { rows, unrecorded } = chooserRows(ALL, ['beta', 'live-1', 'gone'], live);
+    expect(rows.map((s) => s.sessionId)).toEqual(['live-1', 'gone', 'alpha', 'beta', 'gamma']);
+    expect([...unrecorded]).toEqual(['live-1', 'gone']);
+    expect(rows[0]).toMatchObject({ agentType: 'pi', sessionName: 'Delta' });
+    // It is shown, so it is used and never counted as hidden.
+    const ticked = new Set(['beta', 'live-1']);
+    expect(applied(ticked, rows, rows.length)).toEqual(['live-1', 'beta']);
+    expect(hiddenTicked(ticked, rows, rows)).toBe(0);
+    expect(chooserRows(ALL, null, live).rows).toHaveLength(3);
   });
 });
 

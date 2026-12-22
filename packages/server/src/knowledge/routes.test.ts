@@ -112,6 +112,7 @@ describe('knowledge routes', () => {
       ['DELETE', '/api/knowledge/queries/abc'],
       ['DELETE', '/api/knowledge/queries'],
       ['GET', '/api/knowledge/activity'],
+      ['POST', '/api/knowledge/activity'],
     ] as const) {
       expect((await app.inject({ method, url })).statusCode).toBe(404);
     }
@@ -363,6 +364,13 @@ describe('activity', () => {
     expect(await ids('?from=5500&to=7000')).toEqual(['q-all-0001', 'e-code']);
     expect(await ids('?limit=1')).toEqual(['q-all-0001']);
     expect((await app.inject({ method: 'GET', url: '/api/knowledge/activity?from=9&to=1' })).statusCode).toBe(400);
+
+    // POST takes the scope in the body (a list too long for a query string), with the same answers.
+    const post = async (payload: object) => (await app.inject({ method: 'POST', url: '/api/knowledge/activity', payload }));
+    const many = [...Array.from({ length: 600 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`), 's-garden'];
+    expect(((await post({ sessions: many, from: null, to: null })).json() as { rows: Array<{ id: string }> }).rows.map((r) => r.id)).toEqual(['q-all-0001', 'e-look']);
+    expect(((await post({ sessions: null, limit: 1 })).json() as { rows: Array<{ id: string }> }).rows.map((r) => r.id)).toEqual(['q-all-0001']);
+    expect((await post({ from: 9, to: 1 })).statusCode).toBe(400);
   });
 });
 
