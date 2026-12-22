@@ -721,8 +721,9 @@ Rules that must not be relaxed casually:
   does not count the format (it would re-render up to 200 sessions at every question, which stay
   pending until Update) and keeps the manifest's `format`, so the status still asks for Update.
 - **A session's folder is `folderOf(cwd)`** (`render.ts`, pure, by the path's shape): relative to the
-  recording host's home (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>` become `~`, the PII
-  filter's rule), separators `/`, the home folder itself empty; `project` is its last part. It is the
+  recording host's home (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`, any case, not
+  `/Users/Shared`, become `~`, the PII filter's rule; so does `~ Lee/…`, what that filter leaves of a
+  name with a space, and `~name`), separators `/` (a UNC path keeps its `//`), the home folder itself empty; `project` is its last part. It is the
   session fact `folder` and, by `sessionTags` (its names but `~` and a drive, the last 8, after harness,
   project and host, no repeats), tags on the session and every turn concept, because Silica weighs tags
   twice the text and a question names folders. Never put a home folder's absolute path in the store. A
@@ -764,7 +765,7 @@ Rules that must not be relaxed casually:
   takes effect at Update only. Silica writes recipe paths from the git repository's root when the
   store folder is inside a work tree (`git rev-parse --show-prefix`), so `apply.ts` strips that
   prefix (`gitPrefix`, found by looking for `.git` above the store, without running git).
-- **The session concepts get their own lookup** (`SESSION_FACTS`, 3), after the turns': their five small
+- **The session concepts get their own lookup** (`SESSION_FACTS`, 3), after the turns': their six small
   field facts outrank turns whenever a session's name matches the question (title terms weigh three
   times), and on a real store filled all 8 slots. A lookup is never sent with an empty `within` (that
   is the whole store), and a service without `within` is refused (`TOO_OLD`), never searched unconfined.

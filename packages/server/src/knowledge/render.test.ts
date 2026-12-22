@@ -90,14 +90,22 @@ describe('the working folder', () => {
     expect(folderOf('/home/alice/infra/beta/')).toBe('~/infra/beta');
     expect(folderOf('C:\\Users\\alice\\infra\\alpha')).toBe('~/infra/alpha');
     expect(folderOf('C:/Users/alice/infra')).toBe('~/infra');
+    expect(folderOf('c:\\users\\alice\\infra')).toBe('~/infra');
+    // What the PII filter leaves of a home folder whose name holds a space, and a shell's ~name.
+    expect(folderOf('~ Lee/infra/alpha')).toBe('~/infra/alpha');
+    expect(folderOf('~alice/infra')).toBe('~/infra');
+    expect(folderOf('~ Lee')).toBe('');
   });
 
   it('keeps a folder outside home as recorded, with / for separators and no trailing one', () => {
     expect(folderOf('/work')).toBe('/work');
     expect(folderOf('/srv/infra//alpha/')).toBe('/srv/infra/alpha');
     expect(folderOf('D:\\infra\\alpha\\')).toBe('D:/infra/alpha');
-    // A name that only starts like a home folder's is not one.
+    // A name that only starts like a home folder's is not one, nor is macOS's shared folder.
     expect(folderOf('/Usersx/alice/a')).toBe('/Usersx/alice/a');
+    expect(folderOf('/Users/Shared/infra')).toBe('/Users/Shared/infra');
+    // A UNC path stays one.
+    expect(folderOf('\\\\server\\share\\infra')).toBe('//server/share/infra');
   });
 
   it('is empty when it says nothing: unknown, the home folder, a root', () => {

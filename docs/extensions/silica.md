@@ -211,8 +211,10 @@ A session concept holds six facts as frontmatter fields: `harness`, `project`, `
 `folder` is the session's working folder relative to the home folder of the host that recorded it, written
 `~/infra/alpha`. A folder outside home is kept as recorded (with `/` as the separator), and the home folder
 itself, or an unknown one, is empty. The home folder's own path is never written into the store: a path that
-starts like one (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`) becomes `~`, the same rule as the PII
-filter, which already gives most records that form. `project` is the folder's last part.
+starts like one (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`, in any case, but not `/Users/Shared`)
+becomes `~`, the same rule as the PII filter, which already gives most records that form. So does what the
+filter leaves of a home folder whose name holds a space (`~ Lee/…`, since its rule stops at a space) and a
+shell's `~name`. `project` is the folder's last part.
 
 The folder's names, every part but `~` and a drive letter (at most the last 8), are also **tags** on the
 session and on each of its turns' concepts, after its harness, project and host and without repeating them.

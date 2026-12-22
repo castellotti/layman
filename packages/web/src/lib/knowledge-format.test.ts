@@ -174,6 +174,7 @@ describe('factLabel', () => {
     expect(factLabel(f('last-active', '2026-06-10T22:05:55.000Z'), 'UTC')).toBe('Last active: 10 Jun 22:05');
     expect(factLabel(f('unknown', 'x'))).toBe('Plant control');
     expect(factLabel(f('project', ''))).toBe('Project: (none)');
+    expect(factLabel(f('folder', '~/infra/alpha'))).toBe('Folder: ~/infra/alpha');
     expect(sessionField(f('unknown', 'x'))).toBeNull();
     expect(sessionField({ kind: 'turn', key: 'turns/s/p#turn', value: 'x' })).toBeNull();
   });

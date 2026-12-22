@@ -162,8 +162,17 @@ export function sessionTitle(s: Pick<StoreSession, 'id' | 'name' | 'harness'>): 
  */
 export const RENDER_FORMAT = 2;
 
-/** A home folder as an absolute path: the PII filter's rule (`/Users/<name>`, `/home/<name>`, `C:/Users/<name>`). */
-const HOME = /^(?:[A-Za-z]:)?\/(?:Users|home)\/[^/]+(?=\/|$)/;
+/**
+ * A home folder as an absolute path: the PII filter's rule (`/Users/<name>`, `/home/<name>`,
+ * `C:/Users/<name>`), in any case (Windows ignores it), but not macOS's `/Users/Shared`.
+ */
+const HOME = /^(?:[A-Za-z]:)?\/(?:users|home)\/(?!shared(?:\/|$))[^/]+(?=\/|$)/i;
+
+/**
+ * What the PII filter leaves of a home folder whose name holds a space (`/Users/Ann Lee` → `~ Lee`,
+ * its rule stops at whitespace), and a shell's `~name`: the first segment, starting with `~`, is home.
+ */
+const TILDE = /^~[^/]+(?=\/|$)/;
 
 /**
  * A working folder as the store holds it: relative to the home folder of the host that recorded
@@ -175,14 +184,15 @@ const HOME = /^(?:[A-Za-z]:)?\/(?:Users|home)\/[^/]+(?=\/|$)/;
  * kept as recorded: the session's folder on the host is only in glove's registry.
  */
 export function folderOf(cwd: string): string {
-  const path = cwd.trim().replace(/\\/g, '/').replace(/\/{2,}/g, '/').replace(/(.)\/+$/, '$1');
-  const folder = path.replace(HOME, '~');
+  // A UNC path keeps its leading `//`, or it would read as a local folder.
+  const path = cwd.trim().replace(/\\/g, '/').replace(/(?<!^)\/{2,}/g, '/').replace(/(.)\/+$/, '$1');
+  const folder = path.replace(HOME, '~').replace(TILDE, '~');
   return folder === '~' || folder === '/' || /^[A-Za-z]:\/?$/.test(folder) ? '' : folder;
 }
 
 /** The names in a folder, in order: every segment but `~` and a drive letter, the last 8 at most. */
 export function folderNames(folder: string): string[] {
-  const names = folder.split('/').filter((n) => n !== '' && n !== '~' && !/^[A-Za-z]:$/.test(n));
+  const names = folder.split('/').filter((n) => n !== '' && !n.startsWith('~') && !/^[A-Za-z]:$/.test(n));
   return names.slice(-8);
 }
 

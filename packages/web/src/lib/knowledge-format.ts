@@ -107,7 +107,7 @@ export function shortTime(ms: number, zone?: string): string {
 
 /** A session fact's field, by the fact id after `#` in its key (`render.ts`'s `SESSION_FIELDS`). */
 const SESSION_FIELD_WORDS: Record<string, string> = {
-  harness: 'Harness', project: 'Project', started: 'Started', 'last-active': 'Last active', turns: 'Turns',
+  harness: 'Harness', project: 'Project', folder: 'Folder', started: 'Started', 'last-active': 'Last active', turns: 'Turns',
 };
 
 /** A prompt shorter than this ("y", "go on") says nothing alone, so the label adds the response's start. */
