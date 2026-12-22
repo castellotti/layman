@@ -8,6 +8,12 @@
  * no longer matches its source, answering from the source and returning the corrected file is
  * Silica's work, and what the Knowledge tab shows. Update in Settings is what puts every file
  * back to its canonical bytes.
+ *
+ * A store written by an older Layman (`outdated`, `RENDER_FORMAT`) is treated like any other: a
+ * session is refreshed only when its record moved, never for the format alone (every question
+ * would otherwise render up to 200 sessions again, which stay pending until Update). What this
+ * step writes is in the current format; the concepts already there keep theirs, and the manifest
+ * keeps its `format`, so the status still asks for Update.
  */
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
@@ -50,8 +56,8 @@ export interface PrepareInput {
 const lastActive = (s: SessionSummary): number => Math.max(s.lastSeen, s.lastEvent ?? 0);
 
 /**
- * Whether a session's record is newer than what the store holds. The address base is not
- * compared: it is written only into concepts, which this step does not rewrite (Update does).
+ * Whether a session's record is newer than what the store holds. The address base and the
+ * format are not compared: they change concepts, which this step does not rewrite (Update does).
  */
 export function isBehind(s: SessionSummary, e: ManifestSession | undefined): boolean {
   return !e || e.lastSeen !== s.lastSeen || e.events !== s.events || e.name !== s.name || e.host !== s.host;

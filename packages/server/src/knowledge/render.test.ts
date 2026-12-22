@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { TimelineEvent } from '../events/types.js';
-import { deploymentConfig, pointer, renderIndexes, renderSession, safeName, toolsText, turnTitle, type StoreSession } from './render.js';
+import {
+  deploymentConfig, folderNames, folderOf, pointer, projectOf, renderIndexes, renderSession, safeName, sessionTags, toolsText, turnTitle,
+  type StoreSession,
+} from './render.js';
 import { storeTurns } from './source.js';
 
 const BASE = 'http://layman.example:8880';
@@ -13,7 +16,7 @@ function ev(type: TimelineEvent['type'], at: number, data: TimelineEvent['data']
 
 function session(over: Partial<StoreSession> = {}): StoreSession {
   return {
-    id: 's1', name: 'Garden notes', harness: 'pi', project: 'layman', host: '',
+    id: 's1', name: 'Garden notes', harness: 'pi', project: 'layman', folder: '~/projects/layman', host: '',
     started: T0, lastActive: T0 + 60_000, turns: [], ...over,
   };
 }
@@ -80,6 +83,56 @@ describe('names, pointers and titles', () => {
   });
 });
 
+describe('the working folder', () => {
+  it('is relative to the home folder, written ~/…', () => {
+    expect(folderOf('~/infra/alpha')).toBe('~/infra/alpha');
+    expect(folderOf('/Users/alice/infra/alpha')).toBe('~/infra/alpha');
+    expect(folderOf('/home/alice/infra/beta/')).toBe('~/infra/beta');
+    expect(folderOf('C:\\Users\\alice\\infra\\alpha')).toBe('~/infra/alpha');
+    expect(folderOf('C:/Users/alice/infra')).toBe('~/infra');
+  });
+
+  it('keeps a folder outside home as recorded, with / for separators and no trailing one', () => {
+    expect(folderOf('/work')).toBe('/work');
+    expect(folderOf('/srv/infra//alpha/')).toBe('/srv/infra/alpha');
+    expect(folderOf('D:\\infra\\alpha\\')).toBe('D:/infra/alpha');
+    // A name that only starts like a home folder's is not one.
+    expect(folderOf('/Usersx/alice/a')).toBe('/Usersx/alice/a');
+  });
+
+  it('is empty when it says nothing: unknown, the home folder, a root', () => {
+    for (const cwd of ['', '  ', '~', '~/', '/Users/alice', '/home/alice/', 'C:\\Users\\alice', '/', 'C:\\']) expect(folderOf(cwd)).toBe('');
+  });
+
+  it('names its folders in order, without ~ or a drive, the last 8 at most', () => {
+    expect(folderNames('~/infra/alpha')).toEqual(['infra', 'alpha']);
+    expect(folderNames('D:/infra/alpha')).toEqual(['infra', 'alpha']);
+    expect(folderNames('~/a/b/c/d/e/f/g/h/i/j')).toEqual(['c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']);
+    expect(folderNames('')).toEqual([]);
+  });
+
+  it('gives the project as its last part, so a home folder never names a project', () => {
+    expect(projectOf('~/infra/alpha')).toBe('alpha');
+    expect(projectOf('/Users/alice')).toBe('');
+    expect(projectOf('C:\\Users\\alice\\code\\site\\')).toBe('site');
+    expect(projectOf('/work')).toBe('work');
+  });
+
+  it('adds its names to the tags once, after the harness, project and host, as recorded', () => {
+    expect(sessionTags({ harness: 'pi', project: 'alpha', host: 'beta', folder: '~/infra/alpha' })).toEqual(['pi', 'alpha', 'beta', 'infra']);
+    expect(sessionTags({ harness: 'pi', project: 'x', host: '', folder: '~/Infra/x/infra' })).toEqual(['pi', 'x', 'Infra', 'infra']);
+    expect(sessionTags({ harness: 'pi', project: '', host: '', folder: '' })).toEqual(['pi']);
+  });
+
+  it('a folder name with a space, a dot, a quote or another script is a YAML-safe tag', () => {
+    const odd = renderSession(session({ folder: '~/my notes/v1.2/"q"/café/東京', project: '東京', turns: [{ id: 'p1', n: 1, at: T0, prompt: 'q', response: 'a', interim: [], tools: [] }] }), BASE);
+    const text = odd.files.get('sessions/s1.md')!;
+    expect(text).toContain('tags: ["pi", "東京", "my notes", "v1.2", "\\"q\\"", "café"]');
+    expect(text).toContain('folder: "~/my notes/v1.2/\\"q\\"/café/東京"');
+    expect(odd.files.get('turns/s1/p1.md')).toContain('tags: ["pi", "東京", "my notes", "v1.2", "\\"q\\"", "café"]');
+  });
+});
+
 describe('a session\'s files', () => {
   const garden = session({
     turns: [
@@ -123,6 +176,7 @@ describe('a session\'s files', () => {
         "name": "Garden notes",
         "harness": "pi",
         "project": "layman",
+        "folder": "~/projects/layman",
         "host": "",
         "started": "2026-11-02T09:14:03.000Z",
         "last_active": "2026-11-02T09:15:03.000Z",
@@ -154,7 +208,7 @@ describe('a session\'s files', () => {
       title: "key: \\"value\\" # not a comment"
       description: "pi · layman · turn 1 of session Garden notes"
       resource: "http://layman.example:8880/s/s1/t/p1"
-      tags: ["pi", "layman"]
+      tags: ["pi", "layman", "projects"]
       timestamp: "2026-11-02T09:14:03.000Z"
       layman: { session: "s1", turn: "p1", n: 1 }
       sources:
@@ -206,7 +260,7 @@ describe('a session\'s files', () => {
       title: "Messages: key: \\"value\\" # not a comment"
       description: "pi · layman · turn 1 of session Garden notes"
       resource: "http://layman.example:8880/s/s1/t/p1"
-      tags: ["pi", "layman"]
+      tags: ["pi", "layman", "projects"]
       timestamp: "2026-11-02T09:14:03.000Z"
       layman: { session: "s1", turn: "p1", n: 1 }
       sources:
@@ -232,9 +286,10 @@ describe('a session\'s files', () => {
       title: "Garden notes"
       description: "pi · layman · 2 turns from 2026-11-02"
       resource: "http://layman.example:8880/s/s1"
-      tags: ["pi", "layman"]
+      tags: ["pi", "layman", "projects"]
       harness: "pi"
       project: "layman"
+      folder: "~/projects/layman"
       started: "2026-11-02T09:14:03.000Z"
       last_active: "2026-11-02T09:15:03.000Z"
       turns: 2
@@ -248,6 +303,7 @@ describe('a session\'s files', () => {
         facts:
           - { id: harness, at: { field: harness }, source: record, mode: derived, extract: { kind: json-pointer, pointer: "/session/harness" } }
           - { id: project, at: { field: project }, source: record, mode: derived, extract: { kind: json-pointer, pointer: "/session/project" } }
+          - { id: folder, at: { field: folder }, source: record, mode: derived, extract: { kind: json-pointer, pointer: "/session/folder" } }
           - { id: started, at: { field: started }, source: record, mode: derived, extract: { kind: json-pointer, pointer: "/session/started" } }
           - { id: last-active, at: { field: last_active }, source: record, mode: derived, extract: { kind: json-pointer, pointer: "/session/last_active" } }
           - { id: turns, at: { field: turns }, source: record, mode: derived, extract: { kind: json-pointer, pointer: "/session/turns" } }
@@ -273,7 +329,7 @@ describe('a session\'s files', () => {
   it('an unnamed, remote session is titled by its harness and id and tagged with its host', () => {
     const remote = renderSession(session({ id: 'abcdef0123456789', name: '', host: 'Odyssey', turns: garden.turns.slice(1) }), BASE);
     expect(remote.entry.title).toBe('pi session abcdef01');
-    expect(remote.files.get('sessions/abcdef0123456789.md')).toContain('tags: ["pi", "layman", "Odyssey"]');
+    expect(remote.files.get('sessions/abcdef0123456789.md')).toContain('tags: ["pi", "layman", "Odyssey", "projects"]');
     expect(remote.files.get(`turns/abcdef0123456789/${safeName('p/2~x')}.md`)).toContain(
       'description: "pi · layman · on Odyssey · turn 2 of pi session abcdef01"',
     );

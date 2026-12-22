@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { randomBytes } from 'crypto';
-import { STORE_CONFIG, renderIndexes, type RenderedEntry } from './render.js';
+import { RENDER_FORMAT, STORE_CONFIG, renderIndexes, type RenderedEntry } from './render.js';
 import type { StoreSettings } from './source.js';
 
 /** Layman's bookkeeping: a dot-folder Silica never reads. Its presence is what makes a folder a Layman store. */
@@ -34,6 +34,8 @@ export interface Manifest {
   settings: StoreSettings;
   /** The base of the addresses in the concepts when they were written: a change makes every session behind. */
   baseUrl: string;
+  /** `RENDER_FORMAT` when the store was written; absent is 1. Another makes every session behind. */
+  format?: number;
   /** The bundle's size, without the manifest. */
   files: number;
   bytes: number;
@@ -148,5 +150,8 @@ export function storeRoot(entries: RenderedEntry[]): Map<string, string> {
   files.set('.silica/config.yaml', STORE_CONFIG);
   return files;
 }
+
+/** The store was written by another `renderSession` than this one's: Update rewrites every session. */
+export const outdated = (m: Manifest): boolean => (m.format ?? 1) !== RENDER_FORMAT;
 
 export const manifestText = (m: Manifest): string => JSON.stringify(m, null, 1) + '\n';

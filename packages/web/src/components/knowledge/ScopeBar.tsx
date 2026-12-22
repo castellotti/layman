@@ -89,7 +89,12 @@ export function ScopeBar({ scope, name, recorded, gloveToken, info, stale, infoE
         <span aria-live="polite" style={{ fontFamily: 'var(--font-mono)' }}>
           {infoError ? '' : info && !stale ? `${count(info.turns, 'turn')} in ${count(info.sessions, 'session')}` : '…'}
         </span>
-        {info && (behind > 0 ? (
+        {info && (info.outdated ? (
+          <button type="button" onClick={() => store.openSettings('silica')} style={{ ...buttonStyle('plain'), height: 22, fontSize: 11 }}
+            title="The store was written by an earlier Layman. Questions still work; Update in Settings → Extensions → Silica rewrites it once.">
+            store needs Update
+          </button>
+        ) : behind > 0 ? (
           <button type="button" onClick={() => store.openSettings('silica')} style={{ ...buttonStyle('plain'), height: 22, fontSize: 11 }}
             title={`A question brings the sessions it asks about up to date first (their new turns are added). Update in Settings → Extensions → Silica brings the whole store up to date.`}>
             {count(behind, 'session')} behind

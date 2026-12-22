@@ -10,6 +10,7 @@ import { tmpdir } from 'os';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { REMOTE, makeDb, makeGenerator, seed } from './testing.js';
+import { safeName } from './render.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const bin = process.env.SILICA_BIN || join(repoRoot, '..', 'silica', 'packages', 'cli', 'dist', 'silica.mjs');
@@ -43,7 +44,7 @@ describe.skipIf(!present)('the store, checked by Silica', () => {
       ['no answer yet', ''],
     ],
   });
-  seed(db, { id: 'odd/id:1', harness: 'claude-code', cwd: '/home/me/layman', turns: [['Fix the build', 'Done.']] });
+  seed(db, { id: 'odd/id:1', harness: 'claude-code', cwd: '/home/me/my infra/v1.2/café', turns: [['Fix the build', 'Done.']] });
   seed(db, { id: 's-far', host: REMOTE, turns: [['Remote question', 'Remote answer']] });
   db.prepare(
     "INSERT INTO recorded_events (id, session_id, type, timestamp, agent_type, data_json) VALUES ('t1', 's-garden', 'tool_call_completed', ?, 'pi', ?)",
@@ -79,7 +80,9 @@ describe.skipIf(!present)('the store, checked by Silica', () => {
     expect(failed, footnotes.length === failed.length && failed.length > 0
       ? `only the footnote fact drifted: rebuild Silica (${bin}) from a main with the footnote fix`
       : JSON.stringify(failed, null, 1)).toEqual([]);
-    // Five turns, one turn's messages and tools, three sessions of five fields.
-    expect(report.facts.length).toBe(5 + 1 + 1 + 3 * 5);
+    // A folder whose names hold a space, a dot and an accent: its fact and its tags pass Silica's checks.
+    expect(keys).toContain(`sessions/${safeName('odd/id:1')}#folder`);
+    // Five turns, one turn's messages and tools, three sessions of six fields.
+    expect(report.facts.length).toBe(5 + 1 + 1 + 3 * 6);
   });
 });

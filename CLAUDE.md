@@ -714,6 +714,19 @@ Rules that must not be relaxed casually:
   comparison: `last_seen` **and** the recorded event count per session against the manifest,
   because `last_seen` is not moved by every event, plus the session's name and origin host name
   (a rename moves neither) and the address base (`publicUrl`), which every concept holds.
+- **A change to what `render.ts` writes for an unchanged record raises `RENDER_FORMAT`.** The manifest
+  records it (`format`, absent = 1) and a store in another format counts every session as behind
+  (`outdated`, in the status and the scope info, beside the `baseUrl` rule): no record moved, so
+  without it Update would be asked for by nothing and the old files would stay. A question's prepare
+  does not count the format (it would re-render up to 200 sessions at every question, which stay
+  pending until Update) and keeps the manifest's `format`, so the status still asks for Update.
+- **A session's folder is `folderOf(cwd)`** (`render.ts`, pure, by the path's shape): relative to the
+  recording host's home (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>` become `~`, the PII
+  filter's rule), separators `/`, the home folder itself empty; `project` is its last part. It is the
+  session fact `folder` and, by `sessionTags` (its names but `~` and a drive, the last 8, after harness,
+  project and host, no repeats), tags on the session and every turn concept, because Silica weighs tags
+  twice the text and a question names folders. Never put a home folder's absolute path in the store. A
+  gloved session's is `/work` as recorded: the host folder is only in glove's registry, not a record.
 - **Only Layman writes the store, and only inside it**: every write and delete goes through
   `ensureInside` (resolve + realpath containment) and is atomic (temp file, rename). Generate
   refuses a folder that is neither empty nor a Layman store (no `.layman/manifest.json`) and writes

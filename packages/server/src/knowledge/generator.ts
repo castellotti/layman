@@ -11,14 +11,14 @@ import { rm } from 'fs/promises';
 import { basename, dirname, join, relative, sep } from 'path';
 import type { Database } from '../db/database.js';
 import type { TimelineEvent } from '../events/types.js';
-import { ROOT_FOLDERS, deploymentConfig } from './render.js';
+import { RENDER_FORMAT, ROOT_FOLDERS, deploymentConfig } from './render.js';
 import { inStore, listSessions, renderStored, type SessionSummary, type StoreSettings } from './source.js';
 import { behindInScope, isBehind, prepareStore, type PrepareResult } from './prepare.js';
 import { withinFor, type KnowledgeScope } from './scope.js';
 import { applyCorrections, type ApplyResult } from './apply.js';
 import type { SilicaFact } from './silica-types.js';
 import {
-  MANIFEST, StoreError, ensureInside, entryFiles, folderState, manifestText, readManifest, realExisting, removeStoreFile, storeRoot,
+  MANIFEST, StoreError, ensureInside, entryFiles, folderState, manifestText, outdated, readManifest, realExisting, removeStoreFile, storeRoot,
   within, writeAtomic, writeIfChanged, writeIfDiffers,
   type Manifest, type ManifestSession,
 } from './store-files.js';
@@ -53,6 +53,8 @@ export interface StoreStatus {
   updatedAt: number | null;
   /** Sessions whose records differ from what the store was made from (new, changed, gone or excluded). */
   behind: number;
+  /** The store was written by an older Layman (`RENDER_FORMAT`): every session is behind until Update. */
+  outdated: boolean;
   running: StoreProgress | null;
 }
 
@@ -92,6 +94,8 @@ export interface ScopeInfo {
   /** The most prefixes one lookup would carry. */
   prefixes: number;
   tooWide: boolean;
+  /** The store was written by an older Layman: questions work, but Update should be run. */
+  outdated: boolean;
 }
 
 /** A query needs a store and there is none: Generate first. */
@@ -141,6 +145,7 @@ export class KnowledgeGenerator {
       generatedAt: manifest?.generatedAt ?? null,
       updatedAt: manifest?.updatedAt ?? null,
       behind: manifest ? this.behind(manifest) : 0,
+      outdated: manifest ? outdated(manifest) : false,
       running: this.progress,
     };
   }
@@ -149,7 +154,8 @@ export class KnowledgeGenerator {
   private behind(manifest: Manifest): number {
     const { scoped } = this.scoped();
     const ids = new Set(scoped.map((s) => s.id));
-    const moved = manifest.baseUrl !== this.deps.baseUrl();
+    // A new address base or rendering changes every concept, though no record moved.
+    const moved = manifest.baseUrl !== this.deps.baseUrl() || outdated(manifest);
     const changed = scoped.filter((s) => {
       const e = manifest.sessions[s.id];
       return moved || e?.pending || isBehind(s, e);
@@ -250,6 +256,7 @@ export class KnowledgeGenerator {
       missing: p.missing,
       prefixes: Math.max(p.turns.length, p.sessions.length),
       tooWide: p.tooWide,
+      outdated: outdated(manifest),
     };
   }
 
@@ -351,7 +358,7 @@ export class KnowledgeGenerator {
       }
       for (const [rel, text] of storeRoot(Object.values(sessions))) put(rel, text);
       const at = this.now();
-      writeAtomic(join(temp, MANIFEST), manifestText({ v: 1, generatedAt: at, updatedAt: at, settings, baseUrl, files, bytes, sessions }));
+      writeAtomic(join(temp, MANIFEST), manifestText({ v: 1, generatedAt: at, updatedAt: at, settings, baseUrl, format: RENDER_FORMAT, files, bytes, sessions }));
       const old = swapInto(temp, dir, state);
       if (old) await rm(old, { recursive: true, force: true });
       result = { sessions: countKept(sessions), written: files, removed: 0, unchanged: 0 };
@@ -393,7 +400,7 @@ export class KnowledgeGenerator {
     drop(ROOT_FOLDERS.map(({ folder }) => `${folder}/index.md`).filter((rel) => !root.has(rel)));
 
     writeAtomic(join(dir, MANIFEST), manifestText({
-      v: 1, generatedAt: before.generatedAt, updatedAt: this.now(), settings, baseUrl: this.deps.baseUrl(), files, bytes, sessions,
+      v: 1, generatedAt: before.generatedAt, updatedAt: this.now(), settings, baseUrl: this.deps.baseUrl(), format: RENDER_FORMAT, files, bytes, sessions,
     }));
     this.writeDeployment(dir);
     result.sessions = countKept(sessions);

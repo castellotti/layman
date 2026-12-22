@@ -9,7 +9,7 @@ const GEN = Date.UTC(2026, 11, 12, 14, 2);
 const base: StoreStatus = {
   dir: '~/.local/share/layman/silica/store', exists: true, foreign: false,
   sessions: 1259, turns: 8484, files: 25000, bytes: 96_000_000,
-  generatedAt: GEN, updatedAt: GEN, behind: 3, running: null,
+  generatedAt: GEN, updatedAt: GEN, behind: 3, outdated: false, running: null,
 };
 
 describe('the store line', () => {
@@ -28,6 +28,8 @@ describe('the store line', () => {
   });
 
   it('says there is none, or that the folder holds something else', () => {
+    expect(storeLine({ ...base, behind: 1259, outdated: true }, 'UTC'))
+      .toBe('1,259 sessions · 8,484 turns · 96 MB · generated 12 Dec 14:02 · written by an earlier Layman: Update rewrites it');
     expect(storeLine({ ...base, exists: false })).toBe('No store yet.');
     expect(storeLine({ ...base, exists: false, foreign: true })).toMatch(/^This folder holds something else/);
   });

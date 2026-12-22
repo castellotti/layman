@@ -32,6 +32,8 @@ export interface StoreStatus {
   generatedAt: number | null;
   updatedAt: number | null;
   behind: number;
+  /** Written by an older Layman (the server's `RENDER_FORMAT`): every session is behind until Update. */
+  outdated: boolean;
   running: StoreProgress | null;
 }
 
@@ -182,7 +184,8 @@ export function storeLine(s: StoreStatus, zone?: string): string {
     count(s.turns, 'turn'),
     formatBytes(s.bytes),
     when,
-    s.behind > 0 ? `${count(s.behind, 'session')} behind` : 'in step with the records',
+    s.outdated ? 'written by an earlier Layman: Update rewrites it'
+      : s.behind > 0 ? `${count(s.behind, 'session')} behind` : 'in step with the records',
   ].filter(Boolean).join(' · ');
 }
 
