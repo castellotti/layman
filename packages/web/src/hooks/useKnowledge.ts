@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import type { ActivityRow, KnowledgeQuery, KnowledgeQuerySummary, KnowledgeScope, KnowledgeScopeInfo } from '../lib/knowledge-types.js';
 import { scopeKey } from '../lib/knowledge-scope.js';
 import { useKnowledgeStore } from '../stores/knowledgeStore.js';
+import { useSessionStore } from '../stores/sessionStore.js';
 import { getJson } from './useNetTrace.js';
 
 /** A scope's counts are asked for this long after it last changed, so a run of clicks asks once. */
@@ -69,6 +70,30 @@ export function useKnowledgeQuery(enabled: boolean, id: string | null, onResolve
 /** Asks a question; resolves with its id (its steps arrive as frames). Throws the server's refusal in words. */
 export async function askQuestion(question: string, scope: KnowledgeScope): Promise<string> {
   return (await send<{ id: string }>('queries', 'POST', { question, scope })).id;
+}
+
+/**
+ * Asks a question and shows it once it is kept, with the request's progress and refusal for the
+ * asker's own UI. `ask` resolves true when the question was asked.
+ */
+export function useAsk(): { asking: boolean; error: string | null; ask: (question: string, scope: KnowledgeScope) => Promise<boolean> } {
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ask = async (question: string, scope: KnowledgeScope) => {
+    setAsking(true);
+    setError(null);
+    try {
+      const id = await askQuestion(question, scope);
+      setAsking(false);
+      useSessionStore.getState().showKnowledgeQuery(id);
+      return true;
+    } catch (e) {
+      setAsking(false);
+      setError((e as Error).message);
+      return false;
+    }
+  };
+  return { asking, error, ask };
 }
 
 /** The kept questions, newest first. */

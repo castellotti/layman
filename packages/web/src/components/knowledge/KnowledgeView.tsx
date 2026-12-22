@@ -13,7 +13,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { RecordedSession } from '../../lib/types.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import { useKnowledgeStatus } from '../../hooks/useKnowledgeStatus.js';
-import { askQuestion, useKnowledgeActivity, useKnowledgeQuery, useKnowledgeScopeInfo } from '../../hooks/useKnowledge.js';
+import { useAsk, useKnowledgeActivity, useKnowledgeQuery, useKnowledgeScopeInfo } from '../../hooks/useKnowledge.js';
 import { scopeOf, scopeWords } from '../../lib/knowledge-scope.js';
 import { silicaLine } from '../../lib/knowledge-format.js';
 import { sessionDisplayName } from '../../lib/session-state.js';
@@ -107,8 +107,7 @@ function KnowledgePane() {
   const { rows: activityRows, error: activityError } = useKnowledgeActivity(activity, scope, bump + activityBump);
 
   const [question, setQuestion] = useState('');
-  const [asking, setAsking] = useState(false);
-  const [askError, setAskError] = useState<string | null>(null);
+  const { asking, error: askError, ask: askScope } = useAsk();
   const silica = status ? silicaLine(status.silica) : null;
   const blocked = status === null ? (statusError ? 'The store’s state could not be read' : 'Reading the store’s state…')
     : !ready ? 'Generate the store first'
@@ -119,18 +118,10 @@ function KnowledgePane() {
   const ask = async () => {
     const q = question.trim();
     if (!q || blocked || asking) return;
-    setAsking(true);
-    setAskError(null);
-    try {
-      const id = await askQuestion(q, scope);
-      setQuestion('');
-      useSessionStore.getState().showKnowledgeQuery(id);
-    } catch (e) {
-      setAskError((e as Error).message);
-    } finally {
-      setAsking(false);
-    }
+    if (await askScope(q, scope)) setQuestion('');
   };
+  // What a question will cover, before it is asked: the scope is the tab's own and easy to forget.
+  const scopeLine = `Asking: ${scopeWords(scope, name)}`;
 
   const [historyAt, setHistoryAt] = useState<DOMRect | null>(null);
   const closeHistory = useCallback(() => setHistoryAt(null), []);
@@ -229,13 +220,12 @@ function KnowledgePane() {
             flex: 1, minWidth: 160, height: 30, padding: sp('0 10px'), fontSize: 13, fontFamily: 'var(--font-ui)', color: 'var(--text)',
             background: 'var(--bg-card)', border: 'var(--stroke) solid var(--border-strong)', borderRadius: rad(6), outline: 'none',
           }} />
-        {/* What a question will cover, before it is asked: the scope is the tab's own and easy to forget. */}
         {!activity && (
-          <span title={`Asking: ${scopeWords(scope, name)}`} style={{
+          <span title={scopeLine} style={{
             flexShrink: 1, minWidth: 0, maxWidth: '38%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             fontSize: 11.5, color: 'var(--text-muted)',
           }}>
-            Asking: {scopeWords(scope, name)}
+            {scopeLine}
           </span>
         )}
         <button type="submit" disabled={blocked !== null || asking || !question.trim()} style={{ ...buttonStyle('primary'), opacity: blocked || !question.trim() ? 0.5 : 1 }}>Ask</button>
