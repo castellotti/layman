@@ -1,5 +1,5 @@
 /**
- * Every Silica action Layman knows of, newest first (`GET /api/knowledge/activity`), with who made it:
+ * Every Silica action Layman knows of, newest first (`POST` or `GET /api/knowledge/activity`), with who made it:
  *
  * - **Layman** (the Knowledge tab): its kept questions (`knowledge_queries`). They never pass through
  *   a harness or `EventStore`, so they cannot be mistaken for anything else.

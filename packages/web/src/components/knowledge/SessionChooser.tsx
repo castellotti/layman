@@ -49,9 +49,12 @@ export function SessionChooser({ anchor, sessions, chosen, onClose }: {
   const { rows: all, unrecorded } = useMemo(() => chooserRows(sessions ?? [], sessions ? chosen : null, liveAtOpen), [sessions, chosen, liveAtOpen]);
   const harnesses = useMemo(() => [...new Set(all.map((s) => s.agentType).filter(Boolean))].sort(), [all]);
   const shown = useMemo(() => shownSessions(all, { query, harness }), [all, query, harness]);
-  const used = usedIds(ticked, shown).length;
-  const hidden = hiddenTicked(ticked, shown, all);
-  const result = sessions === null ? 'none' : applied(ticked, shown, all.length);
+  // Walked once per tick or filter change, not at every render (a refit of the width re-renders too).
+  const { used, hidden, result } = useMemo(() => ({
+    used: usedIds(ticked, shown).length,
+    hidden: hiddenTicked(ticked, shown, all),
+    result: sessions === null ? 'none' as const : applied(ticked, shown, all.length),
+  }), [ticked, shown, all, sessions]);
 
   // As wide as the harness chips need on one row, within the window: measured, since labels, the chosen
   // chip's weight and density vary. The chips' own box is watched, so any of them changing refits.

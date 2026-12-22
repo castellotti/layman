@@ -301,7 +301,7 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     return { deleted: 1 };
   });
 
-  const activity = (reply: FastifyReply, body: Record<string, unknown>, rawLimit: unknown) => {
+  const activity = (reply: FastifyReply, body: unknown, rawLimit: unknown) => {
     const scope = parseScope(body);
     if (typeof scope === 'string') return reply.code(400).send({ error: scope });
     const limit = Math.min(Math.max(Number.parseInt(String(rawLimit ?? ''), 10) || ACTIVITY_LIMIT, 1), MAX_ACTIVITY_LIMIT);
@@ -321,9 +321,8 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
   // list of hundreds of session ids in a query string passes Node's 16 KB header limit (431).
   fastify.post<{ Body: unknown }>('/api/knowledge/activity', async (request, reply) => {
     if (!deps.enabled()) return off(reply);
-    const body = request.body && typeof request.body === 'object' ? request.body as Record<string, unknown> : null;
-    if (!body) return reply.code(400).send({ error: 'A scope is required.' });
-    return activity(reply, body, body.limit);
+    // parseScope refuses a body that is not an object.
+    return activity(reply, request.body, (request.body as { limit?: unknown } | null)?.limit);
   });
 
   fastify.delete('/api/knowledge/queries', async (_request, reply) => {
