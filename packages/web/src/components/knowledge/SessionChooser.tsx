@@ -1,13 +1,14 @@
 /**
  * Choose the Knowledge tab's sessions: All sessions, the header's session as a shortcut, or some
- * from the recorded list (search, a harness filter, checkboxes). The choice is the tab's alone
+ * from the recorded list (search, a harness filter, a folder, checkboxes). The choice is the tab's alone
  * (`knowledgeSessions`): the header and the other tabs never follow it, and it never follows them.
  * What "Use these" applies is `lib/knowledge-chooser.ts`'s rule: the rows ticked and shown.
  */
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RecordedSession } from '../../lib/types.js';
 import { harnessLabel } from '../../lib/knowledge-format.js';
-import { applied, chooserRows, hiddenTicked, selectAll, shownSessions, usedIds } from '../../lib/knowledge-chooser.js';
+import { applied, chooserRows, filterWords, folderTree, hiddenTicked, selectAll, shownSessions, usedIds } from '../../lib/knowledge-chooser.js';
+import { FolderField } from './FolderField.js';
 import { sessionDisplayName } from '../../lib/session-state.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import { FilterChip, SearchInput } from '../primitives/index.js';
@@ -39,6 +40,7 @@ export function SessionChooser({ anchor, sessions, chosen, onClose }: {
   const live = useSessionStore((s) => s.sessions);
   const [query, setQuery] = useState('');
   const [harness, setHarness] = useState<string | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
   // The scope's own sessions are ticked to begin with; none for all sessions.
   const [ticked, setTicked] = useState<Set<string>>(() => new Set(chosen ?? []));
   const list = useRef<HTMLDivElement>(null);
@@ -48,7 +50,9 @@ export function SessionChooser({ anchor, sessions, chosen, onClose }: {
   const [liveAtOpen] = useState(() => live);
   const { rows: all, unrecorded } = useMemo(() => chooserRows(sessions ?? [], sessions ? chosen : null, liveAtOpen), [sessions, chosen, liveAtOpen]);
   const harnesses = useMemo(() => [...new Set(all.map((s) => s.agentType).filter(Boolean))].sort(), [all]);
-  const shown = useMemo(() => shownSessions(all, { query, harness }), [all, query, harness]);
+  const folders = useMemo(() => folderTree(all), [all]);
+  const filters = useMemo(() => ({ query, harness, folder }), [query, harness, folder]);
+  const shown = useMemo(() => shownSessions(all, filters), [all, filters]);
   // Walked once per tick or filter change, not at every render (a refit of the width re-renders too).
   const { used, hidden, result } = useMemo(() => ({
     used: usedIds(ticked, shown).length,
@@ -107,6 +111,7 @@ export function SessionChooser({ anchor, sessions, chosen, onClose }: {
       <div style={{ display: 'flex', gap: sp(6), alignItems: 'center', marginBottom: sp(6) }}>
         <SearchInput value={query} onChange={setQuery} placeholder="Search sessions" flex={1} minWidth={160} />
       </div>
+      <FolderField folders={folders} folder={folder} onChange={setFolder} />
       {/* Always mounted (hidden with one harness) so the popover's width is measured from it; scrolls only past the window. */}
       <div ref={chips} role="group" aria-label="Harness" style={{
         display: harnesses.length > 1 ? 'flex' : 'none', flexWrap: 'nowrap', whiteSpace: 'nowrap', gap: sp(4), marginBottom: sp(6), overflowX: 'auto', flexShrink: 0,
@@ -150,7 +155,7 @@ export function SessionChooser({ anchor, sessions, chosen, onClose }: {
         <span aria-live="polite" style={{ flex: 1, minWidth: 0, fontSize: 11, color: 'var(--text-muted)' }}>
           {sessions === null ? '' : used === 0 ? 'None ticked: tick sessions, or choose All sessions' : `${n(used)} ticked`}
           {sessions !== null && hidden > 0 && (
-            <span style={{ color: 'var(--warn)' }}> · {n(hidden)} hidden by the {query.trim() && harness ? 'search and filter' : query.trim() ? 'search' : 'filter'}, not used</span>
+            <span style={{ color: 'var(--warn)' }}> · {n(hidden)} hidden by the {filterWords(filters)}, not used</span>
           )}
         </span>
         <button type="button" disabled={result === 'none'} onClick={() => { if (result !== 'none') choose(result); }}

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { join, relative } from 'path';
 import { tmpdir } from 'os';
 import { MANIFEST, StoreError, ensureInside, readManifest } from './store-files.js';
+import { RENDER_FORMAT } from './render.js';
 import * as fs from 'fs';
 import { StoreBusyError, swapInto } from './generator.js';
 import { REMOTE, addTurn, makeDb, makeGenerator, seed, storeTree as tree } from './testing.js';
@@ -257,6 +258,26 @@ describe('behind', () => {
     where.baseUrl = 'https://layman.example';
     // Every session in scope, the one with no turn too.
     expect(generator.status().behind).toBe(3);
+  });
+  it('a store written by an older Layman is behind in every session until Update, which rewrites what differs once', async () => {
+    const { dir, generator } = makeGenerator(garden());
+    await generator.generate();
+    expect(readManifest(dir)!.format).toBe(RENDER_FORMAT);
+    const current = tree(dir);
+    // The store as format 1 wrote it: no format in the manifest, no folder in the snapshots or session concepts.
+    const m = readManifest(dir)!;
+    delete m.format;
+    writeFileSync(join(dir, MANIFEST), JSON.stringify(m, null, 1) + '\n');
+    const old = Object.keys(current).filter((rel) => /^(snapshots|sessions)\/s-/.test(rel));
+    for (const rel of old) writeFileSync(join(dir, rel), current[rel].replace(/^ *"?folder"?: .*\n/gm, '').replace(/^ *- \{ id: folder, .*\n/gm, ''));
+    expect(generator.status()).toMatchObject({ behind: 3, outdated: true });
+
+    const first = await generator.update();
+    // Exactly the files format 1 wrote otherwise (the manifest is not counted).
+    expect(first.written).toBe(old.length);
+    expect(tree(dir)).toEqual(current);
+    expect(generator.status()).toMatchObject({ behind: 0, outdated: false });
+    expect((await generator.update()).written).toBe(0);
   });
 });
 

@@ -32,6 +32,8 @@ export interface StoreStatus {
   generatedAt: number | null;
   updatedAt: number | null;
   behind: number;
+  /** Written by an older Layman (the server's `RENDER_FORMAT`): every session is behind until Update. */
+  outdated: boolean;
   running: StoreProgress | null;
 }
 
@@ -105,7 +107,7 @@ export function shortTime(ms: number, zone?: string): string {
 
 /** A session fact's field, by the fact id after `#` in its key (`render.ts`'s `SESSION_FIELDS`). */
 const SESSION_FIELD_WORDS: Record<string, string> = {
-  harness: 'Harness', project: 'Project', started: 'Started', 'last-active': 'Last active', turns: 'Turns',
+  harness: 'Harness', project: 'Project', folder: 'Folder', started: 'Started', 'last-active': 'Last active', turns: 'Turns',
 };
 
 /** A prompt shorter than this ("y", "go on") says nothing alone, so the label adds the response's start. */
@@ -182,7 +184,8 @@ export function storeLine(s: StoreStatus, zone?: string): string {
     count(s.turns, 'turn'),
     formatBytes(s.bytes),
     when,
-    s.behind > 0 ? `${count(s.behind, 'session')} behind` : 'in step with the records',
+    s.outdated ? 'written by an earlier Layman: Update rewrites it'
+      : s.behind > 0 ? `${count(s.behind, 'session')} behind` : 'in step with the records',
   ].filter(Boolean).join(' · ');
 }
 

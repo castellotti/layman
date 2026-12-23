@@ -227,7 +227,7 @@ describe('scope', () => {
     const scope = (payload: object) => app.inject({ method: 'POST', url: '/api/knowledge/scope', payload });
     expect((await scope({ sessions: null })).statusCode).toBe(409);
     await generated();
-    expect((await scope({ sessions: null, from: null, to: null })).json()).toEqual({ sessions: 2, turns: 3, behind: 0, missing: 0, prefixes: 1, tooWide: false });
+    expect((await scope({ sessions: null, from: null, to: null })).json()).toEqual({ sessions: 2, turns: 3, behind: 0, missing: 0, prefixes: 1, tooWide: false, outdated: false });
     expect((await scope({ sessions: ['s-code', 'nope'] })).json()).toMatchObject({ sessions: 1, turns: 1, missing: 1, prefixes: 1 });
     expect((await scope({ sessions: 'all' })).statusCode).toBe(400);
   });

@@ -8,6 +8,9 @@
  */
 import { createHash } from 'crypto';
 import { buildUrl } from '../export/urls.js';
+import { folderNames, folderOf } from './folder.js';
+
+export { folderNames, folderOf };
 
 /** One turn as the store holds it: the turn rule's prompt and answer, and what else it did. */
 export interface StoreTurn {
@@ -32,8 +35,10 @@ export interface StoreSession {
   name: string;
   /** Its agent type. */
   harness: string;
-  /** The last part of its cwd, else empty. */
+  /** The last part of its folder, else empty. */
   project: string;
+  /** Its working folder as `folderOf` writes it (`~/a/b`), else empty. */
+  folder: string;
   /** The origin host's name; empty for this host. */
   host: string;
   started: number;
@@ -152,11 +157,22 @@ export function sessionTitle(s: Pick<StoreSession, 'id' | 'name' | 'harness'>): 
   return s.name.replace(/\s+/g, ' ').trim() || `${s.harness} session ${s.id.slice(0, 8)}`;
 }
 
-/** The last part of a cwd, else empty (the home folder, redacted to `~`, says nothing). */
+/**
+ * The version of what `renderSession` writes. The manifest records it, and a store written in
+ * another counts every session as behind, so Update rewrites them all once: without it a change
+ * to every concept (a new fact, new tags) would leave the old files in place, since no record moved.
+ * Raise it with any change to the bytes rendered for an unchanged record.
+ */
+export const RENDER_FORMAT = 2;
+
+/** The last part of a cwd's folder, else empty (the home folder, redacted to `~` or not, says nothing). */
 export function projectOf(cwd: string): string {
-  const parts = cwd.split(/[\\/]+/).filter(Boolean);
-  const last = parts[parts.length - 1] ?? '';
-  return last === '~' ? '' : last;
+  return folderOf(cwd).split('/').filter((n) => n !== '~').pop() ?? '';
+}
+
+/** A session's tags: its harness, project and host, then its folder's names not already there. */
+export function sessionTags(s: Pick<StoreSession, 'harness' | 'project' | 'host' | 'folder'>): string[] {
+  return [...new Set([s.harness, s.project, s.host, ...folderNames(s.folder)].filter(Boolean))];
 }
 
 /** A turn's text as stored: the prompt and the final answer. */
@@ -207,6 +223,7 @@ function snapshotText(s: StoreSession): string {
       name: s.name,
       harness: s.harness,
       project: s.project,
+      folder: s.folder,
       host: s.host,
       started: iso(s.started),
       last_active: iso(s.lastActive),
@@ -262,12 +279,13 @@ ${body}`;
 }
 
 /** The session's fields, each a fact checked against the snapshot. A fact id is `[a-z0-9-]+` (Silica's rule), so `last_active`'s fact is `last-active`. */
-const SESSION_FIELDS = ['harness', 'project', 'started', 'last_active', 'turns'] as const;
+const SESSION_FIELDS = ['harness', 'project', 'folder', 'started', 'last_active', 'turns'] as const;
 
 function sessionConcept(s: StoreSession, entry: RenderedEntry, tags: string[], snapshot: string, baseUrl: string): string {
   const values: Record<(typeof SESSION_FIELDS)[number], string> = {
     harness: q(s.harness),
     project: q(s.project),
+    folder: q(s.folder),
     started: q(iso(s.started)),
     last_active: q(iso(s.lastActive)),
     turns: String(s.turns.length),
@@ -303,7 +321,7 @@ export function renderSession(s: StoreSession, baseUrl: string): RenderedSession
   const title = sessionTitle(s);
   const label = s.name.trim() ? `session ${title}` : title;
   const where = [s.harness, s.project, s.host && `on ${s.host}`].filter(Boolean);
-  const tags = [s.harness, s.project, s.host].filter(Boolean);
+  const tags = sessionTags(s);
   const day = iso(s.started).slice(0, 10);
   const entry: RenderedEntry = {
     dir,

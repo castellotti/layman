@@ -85,6 +85,8 @@ export interface KnowledgeScopeInfo {
   missing: number;
   prefixes: number;
   tooWide: boolean;
+  /** The store was written by an older Layman: questions work, but Update should be run. */
+  outdated: boolean;
 }
 
 /**

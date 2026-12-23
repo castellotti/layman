@@ -203,8 +203,36 @@ Deeply, two to three times a week…
 
 The body is the snapshot's `text` byte for byte, so `silica verify` re-derives it exactly.
 
-A session concept holds five facts as frontmatter fields: `harness`, `project`, `started`, `last_active`
-(fact id `last-active`) and `turns`. These are what drift as a session goes on.
+A session concept holds six facts as frontmatter fields: `harness`, `project`, `folder`, `started`,
+`last_active` (fact id `last-active`) and `turns`. These are what drift as a session goes on.
+
+### Folders
+
+`folder` is the session's working folder relative to the home folder of the host that recorded it, written
+`~/infra/alpha`. A folder outside home is kept as recorded (with `/` as the separator), and the home folder
+itself, or an unknown one, is empty. The home folder's own path is never written into the store: a path that
+starts like one (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`, in any case, but not `/Users/Shared`)
+becomes `~`, the same rule as the PII filter, which already gives most records that form. So does what the
+filter leaves of a home folder whose name holds a space (`~ Lee/…`, since its rule stops at a space) and a
+shell's `~name`. `project` is the folder's last part.
+
+The folder's names, every part but `~` and a drive letter (at most the last 8), are also **tags** on the
+session and on each of its turns' concepts, after its harness, project and host and without repeating them.
+Silica weighs tags twice the text, so **naming a folder in a question reaches the sessions run under it**:
+"what do the sessions under ~/infra say about each machine?" finds the turns of `~/infra/alpha` and
+`~/infra/beta`, which a store holding only the last part (`alpha`, `beta`) could not.
+
+A glove sandbox records its working folder as `/work`, glove's mount inside the sandbox, and that is what
+the store holds for a gloved session: the folder on the host is known only to glove's registry, which is not
+one of Layman's records.
+
+### The format
+
+The manifest records the format the store was written in. A Layman that writes the store differently (this
+one added `folder` and the folder tags) counts every session as behind a store written by an earlier one,
+and Settings says "written by an earlier Layman: Update rewrites it". Questions still work meanwhile:
+a question refreshes only the sessions whose records moved, as always, writing their snapshots and new
+turns in the new format while the concepts already there keep the old one until Update.
 
 ### Silica's warnings
 
@@ -245,7 +273,8 @@ A session is **behind** when its records no longer match what the store was made
 - it was renamed;
 - its host was renamed;
 - it is gone or switched off;
-- Layman's public URL changed (every concept holds its address).
+- Layman's public URL changed (every concept holds its address);
+- the store was written by an earlier Layman (every session, once: see "The format").
 
 For scale, Generate on a database of 1,264 sessions took about 11 seconds. It produced 906 sessions with
 turns (5,902 turns, 18,821 files, 88 MB), and `silica verify --all` re-derived all 19,185 facts.
@@ -338,10 +367,16 @@ It is one screen in three bands:
   session**, the one chosen in the header, as a shortcut). The choice is the tab's own: the header's
   session does not change it, and it does not change the header or the other tabs, so what a question
   covers is always what this button says. The chooser lists the recorded sessions with a search and a
-  row of harness filters, the scope's own sessions ticked. **Select all** ticks every session the search
-  and filter show (also those past the 200 drawn), **Clear** unticks all, and **Use these** uses only
-  the sessions that are ticked **and shown**: a ticked session the search hides is not used, and the
-  footer says how many are hidden that way. Ticking every recorded session is All sessions. *Time*: the network tabs' range picker. For one session that glove sandboxed it
+  row of harness filters, the scope's own sessions ticked. **In folder** narrows the list to the sessions
+  run in a folder or under it: it suggests every folder the sessions ran in and each folder above them,
+  written as the store writes them (`~/infra`, `~/infra/alpha`, see "Folders"), with how many sessions
+  each holds; type to narrow the suggestions, choose one to filter, ✕ to clear. A folder matches on whole
+  names, so `~/infra` holds `~/infra/alpha` but not `~/infrastructure`. **Select all** ticks every
+  session the search, the harness filter and the folder show (also those past the 200 drawn), **Clear**
+  unticks all, and **Use these** uses only the sessions that are ticked **and shown**: a ticked session
+  the filters hide is not used, and the footer says how many are hidden that way. A folder is a way to
+  choose sessions, not a scope of its own: the question is asked of (and keeps) the sessions it gave,
+  so a session started in that folder later is not added. Ticking every recorded session is All sessions. *Time*: the network tabs' range picker. For one session that glove sandboxed it
   offers that session's runs, bursts and agent sessions as well as the calendar; otherwise the calendar
   alone. *Also search*: **Messages** (what the agent wrote between tool calls) and **Tool names** (the
   names of the tools each turn used), both off by default. On the right: what the scope holds
@@ -511,7 +546,7 @@ All under `/api/knowledge/`, all 404 while the extension is off.
 |---|---|
 | `GET /status` | The store, the Silica service (`silica: { url, reachable, within, layman, error, start }`, reused for 10 s and while the store is being written; `?probe=1` asks again), the model, the harnesses |
 | `POST /store/generate`, `/store/update`, `/store/remove` | The store's operations; progress as `knowledge:store` frames |
-| `POST /scope` | Body: a scope. Answers `{ sessions, turns, behind, missing, prefixes, tooWide }` |
+| `POST /scope` | Body: a scope. Answers `{ sessions, turns, behind, missing, prefixes, tooWide, outdated }` |
 | `POST /queries` | Body: `{ question, scope }`. Answers `202 { id }` and runs in the background; 400 for an empty question or a scope too wide, 409 with no store, 429 with 2 already running |
 | `GET /queries?limit=&before=<id>` | Kept questions, newest first, without their steps and facts; `before` is the last id of the page before |
 | `GET /queries/:id` | One, whole; an unambiguous id prefix of 8 or more characters works |

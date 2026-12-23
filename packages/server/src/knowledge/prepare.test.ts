@@ -31,6 +31,24 @@ describe('prepare', () => {
     expect(storeTree(dir)).toEqual(before);
   });
 
+  it('refreshes no session of an older store for its format alone, and keeps the format, so Update is still asked for', async () => {
+    const db = garden();
+    const { generator, dir } = makeGenerator(db);
+    await generator.generate();
+    const m = readManifest(dir)!;
+    delete m.format;
+    writeFileSync(join(dir, '.layman/manifest.json'), JSON.stringify(m, null, 1) + '\n');
+    const before = storeTree(dir);
+    expect((await generator.prepare(ALL)).refreshed).toBe(0);
+    expect(storeTree(dir)).toEqual(before);
+    expect(generator.scopeInfo({ ...ALL, interim: false, tools: false })).toMatchObject({ behind: 0, outdated: true });
+
+    addTurn(db, 's-garden', 'pi', 1, 'Mulch?', 'Straw.');
+    expect((await generator.prepare(ALL)).refreshed).toBe(1);
+    expect(readManifest(dir)!.format).toBeUndefined();
+    expect(generator.status().outdated).toBe(true);
+  });
+
   it('adds a new turn and rewrites the snapshot, but never an existing concept', async () => {
     const db = garden();
     const { generator, dir } = makeGenerator(db);
