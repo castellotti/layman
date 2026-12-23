@@ -177,6 +177,27 @@ export function applyMigrations(db: Database): void {
 
   applyKnowledgeMigration(db);
   recordMigration(db, 8);
+
+  applyKnowledgeThreadMigration(db);
+  recordMigration(db, 9);
+}
+
+/**
+ * Migration 9 — Knowledge conversations: a kept question is an exchange in a thread. `thread_id` is
+ * the thread's first question's id (a first question has its own), `parent_id` the exchange it
+ * follows (null for the first), `reanswer_of` the exchange whose checked facts it answered again
+ * (else null), `model_choice` the model asked for (`''`: Settings' model). Rows kept before this are
+ * each a thread of one. Still local only: no triggers and no SYNC_ENTITIES entry (migration 8).
+ */
+export function applyKnowledgeThreadMigration(db: Database): void {
+  addColumn(db, 'knowledge_queries', 'thread_id', 'thread_id TEXT');
+  addColumn(db, 'knowledge_queries', 'parent_id', 'parent_id TEXT');
+  addColumn(db, 'knowledge_queries', 'reanswer_of', 'reanswer_of TEXT');
+  addColumn(db, 'knowledge_queries', 'model_choice', "model_choice TEXT NOT NULL DEFAULT ''");
+  db.exec(`
+    UPDATE knowledge_queries SET thread_id = id WHERE thread_id IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_knowledge_queries_thread ON knowledge_queries(thread_id, asked_at);
+  `);
 }
 
 /**

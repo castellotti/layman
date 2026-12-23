@@ -781,6 +781,16 @@ Rules that must not be relaxed casually:
 - **The service must run with `--max-output`** (`MAX_OUTPUT`, in the start command and the deployment
   file's comment): Silica's default 32,000 characters dropped every fact of a lookup whose first turn was
   long. A cut (`truncated.omitted.facts`) is reported in the lookup step.
+- **A kept question is an exchange in a thread** (migration 9: `thread_id`, `parent_id`, `reanswer_of`,
+  `model_choice`; old rows are threads of one). A follow-up (`POST /queries` with `parent`) gets the
+  exchanges its parent closes (`QueryStore.chain`, the last 6, answers cut at 2,000) in the plan and answer
+  prompts (`historyBlock`, `planMessage`, `HISTORY_RULE`: earlier answers are never cited, and the latest
+  question's correction wins), and its parent's cited facts (at most 4, `MAX_CARRIED`) checked again with
+  `silica_verify { keys }` and placed after the new facts within the limit: Silica's answer has no value, so
+  the value is the parent's and only the verdict is new. **A re-answer runs the answer step alone**
+  (`runReanswer`) on the source's facts with their verdicts and check times as they were, and calls no
+  Silica tool: the answers stay comparable and nothing is checked twice. A thread holds at most 20
+  exchanges; a deleted parent makes its child a thread's first for history.
 - **Kept questions are local** (`knowledge_queries`, migration 8): no sync trigger and no
   `SYNC_ENTITIES` entry, like the network rollups, because a row says what one person asked. The
   question is passed through the PII string filter (`filterText`, honouring `piiFilter`) before it is

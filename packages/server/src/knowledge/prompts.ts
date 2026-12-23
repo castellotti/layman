@@ -65,6 +65,53 @@ export function searchQueries(question: string, planned: string[]): string[] {
   return out;
 }
 
+/** Earlier exchanges carried into a follow-up, at most (the nearest), and each answer's length. */
+export const MAX_HISTORY = 6;
+export const MAX_HISTORY_ANSWER = 2_000;
+
+/** An earlier exchange of the conversation, as the model is told it. */
+export interface Exchange {
+  question: string;
+  /** Null when it was not answered. */
+  answer: string | null;
+}
+
+/**
+ * The conversation so far, oldest first: the last `MAX_HISTORY` exchanges, each answer cut at
+ * `MAX_HISTORY_ANSWER` characters (saying so). Empty for a first question.
+ */
+export function historyBlock(history: Exchange[]): string {
+  const recent = history.slice(-MAX_HISTORY);
+  if (recent.length === 0) return '';
+  const lines = ['Earlier in this conversation (oldest first):'];
+  recent.forEach((e, i) => {
+    const answer = e.answer === null || e.answer.trim() === ''
+      ? '(not answered)'
+      : e.answer.length > MAX_HISTORY_ANSWER
+        ? `${e.answer.slice(0, MAX_HISTORY_ANSWER)} [… the rest of this answer was left out]`
+        : e.answer;
+    lines.push('', `Earlier question ${i + 1}: ${e.question}`, `Earlier answer ${i + 1}: ${answer}`);
+  });
+  return lines.join('\n');
+}
+
+/**
+ * The plan step's user message: the question alone, or for a follow-up the conversation so far and
+ * the latest question, with the instruction to search for the latest one only.
+ */
+export function planMessage(question: string, history: Exchange[] = []): string {
+  const block = historyBlock(history);
+  if (!block) return question;
+  return `${block}\n\nLatest question: ${question}\n\n` +
+    'Turn the latest question into search queries. Use the earlier questions and answers only to resolve ' +
+    'what the latest question refers to (a name, "it", "those"), never to search for them again.';
+}
+
+/** Said to the answer step with the conversation so far: what the earlier answers are and are not. */
+export const HISTORY_RULE =
+  'The earlier answers above are not records: never cite them and do not take them as facts. The latest ' +
+  'question may correct or redefine something said earlier; where it does, the correction wins.';
+
 export interface RecordForModel {
   n: number;
   /** `turn`, `messages`, `tools` or `session field`. */
@@ -78,13 +125,17 @@ export interface RecordForModel {
 }
 
 /**
- * The answer step's user message: the question, then each record with its number and where it
- * is from. A record is cut at `MAX_RECORD_CHARS` and the whole at `MAX_RECORDS_CHARS`; what was
- * cut is said in the message, so the model does not take a part for the whole.
+ * The answer step's user message: for a follow-up the conversation so far and `HISTORY_RULE`, then
+ * the question, then each record with its number and where it is from. A record is cut at
+ * `MAX_RECORD_CHARS` and the records at `MAX_RECORDS_CHARS` (the conversation is not counted: it
+ * is cut by `historyBlock`); what was cut is said in the message, so the model does not take a part
+ * for the whole.
  */
-export function answerMessage(question: string, records: RecordForModel[]): { text: string; sent: number } {
-  const parts = [`Question: ${question}`, '', 'Records:'];
-  let length = parts.join('\n').length;
+export function answerMessage(question: string, records: RecordForModel[], history: Exchange[] = []): { text: string; sent: number } {
+  const block = historyBlock(history);
+  const head = block ? [block, '', HISTORY_RULE, '', `Latest question: ${question}`] : [`Question: ${question}`];
+  const parts = ['', 'Records:'];
+  let length = [head[head.length - 1], ...parts].join('\n').length;
   let sent = 0;
   for (const r of records) {
     const value = r.value.length > MAX_RECORD_CHARS
@@ -98,7 +149,7 @@ export function answerMessage(question: string, records: RecordForModel[]): { te
     sent++;
   }
   if (sent < records.length) parts.push(`\n[${records.length - sent} more records were left out for length.]`);
-  return { text: parts.join('\n'), sent };
+  return { text: [...head, ...parts].join('\n'), sent };
 }
 
 /** The record numbers an answer cites: `[3]`, `[1, 4]`, `[2][5]`. */

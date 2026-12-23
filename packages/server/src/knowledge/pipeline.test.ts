@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import type { Completion } from '../analysis/engine.js';
-import { SESSION_FACTS, mergeFacts, runQuery, type PipelineDeps, type QueryOutcome } from './pipeline.js';
+import { MAX_CARRIED, SESSION_FACTS, mergeFacts, runQuery, runReanswer, type PipelineDeps, type QueryOutcome } from './pipeline.js';
 import { MAX_RECORDS_CHARS } from './prompts.js';
 import type { KnowledgeScope } from './scope.js';
 import { SilicaError, TOO_OLD } from './silica-client.js';
-import type { SilicaFact, SilicaLookup } from './silica-types.js';
+import type { SilicaFact, SilicaLookup, SilicaVerifyKeys } from './silica-types.js';
 import { T0, makeDb, makeGenerator, seed } from './testing.js';
 
 const ALL: KnowledgeScope = { sessions: null, from: null, to: null, interim: false, tools: false };
@@ -31,11 +31,13 @@ interface Fakes {
   within?: boolean;
   model?: (system: string, user: string) => string | Promise<string>;
   expandQueries?: boolean;
+  verify?: (keys: string[]) => SilicaVerifyKeys | Promise<SilicaVerifyKeys>;
 }
 
 function deps(generator: Awaited<ReturnType<typeof setup>>['generator'], fakes: Fakes = {}) {
   const lookups: Array<{ query: string; limit: number; within?: string[] }> = [];
-  const prompts: Array<{ system: string; user: string; maxTokens: number }> = [];
+  const prompts: Array<{ system: string; user: string; maxTokens: number; model?: string }> = [];
+  const verifies: string[][] = [];
   const d: PipelineDeps = {
     store: { prepare: (s) => generator.prepare(s), repair: (f) => generator.repair(f) },
     silica: {
@@ -44,12 +46,16 @@ function deps(generator: Awaited<ReturnType<typeof setup>>['generator'], fakes: 
         return fakes.lookup ? fakes.lookup(args) : { facts: [] };
       },
       tools: async () => [{ name: 'silica_lookup', inputSchema: { properties: { query: {}, ...(fakes.within === false ? {} : { within: {} }) } } }],
+      verify: async (keys) => {
+        verifies.push(keys);
+        return fakes.verify ? fakes.verify(keys) : { facts: [] };
+      },
     },
     model: () =>
       fakes.model
         ? {
             complete: async (system, user, options): Promise<Completion> => {
-              prompts.push({ system, user, maxTokens: options.maxTokens });
+              prompts.push({ system, user, maxTokens: options.maxTokens, ...(options.model ? { model: options.model } : {}) });
               return { text: await fakes.model!(system, user), tokens: { input: 100, output: 20 }, latencyMs: 5, model: 'qwen3' };
             },
           }
@@ -58,7 +64,7 @@ function deps(generator: Awaited<ReturnType<typeof setup>>['generator'], fakes: 
     startCommand: () => 'silica mcp --http --config /data/silica/silica.config.yaml',
     now: () => T0,
   };
-  return { deps: d, lookups, prompts };
+  return { deps: d, lookups, prompts, verifies };
 }
 
 const steps = (o: QueryOutcome) => o.steps.map((s) => [s.kind, s.ok]);
@@ -240,6 +246,112 @@ describe('runQuery', () => {
     const { deps: d } = deps(generator, { lookup: () => ({ facts: [], truncated: { omitted: { facts: 3 } } }) });
     const out = await runQuery('q', ALL, d);
     expect(out.steps.find((s) => s.kind === 'lookup')!.detail).toContain('Silica left out 6 facts: its answer limit is too small');
+  });
+});
+
+describe('follow-ups', () => {
+  const history = [{ question: 'Which machines are under ~/infra?', answer: 'alpha and beta [1].' }];
+
+  it('carries the conversation into plan and answer, and the model asked for into both', async () => {
+    const { generator } = await setup();
+    const { deps: d, prompts } = deps(generator, {
+      lookup: (a) => ({ facts: a.within?.[0] === 'turns/' ? [turnFact('s-garden', 0)] : [] }),
+      model: (system) => (system.startsWith('You turn') ? '{"queries": ["beta web server"]}' : 'beta runs nginx [1].'),
+    });
+    const out = await runQuery('And which runs a web server?', ALL, d, () => {}, { history, model: 'other-model' });
+    expect(prompts.map((p) => p.model)).toEqual(['other-model', 'other-model']);
+    expect(prompts[0].user).toContain('Earlier question 1: Which machines are under ~/infra?');
+    expect(prompts[0].user).toContain('Latest question: And which runs a web server?');
+    expect(prompts[1].user).toContain('Earlier answer 1: alpha and beta [1].');
+    expect(prompts[1].user).toContain('never cite them');
+    expect(out.queries).toEqual(['And which runs a web server?', 'beta web server']);
+  });
+
+  it("checks the parent's cited facts again and keeps them after the new ones, within the limit", async () => {
+    const { generator } = await setup();
+    const first = await runQuery('q', ALL, deps(generator, {
+      lookup: (a) => ({ facts: a.within?.[0] === 'turns/' ? [turnFact('s-garden', 0), turnFact('s-garden', 1), turnFact('s-code', 0)] : [] }),
+      model: (system) => (system.startsWith('You turn') ? '{}' : 'Cited [1] and [3].'),
+    }).deps);
+    const carried = first.facts.filter((f) => f.cited);
+    expect(carried.map((f) => f.key)).toEqual(['turns/s-garden/s-garden-p0#turn', 'turns/s-code/s-code-p0#turn']);
+
+    const fresh = { level: 'unchanged', verified: true, detail: 'Still matches.', checkedAt: '2026-12-20T00:00:00Z', cached: false };
+    const eight = Array.from({ length: 8 }, (_, i) => turnFact('s-garden', 1, { key: `turns/s-garden/s-garden-p1#turn${i}` }));
+    const { deps: d, verifies } = deps(generator, {
+      lookup: (a) => ({ facts: a.within?.[0] === 'turns/' ? eight : [sessionFact('s-garden', 'turns')] }),
+      verify: (keys) => ({ facts: keys.filter((k) => k.includes('s-code')).map((key) => ({ key, title: 'Fix the build', verdict: fresh, ok: true })), unknown: keys.filter((k) => !k.includes('s-code')) }),
+    });
+    const out = await runQuery('follow-up', ALL, d, () => {}, { history, carried });
+    expect(verifies).toEqual([carried.map((f) => f.key)]);
+    // 8 turn slots: 7 new turns, the session fact, then the one carried fact Silica still knows.
+    expect(out.facts).toHaveLength(8 + SESSION_FACTS - 2);
+    const last = out.facts.at(-1)!;
+    expect(last).toMatchObject({ n: 9, key: 'turns/s-code/s-code-p0#turn', kind: 'turn', sessionId: 's-code', value: carried[1].value, title: 'Fix the build' });
+    expect(last.verdict).toMatchObject({ level: 'unchanged', checkedAt: '2026-12-20T00:00:00Z', detail: 'Still matches.' });
+    expect(out.facts.filter((f) => f.key.startsWith('turns/'))).toHaveLength(8);
+    expect(out.steps.find((s) => s.kind === 'lookup')!.detail).toContain('1 fact carried from the earlier answer, 1 earlier fact no longer in the store');
+  });
+
+  it('does not check again a carried fact the new lookups found, and carries at most four', async () => {
+    const { generator } = await setup();
+    const carried = Array.from({ length: 6 }, (_, i) => ({
+      n: i + 1, key: `turns/s-garden/s-garden-p0#c${i}`, kind: 'turn' as const, sessionId: 's-garden', promptEventId: 's-garden-p0',
+      sessionName: 'Garden notes', harness: 'pi', at: T0, title: 't', value: `v${i}`, cited: true, repaired: false,
+      verdict: { level: 're-derived', verified: true, detail: '', checkedAt: '', cached: false },
+    }));
+    const { deps: d, verifies } = deps(generator, {
+      lookup: (a) => ({ facts: a.within?.[0] === 'turns/' ? [{ ...turnFact('s-garden', 0), key: carried[0].key }] : [] }),
+    });
+    await runQuery('q', ALL, d, () => {}, { carried });
+    expect(verifies).toEqual([carried.slice(1, 1 + MAX_CARRIED).map((f) => f.key)]);
+  });
+
+  it('carries nothing, and says why, when the check fails', async () => {
+    const { generator } = await setup();
+    const carried = [{
+      n: 1, key: 'turns/s-code/s-code-p0#turn', kind: 'turn' as const, sessionId: 's-code', promptEventId: 's-code-p0', sessionName: 'x',
+      harness: 'claude-code', at: T0, title: 't', value: 'v', cited: true, repaired: false,
+      verdict: { level: 're-derived', verified: true, detail: '', checkedAt: '', cached: false },
+    }];
+    const { deps: d } = deps(generator, {
+      lookup: (a) => ({ facts: a.within?.[0] === 'turns/' ? [turnFact('s-garden', 0)] : [] }),
+      verify: () => { throw new SilicaError('timeout', 'Silica did not answer within 25 s.'); },
+    });
+    const out = await runQuery('q', ALL, d, () => {}, { carried });
+    expect(out.status).toBe('done');
+    expect(out.facts.map((f) => f.key)).toEqual(['turns/s-garden/s-garden-p0#turn']);
+    expect(out.steps.find((s) => s.kind === 'lookup')!.detail).toContain("the earlier answer's facts could not be checked again");
+  });
+});
+
+describe('runReanswer', () => {
+  it('runs the answer step alone, on the facts as they were checked, and calls no Silica tool', async () => {
+    const { generator } = await setup();
+    const first = await runQuery('Which runs nginx?', ALL, deps(generator, {
+      lookup: (a) => ({ coverage: 'covered', facts: a.within?.[0] === 'turns/' ? [turnFact('s-garden', 0), turnFact('s-code', 0)] : [] }),
+      model: (system) => (system.startsWith('You turn') ? '{}' : 'alpha [1].'),
+    }).deps);
+    const { deps: d, lookups, verifies, prompts } = deps(generator, { model: () => 'beta [2].' });
+    let silica = 0;
+    d.silica.tools = async () => { silica++; return []; };
+    d.store.prepare = async () => { throw new Error('prepare must not run'); };
+    const out = await runReanswer('Which runs nginx?', first, d, () => {}, { model: 'other-model', history: [] });
+    expect([lookups.length, verifies.length, silica]).toEqual([0, 0, 0]);
+    expect(steps(out)).toEqual([['answer', true]]);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0].model).toBe('other-model');
+    expect(out).toMatchObject({ status: 'done', answer: 'beta [2].', queries: first.queries, coverage: 'covered' });
+    expect(out.facts.map((f) => [f.key, f.verdict, f.cited])).toEqual(first.facts.map((f) => [f.key, f.verdict, f.n === 2]));
+    // The source's own facts are not changed.
+    expect(first.facts.map((f) => f.cited)).toEqual([true, false]);
+  });
+
+  it('fails without a model, or without facts', async () => {
+    const { generator } = await setup();
+    const source = { facts: [], queries: [], coverage: null, left: 0, missing: 0 };
+    expect((await runReanswer('q', source, deps(generator).deps)).error).toMatch(/No model is set/);
+    expect((await runReanswer('q', source, deps(generator, { model: () => 'x' }).deps)).error).toMatch(/no facts/);
   });
 });
 

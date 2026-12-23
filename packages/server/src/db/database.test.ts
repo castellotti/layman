@@ -141,7 +141,7 @@ describe('applyMigrations (multi-host sync migration)', () => {
     // filter_since, how a revoked glove filter grant is remembered; 5: a kept destination's hop flag;
     // 6: their time axis, net_hours and net_runs; 8: the kept Knowledge questions).
     const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map((r) => r.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     // Kept questions say what one person asked: never journalled for sync.
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'knowledge_queries'").get()).toBeTruthy();
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'knowledge_queries'").all()).toEqual([]);

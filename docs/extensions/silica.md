@@ -317,6 +317,29 @@ Without a model the result is the checked facts themselves. A failed plan or ans
 standing; a failed prepare or lookup fails the question, with the reason (for an unreachable service, its
 address and the command that starts it).
 
+### Follow-ups and asking again
+
+A question can be followed up: the reply is an **exchange** in the same **conversation** (a thread of at
+most 20). A follow-up runs the same five steps, with two additions:
+
+- **The conversation so far** goes to the plan and answer steps: the last 6 exchanges it follows, oldest
+  first, each answer cut at 2,000 characters. The plan is told to search for the **latest** question and to
+  use the earlier ones only to resolve what it refers to ("and on beta?"). The answer is told that earlier
+  answers are not records, are never cited, and that the latest question may correct or redefine
+  something said before, in which case the correction wins ("treat the sessions under `~/infra/` as the
+  machines").
+- **The facts the previous answer cited** (at most 4) are checked again with `silica_verify` and listed
+  after the new lookups' facts, within the same limit, with the verdict just given. One the new lookups
+  found anyway is not checked twice; one the store no longer has is dropped; a failed check carries none
+  and the lookup step says so.
+
+**Ask again with another model** answers an exchange's question again from **its facts as they were
+checked**, verdicts and check times unchanged: only the answer step runs, and Silica is not called. The
+two answers are then comparable (the same records, another writer), and nothing is checked twice. It is a
+new exchange in the same conversation, and needs a model and at least one fact.
+
+A question, a follow-up or an answer asked again can name a model (`model`); empty is Settings → Models'.
+
 ### What the checks mean
 
 Each fact comes back with Silica's verdict, which the Knowledge tab shows as a chip: a glyph and a word
@@ -341,7 +364,10 @@ answer is checked against what the assistant said, which may have been wrong. Si
 ### Kept questions
 
 Every question is kept, with its scope, steps, facts and answer, in Layman's database (the
-`knowledge_queries` table), at most 500, the oldest going first. They are **local**: never synced to
+`knowledge_queries` table), at most 500, the oldest going first, with its conversation (`threadId`, the
+first question's id), the exchange it follows (`parentId`), the exchange it answered again
+(`reanswerOf`) and the model asked for (`modelChoice`). An exchange can be deleted alone (a follow-up
+of a deleted one then starts its conversation's history), or with its whole conversation. They are **local**: never synced to
 another host, as they say what one person asked. Each has an address, `/k/<id>`, which opens it in the Knowledge tab and which `/api/resolve` knows, and can be deleted. A
 question that was running when Layman stopped is marked failed at the next start.
 
@@ -349,8 +375,9 @@ question that was running when Layman stopped is marked failed at the next start
 
 - To the **Silica service** (`silica.url`): the search queries, the scope as folder names, and nothing
   else. Silica reads the store from disk.
-- To the **model** (Settings → Models), when one is set: the question (to plan searches), and the
-  question with the facts found (to answer). The facts are recorded text, already through the PII filter
+- To the **model** (Settings → Models, or the one chosen for the question), when one is set: the question
+  (to plan searches), and the question with the facts found (to answer); for a follow-up, the conversation's
+  earlier questions and answers too. The facts are recorded text, already through the PII filter
   when they were recorded; the question goes through the same filter before it is kept or sent.
 
 ## The Knowledge tab
@@ -547,10 +574,12 @@ All under `/api/knowledge/`, all 404 while the extension is off.
 | `GET /status` | The store, the Silica service (`silica: { url, reachable, within, layman, error, start }`, reused for 10 s and while the store is being written; `?probe=1` asks again), the model, the harnesses |
 | `POST /store/generate`, `/store/update`, `/store/remove` | The store's operations; progress as `knowledge:store` frames |
 | `POST /scope` | Body: a scope. Answers `{ sessions, turns, behind, missing, prefixes, tooWide, outdated }` |
-| `POST /queries` | Body: `{ question, scope }`. Answers `202 { id }` and runs in the background; 400 for an empty question or a scope too wide, 409 with no store, 429 with 2 already running |
-| `GET /queries?limit=&before=<id>` | Kept questions, newest first, without their steps and facts; `before` is the last id of the page before |
-| `GET /queries/:id` | One, whole; an unambiguous id prefix of 8 or more characters works |
-| `DELETE /queries/:id`, `DELETE /queries` | Delete one, or all that are not running |
+| `POST /queries` | Body: `{ question, scope, model?, parent? }`. Answers `202 { id }` and runs in the background; 400 for an empty question, a scope too wide, a model name over 200 characters or a full conversation, 404 for an unknown `parent`, 409 with no store or while `parent` runs, 429 with 2 already running. `parent` (an exchange's id or prefix) makes it a follow-up in that conversation |
+| `POST /queries/:id/reanswer` | Body: `{ model? }`. The exchange's question answered again from its facts as checked (only the answer step); `202 { id }`. 409 while it runs or when it has no facts |
+| `GET /queries?limit=&before=<id>` | Conversations, the latest asked in first: each its first kept exchange without steps and facts, plus `exchanges`, `lastId`, `lastAt`; `before` is an id of the last one of the page before |
+| `GET /queries/:id` | One exchange, whole; an unambiguous id prefix of 8 or more characters works |
+| `GET /threads/:id` | The conversation of an exchange (id or prefix): `{ threadId, exchanges }`, oldest first, without steps and facts |
+| `DELETE /queries/:id`, `DELETE /threads/:id`, `DELETE /queries` | Delete one exchange, its whole conversation (409 while one of it runs), or all that are not running |
 | `GET /activity?sessions=<id,id>&from=&to=&limit=`, or `POST /activity` with `{ sessions, from, to, limit }` (for a long list of sessions) | Activity, newest first (at most 500, default 100): `{ rows }`, each a `question` (`id, at, question, status, error, facts` with each fact's verdict) or a `call` (`id` of the event, `at, sessionId, harness, action, via, subject, result`). No `sessions`: all |
 
 A scope is `{ sessions: string[] | null, from: ms | null, to: ms | null, interim: boolean, tools: boolean }`;

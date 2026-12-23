@@ -1,7 +1,12 @@
 /**
- * Kept questions: the `knowledge_queries` table (migration 8). Local only, never synced: a row
+ * Kept questions: the `knowledge_queries` table (migrations 8 and 9). Local only, never synced: a row
  * says what one person asked and what came back. At most `MAX_KEPT` are kept; the oldest go when a
  * new one is asked. A question left running by a restart is marked failed at startup.
+ *
+ * Each kept question is an exchange in a thread (a conversation): `threadId` is the first
+ * question's id, `parentId` the exchange it follows, `reanswerOf` the exchange whose checked facts it
+ * answered again. A parent may have been deleted (one exchange can be): its child is then read as a
+ * thread's first exchange for history.
  */
 import type { Database } from '../db/database.js';
 import { MIN_ID_PREFIX, prefixUpperBound } from '../turns/store.js';
@@ -9,20 +14,41 @@ import type { QueryOutcome } from './pipeline.js';
 import type { KnowledgeScope } from './scope.js';
 
 export const MAX_KEPT = 500;
+/** Exchanges in one thread, at most. */
+export const MAX_EXCHANGES = 20;
 
-/** A kept question (mirrored in the web's knowledge-types.ts). */
-export interface KnowledgeQuery extends QueryOutcome {
+/** What a kept question is besides its outcome: who it is, and where it sits in its thread. */
+export interface QueryBase {
   id: string;
   askedAt: number;
   question: string;
   scope: KnowledgeScope;
+  /** The thread's first question's id (a first question's own). */
+  threadId: string;
+  /** The exchange this one follows; null for a thread's first. */
+  parentId: string | null;
+  /** The exchange whose checked facts this one answered again; else null. */
+  reanswerOf: string | null;
+  /** The model asked for; `''` is Settings' model. */
+  modelChoice: string;
 }
+
+/** A kept question (mirrored in the web's knowledge-types.ts). */
+export interface KnowledgeQuery extends QueryBase, QueryOutcome {}
 
 /** A kept question in a list: everything but the trace (steps, facts, searches). */
 export type KnowledgeQuerySummary = Pick<
   KnowledgeQuery,
   'id' | 'askedAt' | 'question' | 'scope' | 'status' | 'answer' | 'model' | 'tokens' | 'latencyMs' | 'error'
+  | 'threadId' | 'parentId' | 'reanswerOf' | 'modelChoice'
 >;
+
+/** A thread in History: its first exchange kept, how many exchanges it has, and its latest. */
+export interface KnowledgeThreadSummary extends KnowledgeQuerySummary {
+  exchanges: number;
+  lastId: string;
+  lastAt: number;
+}
 
 interface Row {
   id: string;
@@ -37,11 +63,15 @@ interface Row {
   latency_ms: number | null;
   trace_json?: string;
   error: string | null;
+  thread_id: string | null;
+  parent_id: string | null;
+  reanswer_of: string | null;
+  model_choice: string | null;
 }
 
 type Trace = Pick<KnowledgeQuery, 'steps' | 'facts' | 'queries' | 'coverage' | 'left' | 'missing'>;
 
-const SUMMARY_COLUMNS = 'id, asked_at, question, scope_json, status, answer, model, tokens_in, tokens_out, latency_ms, error';
+const SUMMARY_COLUMNS = 'id, asked_at, question, scope_json, status, answer, model, tokens_in, tokens_out, latency_ms, error, thread_id, parent_id, reanswer_of, model_choice';
 
 function summaryOf(r: Row): KnowledgeQuerySummary {
   return {
@@ -55,6 +85,10 @@ function summaryOf(r: Row): KnowledgeQuerySummary {
     tokens: r.tokens_in === null || r.tokens_out === null ? null : { input: r.tokens_in, output: r.tokens_out },
     latencyMs: r.latency_ms,
     error: r.error,
+    threadId: r.thread_id ?? r.id,
+    parentId: r.parent_id,
+    reanswerOf: r.reanswer_of,
+    modelChoice: r.model_choice ?? '',
   };
 }
 
@@ -79,8 +113,10 @@ export class QueryStore {
 
   constructor(private readonly db: Database) {
     this.upsert = db.prepare(`
-      INSERT INTO knowledge_queries (id, asked_at, question, scope_json, status, answer, model, tokens_in, tokens_out, latency_ms, trace_json, error)
-      VALUES (@id, @askedAt, @question, @scope, @status, @answer, @model, @tokensIn, @tokensOut, @latencyMs, @trace, @error)
+      INSERT INTO knowledge_queries (id, asked_at, question, scope_json, status, answer, model, tokens_in, tokens_out, latency_ms, trace_json, error,
+        thread_id, parent_id, reanswer_of, model_choice)
+      VALUES (@id, @askedAt, @question, @scope, @status, @answer, @model, @tokensIn, @tokensOut, @latencyMs, @trace, @error,
+        @threadId, @parentId, @reanswerOf, @modelChoice)
       ON CONFLICT(id) DO UPDATE SET status = excluded.status, answer = excluded.answer, model = excluded.model,
         tokens_in = excluded.tokens_in, tokens_out = excluded.tokens_out, latency_ms = excluded.latency_ms,
         trace_json = excluded.trace_json, error = excluded.error
@@ -114,6 +150,10 @@ export class QueryStore {
       latencyMs: q.latencyMs,
       trace: JSON.stringify(trace),
       error: q.error,
+      threadId: q.threadId,
+      parentId: q.parentId,
+      reanswerOf: q.reanswerOf,
+      modelChoice: q.modelChoice,
     });
   }
 
@@ -141,20 +181,67 @@ export class QueryStore {
   }
 
   /**
-   * Newest first, without the trace. `before` is the id of the last question of the page before
-   * (`null` for the first page; `undefined` back when no question has that id). The cursor is the
-   * (time, id) pair, the order's own, so questions asked in the same millisecond are not skipped.
+   * Threads, the most recently asked in first, each as its first kept exchange plus how many it has
+   * and its latest. `before` is the id of any exchange of the last thread of the page before (`null`
+   * for the first page; `undefined` back when no exchange has that id). The cursor is the (latest
+   * time, thread) pair, the order's own, so threads asked in the same millisecond are not skipped.
    */
-  list(limit: number, before: string | null): KnowledgeQuerySummary[] | undefined {
+  threads(limit: number, before: string | null): KnowledgeThreadSummary[] | undefined {
+    const grouped = `SELECT thread_id, COUNT(*) AS n, MAX(asked_at) AS last_at FROM knowledge_queries GROUP BY thread_id`;
+    let rows: Array<{ thread_id: string; n: number; last_at: number }>;
     if (before === null) {
-      return (this.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM knowledge_queries ORDER BY asked_at DESC, id DESC LIMIT ?`).all(limit) as Row[]).map(summaryOf);
+      rows = this.db.prepare(`${grouped} ORDER BY last_at DESC, thread_id DESC LIMIT ?`).all(limit) as typeof rows;
+    } else {
+      const from = this.db.prepare(`SELECT thread_id FROM knowledge_queries WHERE id = ?`).get(before) as { thread_id: string } | undefined;
+      if (!from) return undefined;
+      const at = (this.db.prepare('SELECT MAX(asked_at) AS t FROM knowledge_queries WHERE thread_id = ?').get(from.thread_id) as { t: number }).t;
+      rows = this.db.prepare(
+        `SELECT * FROM (${grouped}) WHERE last_at < @at OR (last_at = @at AND thread_id < @thread)
+         ORDER BY last_at DESC, thread_id DESC LIMIT @limit`,
+      ).all({ at, thread: from.thread_id, limit }) as typeof rows;
     }
-    const from = this.db.prepare('SELECT asked_at FROM knowledge_queries WHERE id = ?').get(before) as { asked_at: number } | undefined;
-    if (!from) return undefined;
-    return (this.db.prepare(
-      `SELECT ${SUMMARY_COLUMNS} FROM knowledge_queries WHERE asked_at < @at OR (asked_at = @at AND id < @id)
-       ORDER BY asked_at DESC, id DESC LIMIT @limit`,
-    ).all({ at: from.asked_at, id: before, limit }) as Row[]).map(summaryOf);
+    const ends = this.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM knowledge_queries WHERE thread_id = ? ORDER BY asked_at ASC, id ASC`);
+    return rows.map((t) => {
+      const exchanges = (ends.all(t.thread_id) as Row[]);
+      const last = exchanges[exchanges.length - 1];
+      return { ...summaryOf(exchanges[0]), exchanges: t.n, lastId: last.id, lastAt: last.asked_at };
+    });
+  }
+
+  /** A thread's exchanges, oldest first, without their traces. */
+  thread(threadId: string): KnowledgeQuerySummary[] {
+    return (this.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM knowledge_queries WHERE thread_id = ? ORDER BY asked_at ASC, id ASC`)
+      .all(threadId) as Row[]).map(summaryOf);
+  }
+
+  /** How many exchanges a thread has. */
+  count(threadId: string): number {
+    return (this.db.prepare('SELECT COUNT(*) AS n FROM knowledge_queries WHERE thread_id = ?').get(threadId) as { n: number }).n;
+  }
+
+  /**
+   * The exchanges `id` follows, from it up through its parents, oldest first, at most `limit` (the
+   * nearest): what a follow-up's history is. A parent no longer kept ends the chain there.
+   */
+  chain(id: string | null, limit: number): KnowledgeQuerySummary[] {
+    const out: KnowledgeQuerySummary[] = [];
+    const seen = new Set<string>();
+    const one = this.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM knowledge_queries WHERE id = ?`);
+    for (let at = id; at !== null && out.length < limit && !seen.has(at);) {
+      seen.add(at);
+      const row = one.get(at) as Row | undefined;
+      if (!row) break;
+      const q = summaryOf(row);
+      out.unshift(q);
+      at = q.parentId;
+    }
+    return out;
+  }
+
+  /** Deletes a whole thread but the exchanges in `except`; how many went. */
+  deleteThread(threadId: string, except: Iterable<string> = []): number {
+    return this.db.prepare('DELETE FROM knowledge_queries WHERE thread_id = ? AND id NOT IN (SELECT value FROM json_each(?))')
+      .run(threadId, JSON.stringify([...except])).changes;
   }
 
   delete(id: string): boolean {

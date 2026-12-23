@@ -6,7 +6,7 @@
  */
 import { resolveEndpoint } from '../analysis/providers/openai-compat.js';
 import { MAX_OUTPUT } from './render.js';
-import type { SilicaLookup, SilicaStatus } from './silica-types.js';
+import type { SilicaLookup, SilicaStatus, SilicaVerifyKeys } from './silica-types.js';
 
 /** Each of the probe's two calls. */
 export const PROBE_DEADLINE_MS = 8_000;
@@ -127,6 +127,11 @@ export class SilicaClient {
 
   lookup(args: { query: string; limit: number; within?: string[] }, deadlineMs?: number): Promise<SilicaLookup> {
     return this.call<SilicaLookup>('silica_lookup', { ...args, store: STORE_ID }, { deadlineMs });
+  }
+
+  /** Checks facts of the store against their sources now, by key (at most 50, Silica's limit). */
+  verify(keys: string[], deadlineMs?: number): Promise<SilicaVerifyKeys> {
+    return this.call<SilicaVerifyKeys>('silica_verify', { keys, store: STORE_ID }, { deadlineMs });
   }
 
   /**

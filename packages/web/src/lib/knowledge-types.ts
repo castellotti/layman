@@ -57,6 +57,14 @@ export interface KnowledgeQuery {
   askedAt: number;
   question: string;
   scope: KnowledgeScope;
+  /** The thread's first question's id (a first question's own). */
+  threadId: string;
+  /** The exchange this one follows; null for a thread's first (or when that one was deleted). */
+  parentId: string | null;
+  /** The exchange whose checked facts this one answered again; else null. */
+  reanswerOf: string | null;
+  /** The model asked for; `''` is Settings' model. */
+  modelChoice: string;
   status: 'running' | 'done' | 'failed';
   answer: string | null;
   model: string | null;
@@ -71,11 +79,19 @@ export interface KnowledgeQuery {
   error: string | null;
 }
 
-/** `GET /api/knowledge/queries`: a kept question without its trace. */
+/** A kept question without its trace (`GET /api/knowledge/threads/:id` lists a thread's). */
 export type KnowledgeQuerySummary = Pick<
   KnowledgeQuery,
   'id' | 'askedAt' | 'question' | 'scope' | 'status' | 'answer' | 'model' | 'tokens' | 'latencyMs' | 'error'
+  | 'threadId' | 'parentId' | 'reanswerOf' | 'modelChoice'
 >;
+
+/** `GET /api/knowledge/queries`: a thread, as its first kept exchange, how many it has, and its latest. */
+export interface KnowledgeThreadSummary extends KnowledgeQuerySummary {
+  exchanges: number;
+  lastId: string;
+  lastAt: number;
+}
 
 /** `POST /api/knowledge/scope`. */
 export interface KnowledgeScopeInfo {

@@ -9,20 +9,27 @@
  *
  * Without a model the facts are the result. A failed plan or answer leaves the facts standing; a
  * failed prepare or lookup fails the query, with the reason in words.
+ *
+ * A follow-up (`AskOptions`) carries the conversation so far into plan and answer, and its parent's
+ * cited facts into lookup (checked again with `silica_verify`, kept after the new ones). A re-answer
+ * (`runReanswer`) runs the answer step alone on an earlier exchange's facts as they were checked: the
+ * answers are comparable, and nothing is looked up or checked twice.
  */
 import type { Completion } from '../analysis/engine.js';
 import type { ApplyResult } from './apply.js';
 import type { PrepareResult } from './prepare.js';
-import { ANSWER_SYSTEM, PLAN_MAX_TOKENS, PLAN_SYSTEM, answerMessage, citedNumbers, parsePlan, searchQueries } from './prompts.js';
+import { ANSWER_SYSTEM, PLAN_MAX_TOKENS, PLAN_SYSTEM, answerMessage, citedNumbers, parsePlan, planMessage, searchQueries, type Exchange } from './prompts.js';
 import { TOO_WIDE, withinFor, type KnowledgeScope } from './scope.js';
 import { MAX_OUTPUT } from './render.js';
 import { SilicaError, TOO_OLD, takesWithin, type SilicaTool } from './silica-client.js';
-import type { SilicaFact, SilicaLookup } from './silica-types.js';
+import type { SilicaFact, SilicaLookup, SilicaVerifyKeys } from './silica-types.js';
 import type { SessionSummary } from './source.js';
 import type { Manifest } from './store-files.js';
 
 /** Session facts a query keeps, at most: they are small fields and would otherwise crowd out the turns. */
 export const SESSION_FACTS = 3;
+/** An earlier answer's cited facts a follow-up carries, at most. */
+export const MAX_CARRIED = 4;
 
 export type FactKind = 'turn' | 'interim' | 'tools' | 'session' | 'unknown';
 export type StepKind = 'prepare' | 'plan' | 'lookup' | 'repair' | 'answer';
@@ -92,13 +99,24 @@ export interface PipelineDeps {
   silica: {
     lookup: (args: { query: string; limit: number; within?: string[] }) => Promise<SilicaLookup>;
     tools: () => Promise<SilicaTool[]>;
+    verify: (keys: string[]) => Promise<SilicaVerifyKeys>;
   };
-  /** The model that plans and answers, or null when none is configured. */
-  model: () => { complete: (system: string, user: string, options: { maxTokens: number; temperature?: number }) => Promise<Completion> } | null;
+  /** The model that plans and answers, or null when none is configured. `model` overrides Settings'. */
+  model: () => { complete: (system: string, user: string, options: { maxTokens: number; temperature?: number; model?: string }) => Promise<Completion> } | null;
   settings: () => { facts: number; maxAnswerTokens: number; expandQueries: boolean };
   /** The command that starts the service, for the reason when it cannot be reached. */
   startCommand: () => string;
   now?: () => number;
+}
+
+/** What a question is asked with besides its scope. */
+export interface AskOptions {
+  /** The conversation so far, oldest first (a follow-up's); empty for a first question. */
+  history?: Exchange[];
+  /** The parent's cited facts: checked again and kept after the new ones, at most `MAX_CARRIED`. */
+  carried?: KnowledgeFact[];
+  /** The model asked for; empty or absent is Settings' model. */
+  model?: string;
 }
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
@@ -158,15 +176,10 @@ export function locate(
 
 const KIND_WORDS: Record<FactKind, string> = { turn: 'turn', interim: 'messages', tools: 'tools', session: 'session field', unknown: 'record' };
 
-export async function runQuery(
-  question: string,
-  scope: KnowledgeScope,
-  deps: PipelineDeps,
-  onChange: (outcome: QueryOutcome) => void = () => {},
-): Promise<QueryOutcome> {
+/** A run's outcome and its step machinery: each step is reported as it starts and as it ends. */
+function tracker(deps: PipelineDeps, onChange: (outcome: QueryOutcome) => void) {
   const now = deps.now ?? Date.now;
   const out = emptyOutcome();
-  const settings = deps.settings();
   const changed = () => onChange({ ...out, steps: out.steps.map((s) => ({ ...s })) });
 
   /** Runs one step, reporting it as it starts and as it ends. Throws what the step throws. */
@@ -193,6 +206,93 @@ export async function runQuery(
     changed();
     return out;
   };
+  return { out, step, fail, changed };
+}
+
+/** The model options for a step: the length, temperature and, when one was chosen, the model. */
+const modelOptions = (maxTokens: number, temperature: number, model?: string) =>
+  ({ maxTokens, temperature, ...(model ? { model } : {}) });
+
+/**
+ * The answer step, on `out.facts`: writes the answer, the model and its use into `out` and marks
+ * the facts it cites. A failure is the step's (it says why); the facts stand.
+ */
+async function answerStep(
+  question: string,
+  options: AskOptions,
+  model: NonNullable<ReturnType<PipelineDeps['model']>>,
+  maxTokens: number,
+  t: ReturnType<typeof tracker>,
+): Promise<void> {
+  const { out, step } = t;
+  try {
+    await step('answer', async (s) => {
+      const { text } = answerMessage(question, out.facts.map((f) => ({
+        n: f.n,
+        kind: KIND_WORDS[f.kind],
+        harness: f.harness,
+        date: f.at !== null ? new Date(f.at).toISOString().slice(0, 10) : '',
+        sessionName: f.sessionName,
+        verified: f.verdict.verified,
+        value: f.value,
+      })), options.history ?? []);
+      const reply = await model.complete(ANSWER_SYSTEM, text, modelOptions(maxTokens, 0.2, options.model));
+      out.answer = reply.text;
+      out.model = reply.model;
+      out.tokens = reply.tokens;
+      out.latencyMs = reply.latencyMs;
+      const cited = citedNumbers(reply.text);
+      for (const f of out.facts) f.cited = cited.has(f.n);
+      s.detail = `${reply.model} · ${reply.tokens.input.toLocaleString('en-US')} in / ${reply.tokens.output.toLocaleString('en-US')} out`;
+    });
+  } catch {
+    // The step says why; the facts stand.
+  }
+}
+
+/**
+ * Checks the parent's cited facts again (`silica_verify`), leaving out those the new lookups found
+ * anyway: each comes back with its value as kept and the verdict just given. A key Silica no longer
+ * knows is dropped. Never throws: a failed check carries nothing and says why.
+ */
+async function carry(
+  carried: KnowledgeFact[],
+  found: SilicaFact[],
+  deps: PipelineDeps,
+): Promise<{ facts: SilicaFact[]; note: string }> {
+  const have = new Set(found.map((f) => f.key));
+  const want = carried.filter((f) => !have.has(f.key)).slice(0, MAX_CARRIED);
+  if (want.length === 0) return { facts: [], note: '' };
+  try {
+    const report = await deps.silica.verify(want.map((f) => f.key));
+    const checked = new Map((report.facts ?? []).filter((f) => typeof f.key === 'string').map((f) => [f.key as string, f] as const));
+    const facts = want.flatMap((f): SilicaFact[] => {
+      const c = checked.get(f.key);
+      return c ? [{ key: f.key, title: c.title ?? f.title, value: f.value, ...(c.verdict ? { verdict: c.verdict } : {}) }] : [];
+    });
+    const gone = want.length - facts.length;
+    return {
+      facts,
+      note: [
+        facts.length ? `${plural(facts.length, 'fact')} carried from the earlier answer` : '',
+        gone ? `${plural(gone, 'earlier fact')} no longer in the store` : '',
+      ].filter(Boolean).join(', '),
+    };
+  } catch (err) {
+    return { facts: [], note: `the earlier answer's facts could not be checked again (${reason(err, deps)})` };
+  }
+}
+
+export async function runQuery(
+  question: string,
+  scope: KnowledgeScope,
+  deps: PipelineDeps,
+  onChange: (outcome: QueryOutcome) => void = () => {},
+  options: AskOptions = {},
+): Promise<QueryOutcome> {
+  const settings = deps.settings();
+  const t = tracker(deps, onChange);
+  const { out, step, fail, changed } = t;
 
   // 1. prepare
   let prepared: PrepareResult;
@@ -233,7 +333,7 @@ export async function runQuery(
   if (model && settings.expandQueries && !empty) {
     await step('plan', async (s) => {
       try {
-        const reply = await model.complete(PLAN_SYSTEM, question, { maxTokens: PLAN_MAX_TOKENS, temperature: 0 });
+        const reply = await model.complete(PLAN_SYSTEM, planMessage(question, options.history ?? []), modelOptions(PLAN_MAX_TOKENS, 0, options.model));
         const queries = parsePlan(reply.text);
         if (queries) {
           planned = queries;
@@ -268,13 +368,18 @@ export async function runQuery(
         sessionLists.push(sessions.facts ?? []);
         cut += (turns.truncated?.omitted?.facts ?? 0) + (sessions.truncated?.omitted?.facts ?? 0);
       }
-      const merged = [...mergeFacts(turnLists, settings.facts), ...mergeFacts(sessionLists, SESSION_FACTS)];
+      const turnFacts = mergeFacts(turnLists, settings.facts);
+      const sessionFacts = mergeFacts(sessionLists, SESSION_FACTS);
+      // A follow-up's carried facts take the last turn slots, so the limit holds.
+      const carried = await carry(options.carried ?? [], [...turnFacts, ...sessionFacts], deps);
+      const merged = [...turnFacts.slice(0, Math.max(0, settings.facts - carried.facts.length)), ...sessionFacts, ...carried.facts];
       const verified = merged.filter((f) => f.verdict?.verified === true).length;
       const updated = merged.filter((f) => f.storeUpdate).length;
       s.detail = [
         plural(merged.length, 'fact'),
         `${verified.toLocaleString('en-US')} verified`,
         updated ? `${updated} updated` : '',
+        carried.note,
         cut ? `Silica left out ${plural(cut, 'fact')}: its answer limit is too small (start it with --max-output ${MAX_OUTPUT})` : '',
       ].filter(Boolean).join(' · ');
       return merged;
@@ -330,33 +435,42 @@ export async function runQuery(
   changed();
 
   // 5. answer
-  if (model && out.facts.length > 0) {
-    try {
-      await step('answer', async (s) => {
-        const { text } = answerMessage(question, out.facts.map((f) => ({
-          n: f.n,
-          kind: KIND_WORDS[f.kind],
-          harness: f.harness,
-          date: f.at !== null ? new Date(f.at).toISOString().slice(0, 10) : '',
-          sessionName: f.sessionName,
-          verified: f.verdict.verified,
-          value: f.value,
-        })));
-        const reply = await model.complete(ANSWER_SYSTEM, text, { maxTokens: settings.maxAnswerTokens, temperature: 0.2 });
-        out.answer = reply.text;
-        out.model = reply.model;
-        out.tokens = reply.tokens;
-        out.latencyMs = reply.latencyMs;
-        const cited = citedNumbers(reply.text);
-        for (const f of out.facts) f.cited = cited.has(f.n);
-        s.detail = `${reply.model} · ${reply.tokens.input.toLocaleString('en-US')} in / ${reply.tokens.output.toLocaleString('en-US')} out`;
-      });
-    } catch {
-      // The step says why; the facts stand.
-    }
-  }
+  if (model && out.facts.length > 0) await answerStep(question, options, model, settings.maxAnswerTokens, t);
 
   out.status = 'done';
+  changed();
+  return out;
+}
+
+/** What a re-answer reuses of the exchange it answers again. */
+export type Reused = Pick<QueryOutcome, 'facts' | 'queries' | 'coverage' | 'left' | 'missing'>;
+
+/**
+ * Answers an earlier exchange's question again from its facts as they were checked (verdicts and
+ * check times unchanged): only the answer step runs, so Silica is not called. Fails when no model is
+ * configured or the facts are none.
+ */
+export async function runReanswer(
+  question: string,
+  source: Reused,
+  deps: PipelineDeps,
+  onChange: (outcome: QueryOutcome) => void = () => {},
+  options: AskOptions = {},
+): Promise<QueryOutcome> {
+  const t = tracker(deps, onChange);
+  const { out, fail, changed } = t;
+  out.facts = source.facts.map((f) => ({ ...f, verdict: { ...f.verdict }, cited: false }));
+  out.queries = [...source.queries];
+  out.coverage = source.coverage;
+  out.left = source.left;
+  out.missing = source.missing;
+  changed();
+  const model = deps.model();
+  if (!model) return fail(new Error('No model is set (Settings → Models).'));
+  if (out.facts.length === 0) return fail(new Error('The earlier answer has no facts to answer from.'));
+  await answerStep(question, options, model, deps.settings().maxAnswerTokens, t);
+  out.status = out.answer === null ? 'failed' : 'done';
+  if (out.answer === null) out.error = out.steps.at(-1)?.detail || 'The model did not answer.';
   changed();
   return out;
 }
