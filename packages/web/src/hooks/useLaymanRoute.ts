@@ -160,12 +160,13 @@ export function historyModeFor(
 
 /**
  * Whether `to` is an exchange of `from`'s conversation that was there already: both held, one
- * thread, and `to` not running (a new follow-up or re-answer is shown while it runs).
+ * thread, and `to` not the exchange this tab just made (`fresh`: a new place, whatever its status,
+ * since its end frame can arrive before the reply that names it).
  */
-export function selectsInThread(byId: Record<string, { threadId: string; status: string }>, from: string, to: string): boolean {
+export function selectsInThread(byId: Record<string, { threadId: string }>, fresh: string | null, from: string, to: string): boolean {
   const a = byId[from];
   const b = byId[to];
-  return !!a && !!b && a.threadId === b.threadId && b.status !== 'running';
+  return to !== fresh && !!a && !!b && a.threadId === b.threadId;
 }
 
 /** How long a `?play=1` arrival waits for config before giving up. */
@@ -329,8 +330,10 @@ export function useLaymanRoute(): void {
       if (next === `${window.location.pathname}${window.location.search}`) return;
 
       const current = parsePath(window.location.pathname, window.location.search);
-      const byId = useKnowledgeStore.getState().byId;
-      if (historyModeFor(current, route, opts, (from, to) => selectsInThread(byId, from, to)) === 'replace') window.history.replaceState(null, '', next);
+      const { byId, fresh } = useKnowledgeStore.getState();
+      // Once the address names the new exchange it is an exchange like the others.
+      if (fresh && route.kind === 'knowledge' && route.queryId === fresh) useKnowledgeStore.setState({ fresh: null });
+      if (historyModeFor(current, route, opts, (from, to) => selectsInThread(byId, fresh, from, to)) === 'replace') window.history.replaceState(null, '', next);
       else window.history.pushState(null, '', next);
     };
 

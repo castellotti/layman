@@ -30,6 +30,11 @@ export function isNewer(next: KnowledgeQuery, cur: KnowledgeQuery | undefined): 
 
 interface KnowledgeQueries {
   byId: Record<string, KnowledgeQuery>;
+  /**
+   * The exchange this tab just made (a question, a follow-up, a re-answer), until the address names it:
+   * showing it is a new place (pushed), while selecting any other exchange of the conversation is not.
+   */
+  fresh: string | null;
   /** A frame or a read: kept only when it is not older than what is held. */
   put: (q: KnowledgeQuery) => void;
   remove: (id: string) => void;
@@ -39,6 +44,7 @@ interface KnowledgeQueries {
 
 export const useKnowledgeStore = create<KnowledgeQueries>((set) => ({
   byId: {},
+  fresh: null,
   put: (q) => set((s) => (isNewer(q, s.byId[q.id]) ? { byId: { ...s.byId, [q.id]: q } } : {})),
   remove: (id) => set((s) => {
     if (!(id in s.byId)) return {};

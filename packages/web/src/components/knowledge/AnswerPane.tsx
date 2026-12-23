@@ -85,8 +85,9 @@ export function AnswerPane({ thread, selectedId, status, name, blocked, scope, s
           showScope={i === 0 || scopeKey(q.scope) !== scopeKey(thread[i - 1].scope)}
           onSelect={onSelect} onHoverFact={q.id === selectedId ? onHoverFact : ignoreHover} onOpenFact={onOpenFact} />
       ))}
-      {/* Keyed by the last exchange: its pickers' defaults and its errors must not follow to the next. */}
-      <ThreadTail key={last.id} thread={thread} status={status} blocked={blocked} scope={scope} scopeLine={scopeLine} />
+      {/* Keyed by the last exchange and whether it runs: its pickers' defaults (the model that wrote the
+          answer is known only once it ends) and its errors must not follow to the next. */}
+      <ThreadTail key={`${last.id}:${last.status === 'running'}`} thread={thread} status={status} blocked={blocked} scope={scope} scopeLine={scopeLine} />
     </section>
   );
 }
@@ -201,6 +202,9 @@ function ThreadTail({ thread, status, blocked, scope, scopeLine }: {
 }) {
   const last = thread[thread.length - 1];
   const running = last.status === 'running';
+  // A follow-up follows the latest exchange that answered: one that failed or wrote nothing (a re-answer
+  // whose model failed) has no answer to give as context and no cited facts to carry.
+  const parent = [...thread].reverse().find((q) => q.answer !== null) ?? last;
   const full = thread.length >= MAX_EXCHANGES ? FULL : null;
   const noModel = status !== null && !status.model.configured ? 'No model is set (Settings → Models).' : null;
 
@@ -213,7 +217,9 @@ function ThreadTail({ thread, status, blocked, scope, scopeLine }: {
   // A follow-up: the picker starts at the conversation's last choice (Settings' model when none).
   const [replyModel, setReplyModel] = useState(last.modelChoice);
   const follow = useAsk();
-  const error = again.error ?? wider.error ?? follow.error;
+  // One error line, the last action's: another's older refusal must not hide it.
+  const [lastAction, setLastAction] = useState<'again' | 'wider' | 'follow' | null>(null);
+  const error = lastAction === 'again' ? again.error : lastAction === 'wider' ? wider.error : lastAction === 'follow' ? follow.error : null;
 
   return (
     <div data-print-hide="" style={{ display: 'flex', flexDirection: 'column', gap: sp(8), marginLeft: sp(26) }}>
@@ -224,14 +230,14 @@ function ThreadTail({ thread, status, blocked, scope, scopeLine }: {
               <span>Ask again with</span>
               <ModelPicker value={againModel} onChange={setAgainModel} defaultLabel={SETTINGS_MODEL} label="Model to answer again with" maxWidth={180} />
               <button type="button" aria-label="Ask again from the same facts" disabled={again.asking || againBlocked !== null}
-                onClick={() => void again.run(() => reanswer(last.id, againModel))}
+                onClick={() => { setLastAction('again'); void again.run(() => reanswer(last.id, againModel)); }}
                 style={{ ...linkButton, fontSize: 14, opacity: again.asking || againBlocked ? 0.5 : 1, cursor: againBlocked ? 'not-allowed' : 'pointer' }}>
                 ↻
               </button>
             </span>
           )}
           {last.scope.sessions !== null && (
-            <button type="button" onClick={() => void wider.ask(last.question, { ...last.scope, sessions: null })} disabled={wider.asking || blocked !== null}
+            <button type="button" onClick={() => { setLastAction('wider'); void wider.ask(last.question, { ...last.scope, sessions: null }); }} disabled={wider.asking || blocked !== null}
               style={{ ...linkButton, opacity: wider.asking || blocked ? 0.5 : 1, cursor: blocked ? 'not-allowed' : 'pointer' }}
               title={blocked ?? 'Ask the same question of every session, as a new conversation, with the same time range and Also search'}>
               Ask again across all sessions
@@ -242,7 +248,7 @@ function ThreadTail({ thread, status, blocked, scope, scopeLine }: {
       <ReplyBar placeholder="Ask a follow-up…" label="Follow-up question" isLoading={follow.asking}
         disabledReason={running ? 'Wait for this answer first' : full ?? blocked}
         leading={<ModelPicker value={replyModel} onChange={setReplyModel} defaultLabel={SETTINGS_MODEL} label="Model for the follow-up" maxWidth={180} />}
-        onSubmit={(text) => void follow.ask(text, scope, { parent: last.id, model: replyModel })} />
+        onSubmit={(text) => { setLastAction('follow'); return follow.ask(text, scope, { parent: parent.id, model: replyModel }); }} />
       <div title={scopeLine} style={{ fontSize: 11, color: 'var(--text-faint)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{scopeLine}</div>
       {error && <div role="alert" style={{ fontSize: 12, color: 'var(--warn)' }}>{error}</div>}
     </div>

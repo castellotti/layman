@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
-import { CopyButton } from '../primitives/index.js';
+import { asButton, CopyButton } from '../primitives/index.js';
 import { isMarkdown, MARKDOWN_PROSE, REMARK_PLUGINS } from '../../lib/markdown.js';
 import { tokenColor } from '../../lib/tokens.js';
 import { sp } from '../../lib/density.js';
@@ -79,14 +79,15 @@ export function ChatExchange({ question, answer, meta, answerBody, children, act
     }}>
       <div style={{ display: 'flex', gap: sp(8), alignItems: 'flex-start' }}>
         <span style={roomy ? { ...Q_MARK, fontSize: 13, lineHeight: 1.5 } : Q_MARK}>Q:</span>
-        {onSelect ? (
-          <button type="button" onClick={onSelect} aria-pressed={selected} title={selected ? 'Its sources are shown' : 'Show the sources of this answer'}
-            style={{ ...QUESTION_TEXT, ...(roomy ? ROOMY_QUESTION : {}), textAlign: 'left', background: 'none', border: 'none', padding: 0, margin: 0, cursor: 'pointer' }}>
-            {question}
-          </button>
-        ) : (
-          <span style={roomy ? { ...QUESTION_TEXT, ...ROOMY_QUESTION } : QUESTION_TEXT}>{question}</span>
-        )}
+        {/* Roomy, the question is a heading (a conversation is navigated by its questions). Selectable, it is a
+            role=button span, never a <button>: print hides buttons, and the question is content. */}
+        {React.createElement(roomy ? 'h2' : 'span', { style: { ...QUESTION_TEXT, ...(roomy ? ROOMY_QUESTION : {}), margin: 0 } },
+          onSelect ? (
+            <span {...asButton(question, onSelect)} aria-pressed={selected} title={selected ? 'Its sources are shown' : 'Show the sources of this answer'}
+              style={{ cursor: 'pointer' }}>
+              {question}
+            </span>
+          ) : question)}
         {actions ?? <CopyButton text={question} />}
       </div>
       <div style={{ display: 'flex', gap: sp(8), marginLeft: sp(16), alignItems: 'flex-start' }}>

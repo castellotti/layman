@@ -99,6 +99,7 @@ export function useNewExchange(): { asking: boolean; error: string | null; run: 
     try {
       const id = await make();
       setAsking(false);
+      useKnowledgeStore.setState({ fresh: id });
       useSessionStore.getState().showKnowledgeQuery(id);
       return true;
     } catch (e) {

@@ -808,14 +808,16 @@ describe('Knowledge (Silica)', () => {
     expect(historyModeFor(tab, { kind: 'session', sessionId: 'sess-1' }, { view: 'knowledge', range: RANGE })).toBe('replace');
     expect(historyModeFor(parsePath('/k/abcdef12'), { kind: 'knowledge', queryId: 'abcdef12-3456' }, {})).toBe('replace');
     expect(historyModeFor(parsePath('/k/abcdef12'), { kind: 'knowledge', queryId: 'ffff0000-1' }, {})).toBe('push');
-    // Another exchange of the conversation shown replaces; a new one (running) or another conversation pushes.
+    // Another exchange of the conversation shown replaces, running or not; the one this tab just made
+    // (fresh, even if it has already ended) or another conversation pushes.
     const byId = {
-      'q-first': { threadId: 'q-first', status: 'done' },
-      'q-second': { threadId: 'q-first', status: 'done' },
-      'q-third': { threadId: 'q-first', status: 'running' },
-      'q-other': { threadId: 'q-other', status: 'done' },
+      'q-first': { threadId: 'q-first' },
+      'q-second': { threadId: 'q-first' },
+      'q-third': { threadId: 'q-first' },
+      'q-other': { threadId: 'q-other' },
     };
-    const same = (from: string, to: string) => selectsInThread(byId, from, to);
+    const same = (from: string, to: string) => selectsInThread(byId, 'q-third', from, to);
+    expect(selectsInThread(byId, null, 'q-second', 'q-third')).toBe(true);
     expect(historyModeFor(parsePath('/k/q-second'), { kind: 'knowledge', queryId: 'q-first' }, {}, same)).toBe('replace');
     expect(historyModeFor(parsePath('/k/q-second'), { kind: 'knowledge', queryId: 'q-third' }, {}, same)).toBe('push');
     expect(historyModeFor(parsePath('/k/q-second'), { kind: 'knowledge', queryId: 'q-other' }, {}, same)).toBe('push');

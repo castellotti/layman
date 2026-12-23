@@ -1,12 +1,13 @@
 /**
  * A one-line question box with its button: Investigation's "Ask a question" and the Knowledge tab's
- * follow-up. The text is cleared once it is sent. A `disabledReason` disables both and says why
+ * follow-up. The text is cleared once it is sent (once it is accepted, for an `onSubmit` that says). A `disabledReason` disables both and says why
  * (as the field's tooltip); `leading` goes before the field (a `ModelPicker`). Not printed.
  */
 import React, { useState } from 'react';
 
 export function ReplyBar({ onSubmit, isLoading = false, placeholder, buttonLabel = 'Ask', disabledReason = null, leading, label }: {
-  onSubmit: (text: string) => void;
+  /** A promise of false (the request was refused) keeps the text, so it can be sent again. */
+  onSubmit: (text: string) => void | Promise<boolean>;
   isLoading?: boolean;
   placeholder: string;
   buttonLabel?: string;
@@ -22,8 +23,9 @@ export function ReplyBar({ onSubmit, isLoading = false, placeholder, buttonLabel
     e.preventDefault();
     const trimmed = text.trim();
     if (!trimmed || disabled) return;
-    onSubmit(trimmed);
-    setText('');
+    const sent = onSubmit(trimmed);
+    if (sent instanceof Promise) void sent.then((ok) => { if (ok) setText((t) => (t === text ? '' : t)); });
+    else setText('');
   };
 
   return (

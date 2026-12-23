@@ -10,6 +10,7 @@ import { scopeWords } from '../../lib/knowledge-scope.js';
 import { deleteAllQuestions, deleteThread, listThreads } from '../../hooks/useKnowledge.js';
 import { ConfirmDialog } from '../primitives/index.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
+import { useKnowledgeStore } from '../../stores/knowledgeStore.js';
 import { buttonStyle, moveFocusIn, Popover } from './kui.js';
 import { rad, sp } from '../../lib/density.js';
 
@@ -55,10 +56,11 @@ export function HistoryPopover({ anchor, name, current, onOpen, onClose }: {
     setConfirmAll(false);
     try {
       await deleteAllQuestions();
-      // Running questions stay (the server keeps them), and so does the one on screen if it runs.
-      const shownRuns = items?.some((x) => x.threadId === current && x.lastStatus === 'running') ?? false;
+      // Running questions stay (the server keeps them, and the store keeps those it holds). The one on
+      // screen is judged by the store, which the frames keep current, not by this list's older read.
       setItems((xs) => xs?.filter((x) => x.lastStatus === 'running') ?? null);
-      if (current && !shownRuns) useSessionStore.getState().showKnowledgeQuery(null);
+      const shown = useSessionStore.getState().knowledgeQueryId;
+      if (shown && !(shown in useKnowledgeStore.getState().byId)) useSessionStore.getState().showKnowledgeQuery(null);
     } catch (e) {
       setError((e as Error).message);
     }
