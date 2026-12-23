@@ -110,8 +110,7 @@ export function citeOf(href: string | undefined, exchange: string): number | nul
   const prefix = `${CITE_HREF}${exchange}-`;
   if (!href?.startsWith(prefix)) return null;
   const tail = href.slice(prefix.length);
-  const n = Number(tail);
-  return /^\d+$/.test(tail) && Number.isInteger(n) && n > 0 ? n : null;
+  return /^\d+$/.test(tail) && Number(tail) > 0 ? Number(tail) : null;
 }
 
 /** Where a fact's **Open turn** goes: its turn (an interim or tools fact too), else its session. */

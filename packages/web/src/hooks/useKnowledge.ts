@@ -125,8 +125,7 @@ export async function listThreads(limit = 100): Promise<KnowledgeThreadSummary[]
 /** Deletes a whole conversation (by its id or any of its exchanges'); refused while one of them runs. */
 export async function deleteThread(id: string, threadId: string): Promise<void> {
   await send(`threads/${encodeURIComponent(id)}`, 'DELETE');
-  const store = useKnowledgeStore.getState();
-  for (const q of Object.values(store.byId)) if (q.threadId === threadId) store.remove(q.id);
+  useKnowledgeStore.getState().removeThread(threadId);
 }
 
 /**

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  agoWords, answerLine, factLabel, sessionField, KNOWLEDGE_LEGEND, KNOWLEDGE_STATES, orderedFacts, progressLine, recordedHarnesses, resultLine, shortTime, silicaLine,
+  agoWords, factLabel, sessionField, KNOWLEDGE_LEGEND, KNOWLEDGE_STATES, orderedFacts, progressLine, recordedHarnesses, resultLine, shortTime, silicaLine,
   stateSentence, stepRows, storeLine, verdictState, type StoreStatus,
 } from './knowledge-format.js';
 import type { KnowledgeQuery, KnowledgeStep, KnowledgeVerdict } from './knowledge-types.js';
@@ -137,11 +137,7 @@ describe('stepRows', () => {
   });
 });
 
-describe('the answer line, the order of sources and when', () => {
-  it('says model, tokens and time', () => {
-    expect(answerLine({ model: 'qwen3', tokens: { input: 412, output: 96 }, latencyMs: 1100 })).toBe('qwen3 · 412 in / 96 out · 1.1 s');
-    expect(answerLine({ model: null, tokens: null, latencyMs: null })).toBe('');
-  });
+describe('the order of sources and when', () => {
   it('lists cited facts first, each part by number', () => {
     const f = (n: number, cited: boolean) => ({ n, cited });
     const { cited, rest } = orderedFacts([f(3, false), f(2, true), f(1, false), f(4, true)]);

@@ -1,7 +1,8 @@
 /**
  * One question and its answer, as Investigation's Chat shows it: Q and A, Copy on each, the answer
  * as markdown (or plain text), and the meta line (latency, ↑ input / ↓ output tokens, model). What
- * follows the meta line is the caller's (`children`): the Knowledge tab puts its actions there.
+ * follows the meta line is the caller's (`children`). The Knowledge tab sets it `roomy`, with its own
+ * `actions` in place of the question's Copy and a selectable question.
  */
 import React from 'react';
 import ReactMarkdown from 'react-markdown';

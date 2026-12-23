@@ -149,11 +149,11 @@ export class QueryStore {
         HAVING @thread IS NULL OR last_at < @at OR (last_at = @at AND thread_id < @thread)
         ORDER BY last_at DESC, thread_id DESC LIMIT @limit
       )
-      SELECT ${SUMMARY_COLUMNS.split(', ').map((c) => `f.${c}`).join(', ')}, page.n, page.last_at,
-        (SELECT id FROM knowledge_queries l WHERE l.thread_id = page.thread_id ORDER BY asked_at DESC, id DESC LIMIT 1) AS last_id,
-        (SELECT status FROM knowledge_queries l WHERE l.thread_id = page.thread_id ORDER BY asked_at DESC, id DESC LIMIT 1) AS last_status
+      SELECT ${SUMMARY_COLUMNS.split(', ').map((c) => `f.${c}`).join(', ')}, page.n, page.last_at, l.id AS last_id, l.status AS last_status
       FROM page JOIN knowledge_queries f
         ON f.id = (SELECT id FROM knowledge_queries e WHERE e.thread_id = page.thread_id ORDER BY asked_at ASC, id ASC LIMIT 1)
+      JOIN knowledge_queries l
+        ON l.id = (SELECT id FROM knowledge_queries e WHERE e.thread_id = page.thread_id ORDER BY asked_at DESC, id DESC LIMIT 1)
       ORDER BY page.last_at DESC, page.thread_id DESC
     `);
   }

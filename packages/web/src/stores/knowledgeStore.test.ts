@@ -37,11 +37,12 @@ describe('knowledgeStore', () => {
     expect(isNewer(q({ steps }), withFacts)).toBe(false);
     expect(isNewer(withFacts, q({ steps }))).toBe(true);
   });
-  it('removes one, or every ended one', () => {
+  it('removes a conversation, or every ended one', () => {
     const s = useKnowledgeStore.getState();
-    s.put(q({ id: 'a', status: 'done' }));
-    s.put(q({ id: 'b' }));
-    s.remove('a');
+    s.put(q({ id: 'a', status: 'done', threadId: 'a' }));
+    s.put(q({ id: 'a2', status: 'done', threadId: 'a' }));
+    s.put(q({ id: 'b', threadId: 'b' }));
+    s.removeThread('a');
     expect(Object.keys(useKnowledgeStore.getState().byId)).toEqual(['b']);
     s.put(q({ id: 'c', status: 'failed' }));
     useKnowledgeStore.getState().removeEnded();

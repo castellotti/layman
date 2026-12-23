@@ -24,7 +24,7 @@ import { rad, sp } from '../../lib/density.js';
 
 /** A conversation holds at most this many exchanges (the server's `MAX_EXCHANGES`). */
 const MAX_EXCHANGES = 20;
-const FULL = 'A conversation holds at most 20 exchanges. Start a new question.';
+const FULL = `A conversation holds at most ${MAX_EXCHANGES} exchanges. Start a new question.`;
 const SETTINGS_MODEL = 'Settings’ model';
 
 /** An exchange's element id, which the pane scrolls to. */
@@ -118,8 +118,9 @@ function Exchange({ query, status, name, selected, selectable, showScope, onSele
   const failed = query.status === 'failed';
   // The answer step ran and failed (the model did not answer), or did not run at all (no model set).
   const answerStep = query.steps.find((s) => s.kind === 'answer');
-  const modelFailed = !running && !failed && query.answer === null && answerStep?.ok === false;
-  const noModel = !running && !failed && query.answer === null && query.facts.length > 0 && !answerStep;
+  const unanswered = !running && !failed && query.answer === null;
+  const modelFailed = unanswered && answerStep?.ok === false;
+  const noModel = unanswered && query.facts.length > 0 && !answerStep;
   const nothing = !running && !failed && query.facts.length === 0;
   const unreachable = failed && status !== null && !status.silica.reachable;
   const openModels = () => useSessionStore.getState().openSettings('model');

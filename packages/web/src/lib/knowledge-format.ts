@@ -325,15 +325,6 @@ export function seconds(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
-/** The line under an answer: "qwen3 · 412 in / 96 out · 1.1 s". */
-export function answerLine(q: Pick<KnowledgeQuery, 'model' | 'tokens' | 'latencyMs'>): string {
-  return [
-    q.model ?? '',
-    q.tokens ? `${q.tokens.input.toLocaleString('en-US')} in / ${q.tokens.output.toLocaleString('en-US')} out` : '',
-    q.latencyMs !== null ? seconds(q.latencyMs) : '',
-  ].filter(Boolean).join(' · ');
-}
-
 /** The sources in the order the pane lists them: cited ones by number, then the rest by number. */
 export function orderedFacts<T extends Pick<KnowledgeFact, 'n' | 'cited'>>(facts: readonly T[]): { cited: T[]; rest: T[] } {
   const byN = [...facts].sort((a, b) => a.n - b.n);
