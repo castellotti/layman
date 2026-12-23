@@ -51,7 +51,11 @@ function folderPrefix(folder: string): string {
  * or a trailing `/`). An empty prefix holds every folder; an empty folder is under none but that.
  */
 export function underFolder(folder: string, prefix: string): boolean {
-  const p = folderPrefix(prefix);
+  return holds(folderPrefix(prefix), folder);
+}
+
+/** `underFolder` for a prefix already in `folderPrefix`'s form. */
+function holds(p: string, folder: string): boolean {
   if (p === '') return true;
   if (folder === '') return false;
   if (p === '/') return folder.startsWith('/');
@@ -72,9 +76,9 @@ export interface FolderCount {
 export function folderTree(sessions: readonly Pick<RecordedSession, 'cwd'>[]): FolderCount[] {
   const counts = new Map<string, number>();
   for (const s of sessions) {
-    const parts = folderOf(s.cwd).split('/');
-    for (let i = 1; i <= parts.length; i++) {
-      const p = parts.slice(0, i).join('/');
+    let p = '';
+    for (const [i, part] of folderOf(s.cwd).split('/').entries()) {
+      p = i === 0 ? part : `${p}/${part}`;
       if (/^\/*$/.test(p) || /^[A-Za-z]:$/.test(p)) continue;
       counts.set(p, (counts.get(p) ?? 0) + 1);
     }
@@ -108,9 +112,9 @@ export function filterWords(filters: ChooserFilters): string {
 /** The rows the filters show, in the list's order (every one, not only those drawn): all must match. */
 export function shownSessions(sessions: readonly RecordedSession[], filters: ChooserFilters): RecordedSession[] {
   const q = filters.query.trim().toLowerCase();
-  const folder = filters.folder ?? '';
+  const folder = folderPrefix(filters.folder ?? '');
   return sessions.filter((s) => (filters.harness === null || s.agentType === filters.harness)
-    && (!folder || underFolder(folderOf(s.cwd), folder))
+    && (!folder || holds(folder, folderOf(s.cwd)))
     && (!q || `${sessionDisplayName(s.sessionName, s.cwd, s.sessionId)} ${s.cwd} ${s.sessionId}`.toLowerCase().includes(q)));
 }
 

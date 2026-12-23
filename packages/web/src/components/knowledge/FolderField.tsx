@@ -15,6 +15,9 @@ import { rad, sp } from '../../lib/density.js';
 /** Suggestions drawn at once; typing narrows the rest. */
 const MAX_SUGGESTIONS = 100;
 
+/** A line under the suggestions (none match, or more than are drawn). */
+const NOTE: React.CSSProperties = { fontSize: 11, color: 'var(--text-faint)', padding: sp('5px 8px') };
+
 export function FolderField({ folders, folder, onChange }: {
   folders: FolderCount[];
   /** The folder chosen, or null. */
@@ -23,7 +26,6 @@ export function FolderField({ folders, folder, onChange }: {
 }) {
   const [text, setText] = useState(folder ?? '');
   const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
 
@@ -38,8 +40,8 @@ export function FolderField({ folders, folder, onChange }: {
   };
 
   return (
-    <div ref={box} style={{ marginBottom: sp(6), position: 'relative' }}
-      onBlur={(e) => { if (!box.current?.contains(e.relatedTarget as Node | null)) setOpen(false); }}>
+    <div style={{ marginBottom: sp(6), position: 'relative' }}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false); }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: sp(6) }}>
         <label htmlFor="knowledge-folder" style={{ fontSize: 11, color: 'var(--text-muted)', flexShrink: 0 }}>In folder</label>
         <input id="knowledge-folder" ref={input} type="text" value={text} placeholder="Any folder" autoComplete="off" spellCheck={false}
@@ -104,10 +106,10 @@ export function FolderField({ folders, folder, onChange }: {
           </div>
           {/* Outside the listbox, which holds options only. */}
           {matches.length === 0 && (
-            <div style={{ fontSize: 11, color: 'var(--text-faint)', padding: sp('5px 8px') }}>{folders.length ? 'No folder matches.' : 'No folder is recorded.'}</div>
+            <div style={NOTE}>{folders.length ? 'No folder matches.' : 'No folder is recorded.'}</div>
           )}
           {matches.length > MAX_SUGGESTIONS && (
-            <div style={{ fontSize: 11, color: 'var(--text-faint)', padding: sp('5px 8px') }}>
+            <div style={NOTE}>
               {(matches.length - MAX_SUGGESTIONS).toLocaleString('en-US')} more: type to narrow them.
             </div>
           )}
