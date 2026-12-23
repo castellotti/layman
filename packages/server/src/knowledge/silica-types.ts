@@ -61,6 +61,16 @@ export interface SilicaLookup {
   truncated?: { note?: string; omitted?: Record<string, number> };
 }
 
+/**
+ * `silica_verify { keys }`'s structured result (Silica's `verifyKeys`, `packages/mcp-server/src/server.ts`,
+ * checked at Silica commit 1283fb2): each fact checked now, without its value, and the keys the store
+ * no longer has.
+ */
+export interface SilicaVerifyKeys {
+  facts?: Array<{ key?: string; title?: string; verdict?: SilicaVerdict; ok?: boolean }>;
+  unknown?: string[];
+}
+
 /** `silica_status`'s structured result, the part Layman reads. */
 export interface SilicaStatus {
   stores?: Array<{ id?: string; state?: string; revision?: string; errors?: number; warnings?: number; problem?: string }>;

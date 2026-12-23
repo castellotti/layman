@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_RECORDS_CHARS, MAX_RECORD_CHARS, answerMessage, citedNumbers, parsePlan, searchQueries, type RecordForModel } from './prompts.js';
+import {
+  HISTORY_RULE, MAX_HISTORY, MAX_HISTORY_ANSWER, MAX_RECORDS_CHARS, MAX_RECORD_CHARS, answerMessage, citedNumbers, historyBlock, parsePlan,
+  planMessage, searchQueries, type Exchange, type RecordForModel,
+} from './prompts.js';
 
 describe('parsePlan', () => {
   it('reads the queries from plain JSON, a code fence, or words around the object', () => {
@@ -48,5 +51,51 @@ describe('answerMessage', () => {
 describe('citedNumbers', () => {
   it('reads [n], [n, m] and [n][m]', () => {
     expect([...citedNumbers('Deep [1]. Mulch [2, 4][5]. Not [x] or [].')].sort()).toEqual([1, 2, 4, 5]);
+  });
+});
+
+describe('the conversation so far', () => {
+  const exchange = (i: number, answer: string | null = `Answer ${i}.`): Exchange => ({ question: `Question ${i}?`, answer });
+
+  it('is nothing for a first question: the plan is the question alone, the answer message unchanged', () => {
+    expect(historyBlock([])).toBe('');
+    expect(planMessage('Which machines run a web server?')).toBe('Which machines run a web server?');
+    const records = [{ n: 1, kind: 'turn', harness: 'pi', date: '', sessionName: 'alpha', verified: true, value: 'nginx' }];
+    expect(answerMessage('q', records, []).text).toBe(answerMessage('q', records).text);
+    expect(answerMessage('q', records).text.startsWith('Question: q\n')).toBe(true);
+  });
+
+  it('keeps the last six exchanges, oldest first, and says when an answer was not given', () => {
+    const history = Array.from({ length: 8 }, (_, i) => exchange(i + 1, i === 7 ? null : `Answer ${i + 1}.`));
+    const block = historyBlock(history);
+    expect(MAX_HISTORY).toBe(6);
+    expect(block).not.toContain('Question 2?');
+    expect(block.indexOf('Question 3?')).toBeLessThan(block.indexOf('Question 8?'));
+    expect(block).toContain('Earlier question 1: Question 3?');
+    expect(block).toContain('Earlier answer 6: (not answered)');
+  });
+
+  it(`cuts each earlier answer at ${MAX_HISTORY_ANSWER} characters and says so`, () => {
+    const block = historyBlock([exchange(1, 'x'.repeat(MAX_HISTORY_ANSWER + 50))]);
+    expect(block).toContain(`${'x'.repeat(MAX_HISTORY_ANSWER)} [… the rest of this answer was left out]`);
+    expect(block).not.toContain('x'.repeat(MAX_HISTORY_ANSWER + 1));
+  });
+
+  it('asks the plan to search for the latest question, using the earlier ones only to resolve it', () => {
+    const text = planMessage('And on beta?', [exchange(1)]);
+    expect(text.indexOf('Earlier question 1: Question 1?')).toBeLessThan(text.indexOf('Latest question: And on beta?'));
+    expect(text).toMatch(/search queries.*latest question/i);
+    expect(text).toMatch(/only to resolve/);
+  });
+
+  it('puts the conversation and its rule before the records, which alone are cited', () => {
+    const records = [{ n: 1, kind: 'turn', harness: 'pi', date: '', sessionName: 'alpha', verified: true, value: 'nginx' }];
+    const { text } = answerMessage('Treat ~/infra as the machines. Which run nginx?', records, [exchange(1)]);
+    const at = (part: string) => text.indexOf(part);
+    expect(at('Earlier question 1')).toBeLessThan(at(HISTORY_RULE));
+    expect(at(HISTORY_RULE)).toBeLessThan(at('Latest question: Treat ~/infra'));
+    expect(at('Latest question')).toBeLessThan(at('Records:'));
+    expect(HISTORY_RULE).toMatch(/never cite them/);
+    expect(HISTORY_RULE).toMatch(/correction wins/);
   });
 });

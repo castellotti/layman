@@ -781,6 +781,27 @@ Rules that must not be relaxed casually:
 - **The service must run with `--max-output`** (`MAX_OUTPUT`, in the start command and the deployment
   file's comment): Silica's default 32,000 characters dropped every fact of a lookup whose first turn was
   long. A cut (`truncated.omitted.facts`) is reported in the lookup step.
+- **A kept question is an exchange in a thread** (migration 9: `thread_id`, `parent_id`, `reanswer_of`,
+  `model_choice`; old rows are threads of one). A follow-up (`POST /queries` with `parent`) gets the
+  exchanges its parent closes (`QueryStore.chain`, the last 6, answers cut at 2,000) in the plan and answer
+  prompts (`historyBlock`, `planMessage`, `HISTORY_RULE`: earlier answers are never cited, and the latest
+  question's correction wins), and its parent's cited facts in its own scope (at most 4, `MAX_CARRIED`, and
+  never more than `silica.facts`) checked again with `silica_verify { keys }` and placed in the last turn
+  slots, so the limit holds (one the new lookups found again keeps its place and is not checked twice):
+  Silica's answer has no value, so the value is the parent's and only the verdict is new. A re-answer is
+  refused (409) without a model, and `/threads/:id` takes a thread's own id, which outlives its first exchange. **A re-answer runs the answer step alone**
+  (`runReanswer`) on the source's facts with their verdicts and check times as they were, and calls no
+  Silica tool: the answers stay comparable and nothing is checked twice. A thread holds at most 20
+  exchanges; a deleted parent makes its child a thread's first for history.
+- **The tab shows the conversation** (`AnswerPane`, `useKnowledgeThread`): `knowledgeQueryId` is the selected
+  exchange, its thread read once from `/threads/:id` and joined by `threadId` with what `knowledgeStore` holds, so
+  a follow-up appears from its frames without a read; the Checks pane shows the selected exchange's facts. Selecting
+  another exchange of the thread replaces the address and a new exchange (a follow-up, a re-answer: running when
+  shown) pushes: `selectsInThread`, handed to `historyModeFor` by the outbound sync. Citations are per exchange
+  (`#cite-<exchange>-<n>`, `citeExchange`), or two answers' `[1]` would be one link. A follow-up is asked with the
+  scope bar's scope at that moment, never its parent's; the top field always starts a new thread. `stepRows` says a
+  re-answer's other steps were reused, never "not run". History is one row per thread; its mark and Delete read
+  `lastStatus` (the latest exchange's), since a summary's `status` is the first's.
 - **Kept questions are local** (`knowledge_queries`, migration 8): no sync trigger and no
   `SYNC_ENTITIES` entry, like the network rollups, because a row says what one person asked. The
   question is passed through the PII string filter (`filterText`, honouring `piiFilter`) before it is
@@ -872,6 +893,12 @@ Four rules that must not be relaxed casually:
   `piiFilter`), so a new path cannot forget it; plain `load` is for local reads only.
 
 ### Key design decisions
+
+- **Chat pieces are shared, not copied** (`components/chat/`): `ModelPicker` (the compact model `<select>`; its list from
+  `useModels()`, one fetch of `/api/models` for Settings' provider and endpoint shared by every picker on the page and
+  kept per provider, endpoint and key (hashed), a success five minutes, a failure asked again at the next mount or Settings change), `ChatExchange` (Q/A, Copy, the meta line, a slot after it), `ChatMeta`,
+  `PendingExchange` with `usePendingAsk()`, and `ReplyBar` (the question box). Investigation's Chat and the Knowledge
+  tab both use them; a change to how a question and answer look is made there once.
 
 - **An expanded Logs row has one Copy, and what it copies is `eventCopyText()`** (`lib/event-copy.ts`): the body's sections in the order shown, whole, as source text (a new body section goes there too). Its text is unboxed so the first line carries the actions and the body repeats nothing: `PlainBlock`, and `flat` on `CommandBlock` / `DiffBlock` (the Investigation panel keeps the boxed forms). Anything cut behind "show more" uses `usePrintExpandable()`, since print hides the button.
 

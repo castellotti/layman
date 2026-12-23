@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  agoWords, answerLine, factLabel, sessionField, KNOWLEDGE_LEGEND, KNOWLEDGE_STATES, orderedFacts, progressLine, recordedHarnesses, resultLine, shortTime, silicaLine,
+  agoWords, factLabel, sessionField, KNOWLEDGE_LEGEND, KNOWLEDGE_STATES, orderedFacts, progressLine, recordedHarnesses, resultLine, shortTime, silicaLine,
   stateSentence, stepRows, storeLine, verdictState, type StoreStatus,
 } from './knowledge-format.js';
 import type { KnowledgeQuery, KnowledgeStep, KnowledgeVerdict } from './knowledge-types.js';
@@ -102,39 +102,42 @@ describe('the legend', () => {
 });
 
 const st = (kind: KnowledgeStep['kind'], ok: boolean | null, detail = ''): KnowledgeStep => ({ kind, startedAt: 0, ms: ok === null ? null : 1200, ok, detail });
-type Q = Pick<KnowledgeQuery, 'status' | 'steps' | 'facts'>;
+type Q = Pick<KnowledgeQuery, 'status' | 'steps' | 'facts' | 'reanswerOf'>;
 const fact = { n: 1 } as KnowledgeQuery['facts'][number];
 
 describe('stepRows', () => {
   it('shows the five steps, the running one and those to come', () => {
-    const rows = stepRows({ status: 'running', steps: [st('prepare', true, '1 session refreshed'), st('plan', null)], facts: [] } as Q);
+    const rows = stepRows({ status: 'running', steps: [st('prepare', true, '1 session refreshed'), st('plan', null)], facts: [], reanswerOf: null } as Q);
     expect(rows.map((r) => [r.label, r.state])).toEqual([['Prepare', 'done'], ['Plan', 'running'], ['Lookup', 'pending'], ['Repair', 'pending'], ['Answer', 'pending']]);
     expect(rows[0].detail).toBe('1 session refreshed');
   });
   it('without a model: plan and answer skipped, saying so', () => {
-    const rows = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true, '3 facts'), st('repair', true)], facts: [fact] } as Q);
+    const rows = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true, '3 facts'), st('repair', true)], facts: [fact], reanswerOf: null } as Q);
     expect(rows[1]).toMatchObject({ state: 'skipped', detail: 'no model set' });
     expect(rows[4]).toMatchObject({ state: 'skipped', detail: 'no model set' });
   });
   it('nothing to search, nothing to answer from, and not reached after a failure', () => {
-    const empty = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true, 'No turns in this scope'), st('repair', true)], facts: [] } as Q);
+    const empty = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true, 'No turns in this scope'), st('repair', true)], facts: [], reanswerOf: null } as Q);
     expect(empty[1].detail).toBe('nothing to search');
     expect(empty[4].detail).toBe('nothing to answer from');
-    const failed = stepRows({ status: 'failed', steps: [st('prepare', true), st('lookup', false, 'Silica is not reachable')], facts: [] } as Q);
+    const failed = stepRows({ status: 'failed', steps: [st('prepare', true), st('lookup', false, 'Silica is not reachable')], facts: [], reanswerOf: null } as Q);
     expect(failed.map((r) => r.state)).toEqual(['done', 'skipped', 'failed', 'skipped', 'skipped']);
     expect(failed[3].detail).toBe('not reached');
   });
+  it('a re-answer ran the answer step alone, the rest reused', () => {
+    const rows = stepRows({ status: 'done', steps: [st('answer', true)], facts: [fact], reanswerOf: 'q-1' } as Q);
+    expect(rows.map((r) => [r.state, r.detail])).toEqual([
+      ['skipped', 'reused from the earlier answer'], ['skipped', 'reused from the earlier answer'],
+      ['skipped', 'reused from the earlier answer'], ['skipped', 'reused from the earlier answer'], ['done', ''],
+    ]);
+  });
   it('a model that did not plan (expansion off) searched the question as asked', () => {
-    const rows = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true), st('repair', true), st('answer', true)], facts: [fact] } as Q);
+    const rows = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true), st('repair', true), st('answer', true)], facts: [fact], reanswerOf: null } as Q);
     expect(rows[1].detail).toBe('searched the question as asked');
   });
 });
 
-describe('the answer line, the order of sources and when', () => {
-  it('says model, tokens and time', () => {
-    expect(answerLine({ model: 'qwen3', tokens: { input: 412, output: 96 }, latencyMs: 1100 })).toBe('qwen3 · 412 in / 96 out · 1.1 s');
-    expect(answerLine({ model: null, tokens: null, latencyMs: null })).toBe('');
-  });
+describe('the order of sources and when', () => {
   it('lists cited facts first, each part by number', () => {
     const f = (n: number, cited: boolean) => ({ n, cited });
     const { cited, rest } = orderedFacts([f(3, false), f(2, true), f(1, false), f(4, true)]);

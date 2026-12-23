@@ -4,7 +4,7 @@ import { useNetStore } from './netStore.js';
 import type { NetSessionSummary } from '../lib/netobs-types.js';
 
 const summary = (token: string) => ({ token, live: false, firstSeen: 0, lastSeen: 0 }) as NetSessionSummary;
-import { routeForState, historyModeFor } from '../hooks/useLaymanRoute.js';
+import { routeForState, historyModeFor, selectsInThread } from '../hooks/useLaymanRoute.js';
 import { buildPath, parsePath, VIEW_NAMES } from '../lib/layman-url.js';
 import type { TimelineEvent, EventType, LaymanConfig } from '../lib/types.js';
 
@@ -808,6 +808,20 @@ describe('Knowledge (Silica)', () => {
     expect(historyModeFor(tab, { kind: 'session', sessionId: 'sess-1' }, { view: 'knowledge', range: RANGE })).toBe('replace');
     expect(historyModeFor(parsePath('/k/abcdef12'), { kind: 'knowledge', queryId: 'abcdef12-3456' }, {})).toBe('replace');
     expect(historyModeFor(parsePath('/k/abcdef12'), { kind: 'knowledge', queryId: 'ffff0000-1' }, {})).toBe('push');
+    // Another exchange of the conversation shown replaces, running or not; the one this tab just made
+    // (fresh, even if it has already ended) or another conversation pushes.
+    const byId = {
+      'q-first': { threadId: 'q-first' },
+      'q-second': { threadId: 'q-first' },
+      'q-third': { threadId: 'q-first' },
+      'q-other': { threadId: 'q-other' },
+    };
+    const same = (from: string, to: string) => selectsInThread(byId, 'q-third', from, to);
+    expect(selectsInThread(byId, null, 'q-second', 'q-third')).toBe(true);
+    expect(historyModeFor(parsePath('/k/q-second'), { kind: 'knowledge', queryId: 'q-first' }, {}, same)).toBe('replace');
+    expect(historyModeFor(parsePath('/k/q-second'), { kind: 'knowledge', queryId: 'q-third' }, {}, same)).toBe('push');
+    expect(historyModeFor(parsePath('/k/q-second'), { kind: 'knowledge', queryId: 'q-other' }, {}, same)).toBe('push');
+    expect(historyModeFor(parsePath('/k/q-second'), { kind: 'knowledge', queryId: 'q-unknown' }, {}, same)).toBe('push');
   });
 
   it('showKnowledgeQuery opens the tab on a question, and on none', () => {

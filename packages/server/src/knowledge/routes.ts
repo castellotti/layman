@@ -11,8 +11,9 @@ import type { AnalysisConfigType } from '../config/schema.js';
 import { modelState } from '../analysis/engine.js';
 import { NoStoreError, StoreBusyError, type KnowledgeGenerator, type StoreOp, type StoreProgress, type StoreResult } from './generator.js';
 import { ACTIVITY_LIMIT, MAX_ACTIVITY_LIMIT, type ActivityReader } from './activity.js';
-import { emptyOutcome, runQuery, type PipelineDeps } from './pipeline.js';
-import type { KnowledgeQuery, QueryStore } from './queries.js';
+import { MAX_CARRIED, emptyOutcome, runQuery, runReanswer, type AskOptions, type PipelineDeps, type QueryOutcome } from './pipeline.js';
+import { MAX_EXCHANGES, type KnowledgeQuery, type QueryBase, type QueryStore } from './queries.js';
+import { MAX_HISTORY } from './prompts.js';
 import { TOO_WIDE, type KnowledgeScope } from './scope.js';
 import { startCommand, type SilicaContainer, type SilicaProbe } from './silica-client.js';
 import { StoreError } from './store-files.js';
@@ -67,6 +68,7 @@ const PROBE_MS = 10_000;
 /** Questions running at once, at most; Silica answers one lookup at a time anyway. */
 export const MAX_RUNNING = 2;
 const MAX_QUESTION = 4_000;
+const MAX_MODEL = 200;
 const MAX_CHOSEN = 10_000;
 
 /** A scope from a request body, or why it is not one. */
@@ -220,23 +222,31 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     }
   };
 
-  fastify.post<{ Body: { question?: unknown; scope?: unknown } }>('/api/knowledge/queries', async (request, reply) => {
-    if (!deps.enabled()) return off(reply);
-    const raw = typeof request.body?.question === 'string' ? request.body.question.trim() : '';
-    if (!raw) return reply.code(400).send({ error: 'Ask a question.' });
-    if (raw.length > MAX_QUESTION) return reply.code(400).send({ error: `A question is at most ${MAX_QUESTION.toLocaleString('en-US')} characters.` });
-    const scope = parseScope(request.body?.scope);
-    if (typeof scope === 'string') return reply.code(400).send({ error: scope });
-    if (running.size >= MAX_RUNNING) return reply.code(429).send({ error: `${MAX_RUNNING} questions are already running; wait for one to finish.` });
-    try {
-      if (deps.generator.scopeInfo(scope).tooWide) return reply.code(400).send({ error: TOO_WIDE });
-    } catch (err) {
-      return refuseQuery(reply, err);
-    }
+  /** A kept question by id or prefix, or the 404 / 409 already sent. */
+  const findQuery = (id: string, reply: FastifyReply): KnowledgeQuery | null => {
+    const found = deps.queries.find(id);
+    if (!found) reply.code(404).send({ error: 'No such question.' });
+    else if ('ambiguous' in found) reply.code(409).send({ error: 'Ambiguous id prefix', candidates: found.ambiguous });
+    else return found;
+    return null;
+  };
 
-    // The question is filtered before it is kept or sent anywhere, as recorded text was.
-    const question = deps.filterText(raw);
-    const base = { id: randomUUID(), askedAt: now(), question, scope };
+  /** The model a request asks for (`''`: Settings'), or why it is not one. */
+  const modelOf = (value: unknown): string | { error: string } => {
+    if (value === undefined || value === null) return '';
+    if (typeof value !== 'string' || value.trim().length > MAX_MODEL) return { error: `model must be a model name of at most ${MAX_MODEL} characters.` };
+    return value.trim();
+  };
+
+  /** A follow-up's history: the exchanges `parentId` closes, oldest first, the nearest `MAX_HISTORY`. */
+  const historyOf = (parentId: string | null): AskOptions['history'] =>
+    deps.queries.chain(parentId, MAX_HISTORY).map((q) => ({ question: q.question, answer: q.answer }));
+
+  /**
+   * Keeps a new exchange and runs it detached: its steps go out as frames and are saved as they
+   * change; its end is saved and sent last. Answers 202 with its id.
+   */
+  const launch = (reply: FastifyReply, base: QueryBase, run: (onChange: (o: QueryOutcome) => void) => Promise<QueryOutcome>) => {
     const record: KnowledgeQuery = { ...base, ...emptyOutcome() };
     deps.queries.create(record);
     running.add(record.id);
@@ -256,7 +266,7 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
       send(query, true);
     };
     Promise.resolve()
-      .then(() => runQuery(question, scope, deps.pipeline(), (outcome) => {
+      .then(() => run((outcome) => {
         const query = { ...base, ...outcome };
         keep(query);
         send(query, false);
@@ -267,24 +277,95 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
       )
       .catch((err: unknown) => fastify.log.error({ err }, 'knowledge: a question did not end cleanly'));
     return reply.code(202).send({ id: record.id });
+  };
+
+  /** Whether an exchange is still running (here, or as kept). */
+  const stillRunning = (q: KnowledgeQuery): boolean => running.has(q.id) || q.status === 'running';
+
+  /** Refuses a new exchange while `MAX_RUNNING` run. */
+  const tooMany = (reply: FastifyReply): boolean => {
+    if (running.size < MAX_RUNNING) return false;
+    reply.code(429).send({ error: `${MAX_RUNNING} questions are already running; wait for one to finish.` });
+    return true;
+  };
+
+  /** Refuses a thread that is full: a conversation is at most `MAX_EXCHANGES` exchanges. */
+  const full = (threadId: string, reply: FastifyReply): boolean => {
+    if (deps.queries.count(threadId) < MAX_EXCHANGES) return false;
+    reply.code(400).send({ error: `A conversation holds at most ${MAX_EXCHANGES} exchanges. Start a new question.` });
+    return true;
+  };
+
+  fastify.post<{ Body: { question?: unknown; scope?: unknown; model?: unknown; parent?: unknown } }>('/api/knowledge/queries', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    const raw = typeof request.body?.question === 'string' ? request.body.question.trim() : '';
+    if (!raw) return reply.code(400).send({ error: 'Ask a question.' });
+    if (raw.length > MAX_QUESTION) return reply.code(400).send({ error: `A question is at most ${MAX_QUESTION.toLocaleString('en-US')} characters.` });
+    const scope = parseScope(request.body?.scope);
+    if (typeof scope === 'string') return reply.code(400).send({ error: scope });
+    const model = modelOf(request.body?.model);
+    if (typeof model !== 'string') return reply.code(400).send(model);
+    const parentArg = request.body?.parent;
+    if (parentArg !== undefined && parentArg !== null && (typeof parentArg !== 'string' || parentArg === '')) {
+      return reply.code(400).send({ error: 'parent must be the id of a kept question.' });
+    }
+    // A follow-up: its parent must be kept and ended, and the thread not full.
+    let parent: KnowledgeQuery | null = null;
+    if (typeof parentArg === 'string') {
+      parent = findQuery(parentArg, reply);
+      if (!parent) return reply;
+      if (stillRunning(parent)) return reply.code(409).send({ error: 'The question it follows is still running.' });
+      if (full(parent.threadId, reply)) return reply;
+    }
+    if (tooMany(reply)) return reply;
+    try {
+      if (deps.generator.scopeInfo(scope).tooWide) return reply.code(400).send({ error: TOO_WIDE });
+    } catch (err) {
+      return refuseQuery(reply, err);
+    }
+
+    // The question is filtered before it is kept or sent anywhere, as recorded text was.
+    const question = deps.filterText(raw);
+    const id = randomUUID();
+    const base: QueryBase = {
+      id, askedAt: now(), question, scope,
+      threadId: parent?.threadId ?? id, parentId: parent?.id ?? null, reanswerOf: null, modelChoice: model,
+    };
+    const options: AskOptions = parent
+      ? { history: historyOf(parent.id), carried: parent.facts.filter((f) => f.cited).slice(0, MAX_CARRIED), model }
+      : { model };
+    return launch(reply, base, (onChange) => runQuery(question, scope, deps.pipeline(), onChange, options));
+  });
+
+  // Answers an exchange's question again from its facts as they were checked: only the answer step runs.
+  fastify.post<{ Params: { id: string }; Body: { model?: unknown } | undefined }>('/api/knowledge/queries/:id/reanswer', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    const model = modelOf(request.body?.model);
+    if (typeof model !== 'string') return reply.code(400).send(model);
+    const source = findQuery(request.params.id, reply);
+    if (!source) return reply;
+    if (stillRunning(source)) return reply.code(409).send({ error: 'The question is still running.' });
+    if (source.facts.length === 0) return reply.code(409).send({ error: 'The question has no checked facts to answer from.' });
+    // Only the answer step runs: without a model it could only fail, and take one of the thread's places.
+    if (!modelState(deps.analysis(), deps.env).configured) return reply.code(409).send({ error: 'No model is set (Settings → Models).' });
+    if (full(source.threadId, reply)) return reply;
+    if (tooMany(reply)) return reply;
+    const base: QueryBase = {
+      id: randomUUID(), askedAt: now(), question: source.question, scope: source.scope,
+      threadId: source.threadId, parentId: source.parentId, reanswerOf: source.id, modelChoice: model,
+    };
+    const options: AskOptions = { history: historyOf(source.parentId), model };
+    return launch(reply, base, (onChange) => runReanswer(source.question, source, deps.pipeline(), onChange, options));
   });
 
   fastify.get<{ Querystring: { limit?: string; before?: string } }>('/api/knowledge/queries', async (request, reply) => {
     if (!deps.enabled()) return off(reply);
     const limit = Math.min(Math.max(Number.parseInt(request.query.limit ?? '50', 10) || 50, 1), 500);
-    const queries = deps.queries.list(limit, request.query.before ?? null);
+    // Threads, newest first: each its first exchange, how many it has and its latest.
+    const queries = deps.queries.threads(limit, request.query.before ?? null);
     if (!queries) return reply.code(404).send({ error: 'before must be the id of a kept question.' });
     return { queries };
   });
-
-  /** A kept question by id or prefix, or the 404 / 409 already sent. */
-  const findQuery = (id: string, reply: FastifyReply): KnowledgeQuery | null => {
-    const found = deps.queries.find(id);
-    if (!found) reply.code(404).send({ error: 'No such question.' });
-    else if ('ambiguous' in found) reply.code(409).send({ error: 'Ambiguous id prefix', candidates: found.ambiguous });
-    else return found;
-    return null;
-  };
 
   fastify.get<{ Params: { id: string } }>('/api/knowledge/queries/:id', async (request, reply) => {
     if (!deps.enabled()) return off(reply);
@@ -299,6 +380,34 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     if (running.has(found.id)) return reply.code(409).send({ error: 'The question is still running.' });
     if (!deps.queries.delete(found.id)) return reply.code(404).send({ error: 'No such question.' });
     return { deleted: 1 };
+  });
+
+  /**
+   * A thread's id from its own id (which outlives its first exchange, deleted alone or trimmed), or
+   * from any of its exchanges' ids or a prefix; null with the 404 / 409 already sent.
+   */
+  const findThread = (id: string, reply: FastifyReply): string | null => {
+    if (deps.queries.count(id) > 0) return id;
+    return findQuery(id, reply)?.threadId ?? null;
+  };
+
+  // A thread by its id or any of its exchanges' (or a prefix): its exchanges oldest first, without their traces.
+  fastify.get<{ Params: { id: string } }>('/api/knowledge/threads/:id', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    const threadId = findThread(request.params.id, reply);
+    if (!threadId) return reply;
+    return { threadId, exchanges: deps.queries.thread(threadId) };
+  });
+
+  // Deletes a whole thread (History's delete). Refused while one of its exchanges runs.
+  fastify.delete<{ Params: { id: string } }>('/api/knowledge/threads/:id', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    const threadId = findThread(request.params.id, reply);
+    if (!threadId) return reply;
+    if (deps.queries.thread(threadId).some((q) => running.has(q.id))) {
+      return reply.code(409).send({ error: 'A question of this conversation is still running.' });
+    }
+    return { deleted: deps.queries.deleteThread(threadId) };
   });
 
   const activity = (reply: FastifyReply, body: unknown, rawLimit: unknown) => {

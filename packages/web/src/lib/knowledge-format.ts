@@ -297,11 +297,13 @@ const NOTHING_TO_SEARCH = 'No turns in this scope';
  * a question still running has it to come; one that failed did not reach it; one that ended had no
  * model (no plan, no answer), nothing to search, or nothing to answer from.
  */
-export function stepRows(q: Pick<KnowledgeQuery, 'status' | 'steps' | 'facts'>): StepRow[] {
+export function stepRows(q: Pick<KnowledgeQuery, 'status' | 'steps' | 'facts' | 'reanswerOf'>): StepRow[] {
   const lookup = q.steps.find((s) => s.kind === 'lookup');
   const empty = lookup?.detail === NOTHING_TO_SEARCH;
   const answered = q.steps.some((s) => s.kind === 'answer');
   const why = (kind: KnowledgeStepKind): string => {
+    // A re-answer runs the answer step alone, on the earlier answer's checked facts.
+    if (q.reanswerOf && kind !== 'answer') return 'reused from the earlier answer';
     if (q.status === 'failed') return 'not reached';
     if (kind === 'plan') return empty ? 'nothing to search' : !answered && q.facts.length > 0 ? 'no model set' : 'searched the question as asked';
     if (kind === 'answer') return q.facts.length === 0 ? 'nothing to answer from' : 'no model set';
@@ -321,15 +323,6 @@ export function stepRows(q: Pick<KnowledgeQuery, 'status' | 'steps' | 'facts'>):
 /** "1.9 s", "420 ms". */
 export function seconds(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
-}
-
-/** The line under an answer: "qwen3 · 412 in / 96 out · 1.1 s". */
-export function answerLine(q: Pick<KnowledgeQuery, 'model' | 'tokens' | 'latencyMs'>): string {
-  return [
-    q.model ?? '',
-    q.tokens ? `${q.tokens.input.toLocaleString('en-US')} in / ${q.tokens.output.toLocaleString('en-US')} out` : '',
-    q.latencyMs !== null ? seconds(q.latencyMs) : '',
-  ].filter(Boolean).join(' · ');
 }
 
 /** The sources in the order the pane lists them: cited ones by number, then the rest by number. */

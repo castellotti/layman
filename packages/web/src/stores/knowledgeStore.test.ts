@@ -5,6 +5,7 @@ import { isNewer, useKnowledgeStore } from './knowledgeStore.js';
 const step = (kind: KnowledgeStep['kind'], ok: boolean | null): KnowledgeStep => ({ kind, startedAt: 0, ms: ok === null ? null : 1, ok, detail: '' });
 const q = (over: Partial<KnowledgeQuery>): KnowledgeQuery => ({
   id: 'q', askedAt: 0, question: 'Q?', scope: { sessions: null, from: null, to: null, interim: false, tools: false },
+  threadId: 'q', parentId: null, reanswerOf: null, modelChoice: '',
   status: 'running', answer: null, model: null, tokens: null, latencyMs: null, steps: [], facts: [], queries: [],
   coverage: null, left: 0, missing: 0, error: null, ...over,
 });
@@ -36,11 +37,12 @@ describe('knowledgeStore', () => {
     expect(isNewer(q({ steps }), withFacts)).toBe(false);
     expect(isNewer(withFacts, q({ steps }))).toBe(true);
   });
-  it('removes one, or every ended one', () => {
+  it('removes a conversation, or every ended one', () => {
     const s = useKnowledgeStore.getState();
-    s.put(q({ id: 'a', status: 'done' }));
-    s.put(q({ id: 'b' }));
-    s.remove('a');
+    s.put(q({ id: 'a', status: 'done', threadId: 'a' }));
+    s.put(q({ id: 'a2', status: 'done', threadId: 'a' }));
+    s.put(q({ id: 'b', threadId: 'b' }));
+    s.removeThread('a');
     expect(Object.keys(useKnowledgeStore.getState().byId)).toEqual(['b']);
     s.put(q({ id: 'c', status: 'failed' }));
     useKnowledgeStore.getState().removeEnded();

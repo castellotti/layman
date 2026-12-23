@@ -16,7 +16,7 @@ function setup() {
   const queries = new QueryStore(db);
   const ask = (id: string, askedAt: number, scope: Partial<KnowledgeQuery['scope']>, facts: Array<Partial<KnowledgeFact>> = []) =>
     queries.create({
-      id, askedAt, question: `Question ${id}`, scope: { ...ALL, interim: false, tools: false, ...scope },
+      id, askedAt, question: `Question ${id}`, threadId: id, parentId: null, reanswerOf: null, modelChoice: '',  scope: { ...ALL, interim: false, tools: false, ...scope },
       ...emptyOutcome(), status: 'done', facts: facts as KnowledgeFact[],
     });
   return { reader: new ActivityReader(db), event, ask };
