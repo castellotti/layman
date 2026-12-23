@@ -279,6 +279,16 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     return reply.code(202).send({ id: record.id });
   };
 
+  /** Whether an exchange is still running (here, or as kept). */
+  const stillRunning = (q: KnowledgeQuery): boolean => running.has(q.id) || q.status === 'running';
+
+  /** Refuses a new exchange while `MAX_RUNNING` run. */
+  const tooMany = (reply: FastifyReply): boolean => {
+    if (running.size < MAX_RUNNING) return false;
+    reply.code(429).send({ error: `${MAX_RUNNING} questions are already running; wait for one to finish.` });
+    return true;
+  };
+
   /** Refuses a thread that is full: a conversation is at most `MAX_EXCHANGES` exchanges. */
   const full = (threadId: string, reply: FastifyReply): boolean => {
     if (deps.queries.count(threadId) < MAX_EXCHANGES) return false;
@@ -304,10 +314,10 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     if (typeof parentArg === 'string') {
       parent = findQuery(parentArg, reply);
       if (!parent) return reply;
-      if (running.has(parent.id) || parent.status === 'running') return reply.code(409).send({ error: 'The question it follows is still running.' });
+      if (stillRunning(parent)) return reply.code(409).send({ error: 'The question it follows is still running.' });
       if (full(parent.threadId, reply)) return reply;
     }
-    if (running.size >= MAX_RUNNING) return reply.code(429).send({ error: `${MAX_RUNNING} questions are already running; wait for one to finish.` });
+    if (tooMany(reply)) return reply;
     try {
       if (deps.generator.scopeInfo(scope).tooWide) return reply.code(400).send({ error: TOO_WIDE });
     } catch (err) {
@@ -334,12 +344,12 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     if (typeof model !== 'string') return reply.code(400).send(model);
     const source = findQuery(request.params.id, reply);
     if (!source) return reply;
-    if (running.has(source.id) || source.status === 'running') return reply.code(409).send({ error: 'The question is still running.' });
+    if (stillRunning(source)) return reply.code(409).send({ error: 'The question is still running.' });
     if (source.facts.length === 0) return reply.code(409).send({ error: 'The question has no checked facts to answer from.' });
     // Only the answer step runs: without a model it could only fail, and take one of the thread's places.
     if (!modelState(deps.analysis(), deps.env).configured) return reply.code(409).send({ error: 'No model is set (Settings → Models).' });
     if (full(source.threadId, reply)) return reply;
-    if (running.size >= MAX_RUNNING) return reply.code(429).send({ error: `${MAX_RUNNING} questions are already running; wait for one to finish.` });
+    if (tooMany(reply)) return reply;
     const base: QueryBase = {
       id: randomUUID(), askedAt: now(), question: source.question, scope: source.scope,
       threadId: source.threadId, parentId: source.parentId, reanswerOf: source.id, modelChoice: model,

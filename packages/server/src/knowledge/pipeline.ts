@@ -367,14 +367,16 @@ export async function runQuery(
       }
       const turnFacts = mergeFacts(turnLists, settings.facts);
       const sessionFacts = mergeFacts(sessionLists, SESSION_FACTS);
-      // A follow-up's carried facts take the last turn slots, so the limit holds.
       // A follow-up's carried facts: those of its scope, at most `MAX_CARRIED` and never more than the
       // turn slots. One the new lookups found again keeps its place there and is not checked twice; the
       // rest are checked again and take the last turn slots, so the limit holds.
+      const scopePrefixes = [...prefixes.turns, ...prefixes.sessions];
+      const sessionKeys = new Set(sessionFacts.map((f) => f.key));
+      const turnKeys = new Set(turnFacts.map((f) => f.key));
       const wanted = (options.carried ?? [])
-        .filter((f) => inScope(f.key, [...prefixes.turns, ...prefixes.sessions]) && !sessionFacts.some((s) => s.key === f.key))
+        .filter((f) => inScope(f.key, scopePrefixes) && !sessionKeys.has(f.key))
         .slice(0, Math.min(MAX_CARRIED, settings.facts));
-      const again = new Set(wanted.filter((f) => turnFacts.some((t) => t.key === f.key)).map((f) => f.key));
+      const again = new Set(wanted.filter((f) => turnKeys.has(f.key)).map((f) => f.key));
       const carried = await carry(wanted.filter((f) => !again.has(f.key)), deps);
       let others = settings.facts - carried.facts.length - again.size;
       const kept = turnFacts.filter((f) => again.has(f.key as string) || others-- > 0);

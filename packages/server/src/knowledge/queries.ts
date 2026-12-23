@@ -110,6 +110,11 @@ export class QueryStore {
   private readonly upsert;
   private readonly trim;
   private readonly byId;
+  private readonly summaryById;
+  private readonly byThread;
+  private readonly countThread;
+  private readonly cursor;
+  private readonly threadPage;
 
   constructor(private readonly db: Database) {
     this.upsert = db.prepare(`
@@ -126,6 +131,28 @@ export class QueryStore {
         SELECT id FROM knowledge_queries ORDER BY asked_at DESC, id DESC LIMIT ?)
     `);
     this.byId = db.prepare('SELECT * FROM knowledge_queries WHERE id = ?');
+    this.summaryById = db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM knowledge_queries WHERE id = ?`);
+    this.byThread = db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM knowledge_queries WHERE thread_id = ? ORDER BY asked_at ASC, id ASC`);
+    this.countThread = db.prepare('SELECT COUNT(*) AS n FROM knowledge_queries WHERE thread_id = ?');
+    // The page cursor: an exchange's thread and that thread's latest time.
+    this.cursor = db.prepare(`
+      SELECT q.thread_id AS thread, (SELECT MAX(asked_at) FROM knowledge_queries k WHERE k.thread_id = q.thread_id) AS at
+      FROM knowledge_queries q WHERE q.id = ?
+    `);
+    // One page of threads, each its first exchange joined with its count and latest (one statement,
+    // the thread index answering the first and latest per thread). `@thread` null is the first page.
+    this.threadPage = db.prepare(`
+      WITH page AS (
+        SELECT thread_id, COUNT(*) AS n, MAX(asked_at) AS last_at FROM knowledge_queries GROUP BY thread_id
+        HAVING @thread IS NULL OR last_at < @at OR (last_at = @at AND thread_id < @thread)
+        ORDER BY last_at DESC, thread_id DESC LIMIT @limit
+      )
+      SELECT ${SUMMARY_COLUMNS.split(', ').map((c) => `f.${c}`).join(', ')}, page.n, page.last_at,
+        (SELECT id FROM knowledge_queries l WHERE l.thread_id = page.thread_id ORDER BY asked_at DESC, id DESC LIMIT 1) AS last_id
+      FROM page JOIN knowledge_queries f
+        ON f.id = (SELECT id FROM knowledge_queries e WHERE e.thread_id = page.thread_id ORDER BY asked_at ASC, id ASC LIMIT 1)
+      ORDER BY page.last_at DESC, page.thread_id DESC
+    `);
   }
 
   /** Keeps a new question, and at most `MAX_KEPT`: the oldest beyond go. */
@@ -187,36 +214,24 @@ export class QueryStore {
    * time, thread) pair, the order's own, so threads asked in the same millisecond are not skipped.
    */
   threads(limit: number, before: string | null): KnowledgeThreadSummary[] | undefined {
-    const grouped = `SELECT thread_id, COUNT(*) AS n, MAX(asked_at) AS last_at FROM knowledge_queries GROUP BY thread_id`;
-    let rows: Array<{ thread_id: string; n: number; last_at: number }>;
-    if (before === null) {
-      rows = this.db.prepare(`${grouped} ORDER BY last_at DESC, thread_id DESC LIMIT ?`).all(limit) as typeof rows;
-    } else {
-      const from = this.db.prepare(`SELECT thread_id FROM knowledge_queries WHERE id = ?`).get(before) as { thread_id: string } | undefined;
-      if (!from) return undefined;
-      const at = (this.db.prepare('SELECT MAX(asked_at) AS t FROM knowledge_queries WHERE thread_id = ?').get(from.thread_id) as { t: number }).t;
-      rows = this.db.prepare(
-        `SELECT * FROM (${grouped}) WHERE last_at < @at OR (last_at = @at AND thread_id < @thread)
-         ORDER BY last_at DESC, thread_id DESC LIMIT @limit`,
-      ).all({ at, thread: from.thread_id, limit }) as typeof rows;
+    let from: { thread: string | null; at: number | null } = { thread: null, at: null };
+    if (before !== null) {
+      const found = this.cursor.get(before) as { thread: string; at: number } | undefined;
+      if (!found) return undefined;
+      from = found;
     }
-    const ends = this.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM knowledge_queries WHERE thread_id = ? ORDER BY asked_at ASC, id ASC`);
-    return rows.map((t) => {
-      const exchanges = (ends.all(t.thread_id) as Row[]);
-      const last = exchanges[exchanges.length - 1];
-      return { ...summaryOf(exchanges[0]), exchanges: t.n, lastId: last.id, lastAt: last.asked_at };
-    });
+    const rows = this.threadPage.all({ ...from, limit }) as Array<Row & { n: number; last_at: number; last_id: string }>;
+    return rows.map((r) => ({ ...summaryOf(r), exchanges: r.n, lastId: r.last_id, lastAt: r.last_at }));
   }
 
   /** A thread's exchanges, oldest first, without their traces. */
   thread(threadId: string): KnowledgeQuerySummary[] {
-    return (this.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM knowledge_queries WHERE thread_id = ? ORDER BY asked_at ASC, id ASC`)
-      .all(threadId) as Row[]).map(summaryOf);
+    return (this.byThread.all(threadId) as Row[]).map(summaryOf);
   }
 
   /** How many exchanges a thread has. */
   count(threadId: string): number {
-    return (this.db.prepare('SELECT COUNT(*) AS n FROM knowledge_queries WHERE thread_id = ?').get(threadId) as { n: number }).n;
+    return (this.countThread.get(threadId) as { n: number }).n;
   }
 
   /**
@@ -226,10 +241,9 @@ export class QueryStore {
   chain(id: string | null, limit: number): KnowledgeQuerySummary[] {
     const out: KnowledgeQuerySummary[] = [];
     const seen = new Set<string>();
-    const one = this.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM knowledge_queries WHERE id = ?`);
     for (let at = id; at !== null && out.length < limit && !seen.has(at);) {
       seen.add(at);
-      const row = one.get(at) as Row | undefined;
+      const row = this.summaryById.get(at) as Row | undefined;
       if (!row) break;
       const q = summaryOf(row);
       out.unshift(q);
@@ -238,10 +252,9 @@ export class QueryStore {
     return out;
   }
 
-  /** Deletes a whole thread but the exchanges in `except`; how many went. */
-  deleteThread(threadId: string, except: Iterable<string> = []): number {
-    return this.db.prepare('DELETE FROM knowledge_queries WHERE thread_id = ? AND id NOT IN (SELECT value FROM json_each(?))')
-      .run(threadId, JSON.stringify([...except])).changes;
+  /** Deletes a whole thread; how many exchanges went. */
+  deleteThread(threadId: string): number {
+    return this.db.prepare('DELETE FROM knowledge_queries WHERE thread_id = ?').run(threadId).changes;
   }
 
   delete(id: string): boolean {
