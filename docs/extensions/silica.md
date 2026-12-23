@@ -412,12 +412,24 @@ It is one screen in three bands:
   button to Settings; a question brings the sessions it asks about up to date first), whether Silica
   answers, and a button that asks it again.
 - **The question**: one field, Enter asks, and beside it in muted text what it will cover (`Asking: All
-  sessions · all time · with messages`), updated as the scope changes. It is disabled, with the reason as its placeholder, while
+  sessions · all time · with messages`), updated as the scope changes. It always starts a **new
+  conversation** (it reads "New question" while one is shown; a follow-up is asked under the last answer).
+  It is disabled, with the reason as its placeholder, while
   the store's state is being read, there is no store, Silica does not answer, or the scope holds no turn. **History** lists the kept
-  questions, newest first (the question, when, the scope in words, how it ended), each with Delete, and
+  conversations, the latest asked in first (the first question, `· 3 exchanges`, when the latest was asked, the scope in
+  words, how the latest ended), each with Delete (the whole conversation); opening one shows its latest exchange, and
   **Delete all** asks first. ↑/↓ move in the list.
-- **The answer and its checks**, side by side (stacked when the tab is narrower than 900 px). The answer
-  is the model's, in Markdown, under the question and its scope, in the format the question asks for (a
+- **The conversation and its checks**, side by side (stacked when the tab is narrower than 900 px). The
+  conversation is each exchange in turn, its question and answer, and its scope in words where it differs
+  from the one before. **Pressing a question selects its exchange** (a bar marks it): the Checks pane then
+  shows that exchange's steps and sources, and pressing a citation of another exchange selects that one
+  and opens the source. After the last answer: **Ask again with** a model and ↻, which answers the same
+  question again from the same checked facts (see "Follow-ups and asking again"; its line reads
+  "Re-answered with <model> from the same facts", and its other steps "reused from the earlier answer"),
+  then **Ask a follow-up…** with its own model (Settings' model unless the conversation chose another),
+  asked of the scope the scope bar shows then (it is written under the box), and disabled while the last
+  answer is still being written. Each answer
+  is the model's, in Markdown, in the format the question asks for (a
   list, a table, steps) also when the records answer only part of it: that part is answered, then what
   the records do not cover is said. Under a question asked of some sessions (answered or not), **Ask again
   across all sessions** asks the same question, with the same time range and switches, of every session (a new kept
@@ -453,13 +465,15 @@ Addresses:
 | `/?view=knowledge` | The tab, on the sessions last chosen in it (all sessions in a new window) |
 | `/s/<session id>?view=knowledge` | Older links: the tab on that one session (the address then reads `/?view=knowledge`) |
 | `…&from=<iso>&to=<iso or now>` | …with a time range, written as the network tabs write it |
-| `/k/<question id>` | A kept question (an 8-character prefix of its id works) |
+| `/k/<question id>` | A kept question, in its conversation, selected (an 8-character prefix of its id works) |
 
-Opening a question is a new history entry; changing the scope is not, so Back leaves the question rather
-than stepping through scope changes. The sessions chosen and the two switches are kept while you are
+Opening a question is a new history entry, and so is each new exchange (a follow-up, an answer asked
+again); selecting another exchange of the conversation shown, or changing the scope, is not, so Back
+leaves the question rather than stepping through selections and scope changes. The sessions chosen and the two switches are kept while you are
 away from the tab, but are not part of the address: a kept question's own scope is in its record.
 
-Print (Export to PDF) gives the question, the answer and every source opened in full.
+Print (Export to PDF) gives the whole conversation, the selected exchange's checks and every source
+opened in full; the follow-up box and the buttons are not printed.
 
 ## Activity: who used Silica
 
@@ -577,7 +591,7 @@ All under `/api/knowledge/`, all 404 while the extension is off.
 | `POST /scope` | Body: a scope. Answers `{ sessions, turns, behind, missing, prefixes, tooWide, outdated }` |
 | `POST /queries` | Body: `{ question, scope, model?, parent? }`. Answers `202 { id }` and runs in the background; 400 for an empty question, a scope too wide, a model name over 200 characters or a full conversation, 404 for an unknown `parent`, 409 with no store or while `parent` runs, 429 with 2 already running. `parent` (an exchange's id or prefix) makes it a follow-up in that conversation |
 | `POST /queries/:id/reanswer` | Body: `{ model? }`. The exchange's question answered again from its facts as checked (only the answer step); `202 { id }`. 409 while it runs, when it has no facts, or with no model set |
-| `GET /queries?limit=&before=<id>` | Conversations, the latest asked in first: each its first kept exchange without steps and facts, plus `exchanges`, `lastId`, `lastAt`; `before` is an id of the last one of the page before. A conversation asked in while paging moves to the top, so a later page may list it again: tell them apart by `threadId` |
+| `GET /queries?limit=&before=<id>` | Conversations, the latest asked in first: each its first kept exchange without steps and facts, plus `exchanges`, `lastId`, `lastAt` and `lastStatus` (how the latest exchange stands; `status` is the first's); `before` is an id of the last one of the page before. A conversation asked in while paging moves to the top, so a later page may list it again: tell them apart by `threadId` |
 | `GET /queries/:id` | One exchange, whole; an unambiguous id prefix of 8 or more characters works |
 | `GET /threads/:id` | A conversation by its `threadId`, or by any of its exchanges' ids or a prefix: `{ threadId, exchanges }`, oldest first, without steps and facts. The `threadId` still works once its first exchange is gone |
 | `DELETE /queries/:id`, `DELETE /threads/:id`, `DELETE /queries` | Delete one exchange, its whole conversation (409 while one of it runs), or all that are not running |

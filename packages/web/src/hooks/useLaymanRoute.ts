@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useSessionStore, viewNameForMode, instanceUrlOf, isNetworkView, isSessionView } from '../stores/sessionStore.js';
 import type { SessionState } from '../stores/sessionStore.js';
 import { buildPath, parsePath } from '../lib/layman-url.js';
+import { useKnowledgeStore } from '../stores/knowledgeStore.js';
 import { rangeKey } from '../lib/net-state.js';
 import type { LaymanRoute, RouteOptions } from '../lib/layman-url.js';
 import { ttsPlayer, speechOptionsFrom } from '../lib/tts.js';
@@ -122,12 +123,14 @@ export function routeForState(state: SessionState): { route: LaymanRoute; opts: 
  * Whether moving from the address bar's `current` route to the next one should
  * replace the history entry (same entity: a view toggle, a selection) or push a
  * new one (a different entity), so Back leaves a place rather than unwinding
- * panel toggles.
+ * panel toggles. `sameThread(from, to)` says whether moving between two kept questions is a
+ * selection in one conversation (see `selectsInThread`).
  */
 export function historyModeFor(
   current: { route: LaymanRoute; opts: RouteOptions } | null,
   route: LaymanRoute,
   opts: RouteOptions,
+  sameThread: (from: string, to: string) => boolean = () => false,
 ): 'replace' | 'push' {
   if (!current) return 'push';
   if (entityKey(current.route, current.opts) === entityKey(route, opts)) return 'replace';
@@ -147,7 +150,22 @@ export function historyModeFor(
   if (current.route.kind === 'knowledge' && route.kind === 'knowledge' && route.queryId.startsWith(current.route.queryId)) {
     return 'replace';
   }
+  // Another exchange of the conversation shown, selected: a view change of the same place. A new
+  // exchange (a follow-up, a re-answer) is a new place, and pushes.
+  if (current.route.kind === 'knowledge' && route.kind === 'knowledge' && sameThread(current.route.queryId, route.queryId)) {
+    return 'replace';
+  }
   return 'push';
+}
+
+/**
+ * Whether `to` is an exchange of `from`'s conversation that was there already: both held, one
+ * thread, and `to` not running (a new follow-up or re-answer is shown while it runs).
+ */
+export function selectsInThread(byId: Record<string, { threadId: string; status: string }>, from: string, to: string): boolean {
+  const a = byId[from];
+  const b = byId[to];
+  return !!a && !!b && a.threadId === b.threadId && b.status !== 'running';
 }
 
 /** How long a `?play=1` arrival waits for config before giving up. */
@@ -311,7 +329,8 @@ export function useLaymanRoute(): void {
       if (next === `${window.location.pathname}${window.location.search}`) return;
 
       const current = parsePath(window.location.pathname, window.location.search);
-      if (historyModeFor(current, route, opts) === 'replace') window.history.replaceState(null, '', next);
+      const byId = useKnowledgeStore.getState().byId;
+      if (historyModeFor(current, route, opts, (from, to) => selectsInThread(byId, from, to)) === 'replace') window.history.replaceState(null, '', next);
       else window.history.pushState(null, '', next);
     };
 

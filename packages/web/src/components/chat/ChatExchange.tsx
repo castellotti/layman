@@ -46,7 +46,10 @@ export const Q_MARK: React.CSSProperties = { fontSize: 11, flexShrink: 0, fontFa
 export const A_MARK: React.CSSProperties = { ...Q_MARK, color: 'var(--ok)' };
 export const QUESTION_TEXT: React.CSSProperties = { fontSize: 11, color: 'var(--text-muted)', flex: 1, minWidth: 0, fontFamily: 'var(--font-ui)' };
 
-export function ChatExchange({ question, answer, meta, answerBody, children }: {
+/** The question set larger, for a view where the conversation is the page (the Knowledge tab). */
+const ROOMY_QUESTION: React.CSSProperties = { fontSize: 14, fontWeight: 600, color: 'var(--text)', lineHeight: 1.4, overflowWrap: 'anywhere' };
+
+export function ChatExchange({ question, answer, meta, answerBody, children, actions, copyAnswer, metaNote, onSelect, selected, roomy, id }: {
   question: string;
   /** The answer's text: what Copy copies, and what is shown unless `answerBody` is given. */
   answer: string;
@@ -55,22 +58,49 @@ export function ChatExchange({ question, answer, meta, answerBody, children }: {
   answerBody?: React.ReactNode;
   /** After the meta line. */
   children?: React.ReactNode;
+  /** In place of the question's Copy (the Knowledge tab's Copy, Speak and link). */
+  actions?: React.ReactNode;
+  /** What the answer's Copy copies, when not `answer`; null: no Copy (nothing answered yet). */
+  copyAnswer?: string | (() => string) | null;
+  /** Words at the end of the meta line (shown even without tokens or time). */
+  metaNote?: React.ReactNode;
+  /** Makes the question a button that selects this exchange. */
+  onSelect?: () => void;
+  selected?: boolean;
+  roomy?: boolean;
+  id?: string;
 }) {
+  const copy = copyAnswer === undefined ? answer : copyAnswer;
+  const hasMeta = meta && !!(meta.tokens || meta.latencyMs);
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: sp(4) }}>
+    <div id={id} style={{
+      display: 'flex', flexDirection: 'column', gap: sp(4),
+      ...(roomy ? { paddingLeft: sp(10), borderLeft: `calc(2 * var(--stroke)) solid ${selected ? 'var(--accent)' : 'transparent'}` } : {}),
+    }}>
       <div style={{ display: 'flex', gap: sp(8), alignItems: 'flex-start' }}>
-        <span style={Q_MARK}>Q:</span>
-        <span style={QUESTION_TEXT}>{question}</span>
-        <CopyButton text={question} />
+        <span style={roomy ? { ...Q_MARK, fontSize: 13, lineHeight: 1.5 } : Q_MARK}>Q:</span>
+        {onSelect ? (
+          <button type="button" onClick={onSelect} aria-pressed={selected} title={selected ? 'Its sources are shown' : 'Show the sources of this answer'}
+            style={{ ...QUESTION_TEXT, ...(roomy ? ROOMY_QUESTION : {}), textAlign: 'left', background: 'none', border: 'none', padding: 0, margin: 0, cursor: 'pointer' }}>
+            {question}
+          </button>
+        ) : (
+          <span style={roomy ? { ...QUESTION_TEXT, ...ROOMY_QUESTION } : QUESTION_TEXT}>{question}</span>
+        )}
+        {actions ?? <CopyButton text={question} />}
       </div>
       <div style={{ display: 'flex', gap: sp(8), marginLeft: sp(16), alignItems: 'flex-start' }}>
-        <span style={A_MARK}>A:</span>
+        <span style={roomy ? { ...A_MARK, fontSize: 13, lineHeight: 1.6 } : A_MARK}>A:</span>
         <div style={{ flex: 1, minWidth: 0 }}>
           {answerBody ?? <MarkdownOrText text={answer} />}
         </div>
-        <CopyButton text={answer} />
+        {copy !== null && <CopyButton text={copy} />}
       </div>
-      {meta && !!(meta.tokens || meta.latencyMs) && <ChatMeta meta={meta} style={{ marginLeft: sp(16) }} />}
+      {(hasMeta || metaNote) && (
+        <ChatMeta meta={hasMeta ? meta! : {}} style={{ marginLeft: sp(16), flexWrap: 'wrap' }}>
+          {metaNote}
+        </ChatMeta>
+      )}
       {children}
     </div>
   );

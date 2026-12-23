@@ -793,6 +793,15 @@ Rules that must not be relaxed casually:
   (`runReanswer`) on the source's facts with their verdicts and check times as they were, and calls no
   Silica tool: the answers stay comparable and nothing is checked twice. A thread holds at most 20
   exchanges; a deleted parent makes its child a thread's first for history.
+- **The tab shows the conversation** (`AnswerPane`, `useKnowledgeThread`): `knowledgeQueryId` is the selected
+  exchange, its thread read once from `/threads/:id` and joined by `threadId` with what `knowledgeStore` holds, so
+  a follow-up appears from its frames without a read; the Checks pane shows the selected exchange's facts. Selecting
+  another exchange of the thread replaces the address and a new exchange (a follow-up, a re-answer: running when
+  shown) pushes: `selectsInThread`, handed to `historyModeFor` by the outbound sync. Citations are per exchange
+  (`#cite-<exchange>-<n>`, `citeExchange`), or two answers' `[1]` would be one link. A follow-up is asked with the
+  scope bar's scope at that moment, never its parent's; the top field always starts a new thread. `stepRows` says a
+  re-answer's other steps were reused, never "not run". History is one row per thread; its mark and Delete read
+  `lastStatus` (the latest exchange's), since a summary's `status` is the first's.
 - **Kept questions are local** (`knowledge_queries`, migration 8): no sync trigger and no
   `SYNC_ENTITIES` entry, like the network rollups, because a row says what one person asked. The
   question is passed through the PII string filter (`filterText`, honouring `piiFilter`) before it is

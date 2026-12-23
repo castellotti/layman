@@ -1,7 +1,7 @@
 /**
  * The Knowledge tab (Silica): questions to the knowledge store made from Layman's records, each
- * fact checked against its record by Silica. Three bands: the scope, the question, and the answer
- * beside its checks.
+ * fact checked against its record by Silica. Three bands: the scope, the question, and the
+ * conversation (a question, its follow-ups and re-answers) beside the selected exchange's checks.
  *
  * The selection (scope, question shown) lives in `sessionStore`, so the address names it and it
  * survives leaving the tab; the questions are in `knowledgeStore`, fed by `knowledge:query` frames.
@@ -13,7 +13,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { RecordedSession } from '../../lib/types.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import { useKnowledgeStatus } from '../../hooks/useKnowledgeStatus.js';
-import { useAsk, useKnowledgeActivity, useKnowledgeQuery, useKnowledgeScopeInfo } from '../../hooks/useKnowledge.js';
+import { useAsk, useKnowledgeActivity, useKnowledgeQuery, useKnowledgeScopeInfo, useKnowledgeThread } from '../../hooks/useKnowledge.js';
 import { scopeOf, scopeWords } from '../../lib/knowledge-scope.js';
 import { silicaLine } from '../../lib/knowledge-format.js';
 import { sessionDisplayName } from '../../lib/session-state.js';
@@ -92,8 +92,10 @@ function KnowledgePane() {
   const gloveToken = useGloveToken(one, recordedName);
 
   const ready = status !== null && status.store.exists && !status.store.foreign;
+  // `query` is the selected exchange; `thread` its whole conversation.
   const { query, error: queryError } = useKnowledgeQuery(ready, queryId,
     (full) => useSessionStore.setState({ knowledgeQueryId: full }));
+  const thread = useKnowledgeThread(ready, query);
   // A question that ends changes what is behind: the counts and the status are read again.
   const [bump, setBump] = useState(0);
   const ended = query !== null && query.status !== 'running';
@@ -130,12 +132,30 @@ function KnowledgePane() {
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [lit, setLit] = useState<number | null>(null);
   const [scrollTo, setScrollTo] = useState<{ n: number; at: number } | null>(null);
-  useEffect(() => { setOpen(new Set()); setLit(null); }, [queryId]);
+  // A citation of another exchange than the selected: it is selected, then its source opened here.
+  const pendingOpen = useRef<{ id: string; n: number } | null>(null);
+  useEffect(() => {
+    const p = pendingOpen.current;
+    pendingOpen.current = null;
+    setLit(null);
+    if (p && p.id === queryId) {
+      setOpen(new Set([p.n]));
+      setScrollTo({ n: p.n, at: Date.now() });
+    } else {
+      setOpen(new Set());
+    }
+  }, [queryId]);
   const toggle = useCallback((n: number) => setOpen((o) => { const x = new Set(o); if (x.has(n)) x.delete(n); else x.add(n); return x; }), []);
-  const openFact = useCallback((n: number) => {
+  const select = useCallback((id: string) => useSessionStore.getState().showKnowledgeQuery(id), []);
+  const openFact = useCallback((id: string, n: number) => {
+    if (id !== queryId) {
+      pendingOpen.current = { id, n };
+      select(id);
+      return;
+    }
     setOpen((o) => new Set(o).add(n));
     setScrollTo({ n, at: Date.now() });
-  }, []);
+  }, [queryId, select]);
 
   // Stacked below 900 px of the tab's own width, not the window's.
   const body = useRef<HTMLDivElement>(null);
@@ -189,8 +209,9 @@ function KnowledgePane() {
         flex: 1, minHeight: 0, display: 'flex', flexDirection: stacked ? 'column' : 'row', overflow: stacked ? 'auto' : 'hidden',
       }}>
         <div style={{ flex: stacked ? 'none' : '3 1 0', minWidth: 0, overflowY: stacked ? 'visible' : 'auto', padding: sp('16px 20px') }}>
-          {/* Keyed by the question: its own state (Ask again's progress and error) must not follow to another. */}
-          <AnswerPane key={query.id} query={query} status={status} name={name} blocked={blocked} onHoverFact={setLit} onOpenFact={openFact} />
+          {/* Keyed by the conversation: its own state (the follow-up's text, errors) must not follow to another. */}
+          <AnswerPane key={query.threadId} thread={thread.length > 0 ? thread : [query]} selectedId={query.id} status={status} name={name}
+            blocked={blocked} scope={scope} scopeLine={scopeLine} onSelect={select} onHoverFact={setLit} onOpenFact={openFact} />
         </div>
         <div style={{
           flex: stacked ? 'none' : '2 1 0', minWidth: 0, overflowY: stacked ? 'visible' : 'auto', padding: sp('16px 20px'),
@@ -213,8 +234,9 @@ function KnowledgePane() {
         {/* "Query", not "Ask": the row's submit button is Ask, and two buttons of one name read as one. */}
         <SegmentedControl options={[{ value: 'ask', label: 'Query' }, { value: 'activity', label: 'Activity' }]}
           value={activity ? 'activity' : 'ask'} onChange={(v) => useSessionStore.getState().setKnowledgeActivity(v === 'activity')} />
-        <input type="text" aria-label="Question" value={question} onChange={(e) => setQuestion(e.target.value)}
-          disabled={blocked !== null} placeholder={blocked ?? 'Ask about these sessions…'}
+        {/* With a conversation shown, this starts another (a follow-up is asked below the last answer). */}
+        <input type="text" aria-label={query ? 'New question' : 'Question'} value={question} onChange={(e) => setQuestion(e.target.value)}
+          disabled={blocked !== null} placeholder={blocked ?? (query ? 'New question about these sessions…' : 'Ask about these sessions…')}
           style={{
             // A floor, or the scope line beside it takes the whole row on a narrow tab and the field vanishes.
             flex: 1, minWidth: 160, height: 30, padding: sp('0 10px'), fontSize: 13, fontFamily: 'var(--font-ui)', color: 'var(--text)',
@@ -235,7 +257,7 @@ function KnowledgePane() {
       {askError && <div role="alert" style={{ padding: sp('6px 16px'), fontSize: 12, color: 'var(--warn)', borderBottom: 'var(--stroke) solid var(--border)' }}>{askError}</div>}
       <div ref={body} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>{content}</div>
       {historyAt && (
-        <HistoryPopover anchor={historyAt} name={name} current={queryId} onClose={closeHistory}
+        <HistoryPopover anchor={historyAt} name={name} current={query?.threadId ?? null} onClose={closeHistory}
           onOpen={(id) => { closeHistory(); useSessionStore.getState().showKnowledgeQuery(id); }} />
       )}
       <NetTipHost />

@@ -297,11 +297,13 @@ const NOTHING_TO_SEARCH = 'No turns in this scope';
  * a question still running has it to come; one that failed did not reach it; one that ended had no
  * model (no plan, no answer), nothing to search, or nothing to answer from.
  */
-export function stepRows(q: Pick<KnowledgeQuery, 'status' | 'steps' | 'facts'>): StepRow[] {
+export function stepRows(q: Pick<KnowledgeQuery, 'status' | 'steps' | 'facts' | 'reanswerOf'>): StepRow[] {
   const lookup = q.steps.find((s) => s.kind === 'lookup');
   const empty = lookup?.detail === NOTHING_TO_SEARCH;
   const answered = q.steps.some((s) => s.kind === 'answer');
   const why = (kind: KnowledgeStepKind): string => {
+    // A re-answer runs the answer step alone, on the earlier answer's checked facts.
+    if (q.reanswerOf && kind !== 'answer') return 'reused from the earlier answer';
     if (q.status === 'failed') return 'not reached';
     if (kind === 'plan') return empty ? 'nothing to search' : !answered && q.facts.length > 0 ? 'no model set' : 'searched the question as asked';
     if (kind === 'answer') return q.facts.length === 0 ? 'nothing to answer from' : 'no model set';

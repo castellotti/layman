@@ -91,6 +91,8 @@ export interface KnowledgeThreadSummary extends KnowledgeQuerySummary {
   exchanges: number;
   lastId: string;
   lastAt: number;
+  /** How the latest exchange stands (`status` is the first's). */
+  lastStatus: KnowledgeQuery['status'];
 }
 
 /** `POST /api/knowledge/scope`. */

@@ -1,9 +1,10 @@
 /**
- * The Knowledge tab's reads and writes: what a scope holds, a question by id, asking, and the kept
- * questions. Layman's own `/api/` only (the server asks Silica and the model).
+ * The Knowledge tab's reads and writes: what a scope holds, a question by id and its conversation,
+ * asking (a new question, a follow-up, a re-answer), and the kept conversations. Layman's own `/api/` only (the server asks Silica and the model).
  */
-import { useEffect, useState } from 'react';
-import type { ActivityRow, KnowledgeQuery, KnowledgeQuerySummary, KnowledgeScope, KnowledgeScopeInfo } from '../lib/knowledge-types.js';
+import { useEffect, useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import type { ActivityRow, KnowledgeQuery, KnowledgeQuerySummary, KnowledgeScope, KnowledgeScopeInfo, KnowledgeThreadSummary } from '../lib/knowledge-types.js';
 import { scopeKey } from '../lib/knowledge-scope.js';
 import { useKnowledgeStore } from '../stores/knowledgeStore.js';
 import { useSessionStore } from '../stores/sessionStore.js';
@@ -67,23 +68,36 @@ export function useKnowledgeQuery(enabled: boolean, id: string | null, onResolve
   return { query: held, error: error && error.id === id && !held ? error.message : null };
 }
 
-/** Asks a question; resolves with its id (its steps arrive as frames). Throws the server's refusal in words. */
-export async function askQuestion(question: string, scope: KnowledgeScope): Promise<string> {
-  return (await send<{ id: string }>('queries', 'POST', { question, scope })).id;
+/** What a question is asked with besides its scope: the exchange it follows, and the model (`''`: Settings'). */
+export interface AskExtra {
+  parent?: string;
+  model?: string;
+}
+
+/** Asks a question (a follow-up with `parent`); resolves with its id (its steps arrive as frames). Throws the server's refusal in words. */
+export async function askQuestion(question: string, scope: KnowledgeScope, extra: AskExtra = {}): Promise<string> {
+  return (await send<{ id: string }>('queries', 'POST', {
+    question, scope, ...(extra.parent ? { parent: extra.parent } : {}), ...(extra.model ? { model: extra.model } : {}),
+  })).id;
+}
+
+/** Answers an exchange's question again from its checked facts, with `model` (`''`: Settings'); resolves with the new id. */
+export async function reanswer(id: string, model: string): Promise<string> {
+  return (await send<{ id: string }>(`queries/${encodeURIComponent(id)}/reanswer`, 'POST', model ? { model } : {})).id;
 }
 
 /**
- * Asks a question and shows it once it is kept, with the request's progress and refusal for the
- * asker's own UI. `ask` resolves true when the question was asked.
+ * Runs a request that makes a new exchange and shows it once it is kept, with the request's
+ * progress and refusal for the asker's own UI. `run` resolves true when it was made.
  */
-export function useAsk(): { asking: boolean; error: string | null; ask: (question: string, scope: KnowledgeScope) => Promise<boolean> } {
+export function useNewExchange(): { asking: boolean; error: string | null; run: (make: () => Promise<string>) => Promise<boolean> } {
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const ask = async (question: string, scope: KnowledgeScope) => {
+  const run = async (make: () => Promise<string>) => {
     setAsking(true);
     setError(null);
     try {
-      const id = await askQuestion(question, scope);
+      const id = await make();
       setAsking(false);
       useSessionStore.getState().showKnowledgeQuery(id);
       return true;
@@ -93,17 +107,50 @@ export function useAsk(): { asking: boolean; error: string | null; ask: (questio
       return false;
     }
   };
-  return { asking, error, ask };
+  return { asking, error, run };
 }
 
-/** The kept questions, newest first. */
-export async function listQuestions(limit = 100): Promise<KnowledgeQuerySummary[]> {
-  return (await getJson<{ queries: KnowledgeQuerySummary[] }>(`/api/knowledge/queries?limit=${limit}`)).queries;
+/** Asks a question (a new conversation, or a follow-up with `extra.parent`) and shows it once it is kept. */
+export function useAsk(): { asking: boolean; error: string | null; ask: (question: string, scope: KnowledgeScope, extra?: AskExtra) => Promise<boolean> } {
+  const { asking, error, run } = useNewExchange();
+  return { asking, error, ask: (question, scope, extra) => run(() => askQuestion(question, scope, extra)) };
 }
 
-export async function deleteQuestion(id: string): Promise<void> {
-  await send(`queries/${encodeURIComponent(id)}`, 'DELETE');
-  useKnowledgeStore.getState().remove(id);
+/** The conversations, newest first: each its first question, how many exchanges, and its latest. */
+export async function listThreads(limit = 100): Promise<KnowledgeThreadSummary[]> {
+  return (await getJson<{ queries: KnowledgeThreadSummary[] }>(`/api/knowledge/queries?limit=${limit}`)).queries;
+}
+
+/** Deletes a whole conversation (by its id or any of its exchanges'); refused while one of them runs. */
+export async function deleteThread(id: string, threadId: string): Promise<void> {
+  await send(`threads/${encodeURIComponent(id)}`, 'DELETE');
+  const store = useKnowledgeStore.getState();
+  for (const q of Object.values(store.byId)) if (q.threadId === threadId) store.remove(q.id);
+}
+
+/**
+ * The conversation `selected` belongs to, oldest first: its exchanges as the server keeps them
+ * (`GET /api/knowledge/threads/:id`, each read in full once), joined with what the frames bring
+ * (a new follow-up appears without a read). Until the thread is read it is the selected exchange alone.
+ */
+export function useKnowledgeThread(enabled: boolean, selected: KnowledgeQuery | null): KnowledgeQuery[] {
+  const threadId = selected?.threadId ?? null;
+  const held = useKnowledgeStore(useShallow((s) => (threadId ? Object.values(s.byId).filter((q) => q.threadId === threadId) : [])));
+  useEffect(() => {
+    if (!enabled || !threadId) return;
+    let live = true;
+    getJson<{ exchanges: KnowledgeQuerySummary[] }>(`/api/knowledge/threads/${encodeURIComponent(threadId)}`)
+      .then(async ({ exchanges }) => {
+        // Only those not held: a held one is at least as new as a read (frames keep it current).
+        const missing = exchanges.filter((x) => !(x.id in useKnowledgeStore.getState().byId));
+        const read = await Promise.all(missing.map((x) => getJson<KnowledgeQuery>(`/api/knowledge/queries/${encodeURIComponent(x.id)}`).catch(() => null)));
+        if (!live) return;
+        for (const q of read) if (q) useKnowledgeStore.getState().put(q);
+      })
+      .catch(() => { /* the selected exchange is still shown, alone */ });
+    return () => { live = false; };
+  }, [enabled, threadId]);
+  return useMemo(() => [...held].sort((a, b) => a.askedAt - b.askedAt || (a.id < b.id ? -1 : 1)), [held]);
 }
 
 /** Deletes every kept question but those still running; resolves with how many went. */

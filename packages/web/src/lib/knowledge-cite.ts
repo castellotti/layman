@@ -89,20 +89,29 @@ export function citationParts(text: string, known: (n: number) => boolean): Cite
 export const CITE_HREF = '#cite-';
 
 /**
- * The answer as markdown with each known citation's number a link to `#cite-<n>`. The brackets
- * around it are escaped text, so they cannot pair with the link.
+ * The part of an exchange's id its citation links carry: a conversation shows several answers, each
+ * with its own [1], so a link names its exchange as well as its number (`#cite-<exchange>-<n>`).
  */
-export function linkCitations(text: string, known: (n: number) => boolean): string {
+export const citeExchange = (id: string): string => id.slice(0, 8).replace(/[^A-Za-z0-9]/g, '');
+
+/**
+ * The answer as markdown with each known citation's number a link to `#cite-<exchange>-<n>`. The
+ * brackets around it are escaped text, so they cannot pair with the link.
+ */
+export function linkCitations(text: string, known: (n: number) => boolean, exchange: string): string {
+  const href = `${CITE_HREF}${exchange}-`;
   return segments(text, known).map((s) => ('text' in s
     ? s.text
-    : `\\[${s.group.map((n) => (known(n) ? `[${n}](${CITE_HREF}${n})` : String(n))).join(', ')}\\]`)).join('');
+    : `\\[${s.group.map((n) => (known(n) ? `[${n}](${href}${n})` : String(n))).join(', ')}\\]`)).join('');
 }
 
-/** The cited number in a link's address, or null for any other link. */
-export function citeOf(href: string | undefined): number | null {
-  if (!href?.startsWith(CITE_HREF)) return null;
-  const n = Number(href.slice(CITE_HREF.length));
-  return Number.isInteger(n) && n > 0 ? n : null;
+/** The cited number in a link's address for this exchange, or null for any other link (another exchange's too). */
+export function citeOf(href: string | undefined, exchange: string): number | null {
+  const prefix = `${CITE_HREF}${exchange}-`;
+  if (!href?.startsWith(prefix)) return null;
+  const tail = href.slice(prefix.length);
+  const n = Number(tail);
+  return /^\d+$/.test(tail) && Number.isInteger(n) && n > 0 ? n : null;
 }
 
 /** Where a fact's **Open turn** goes: its turn (an interim or tools fact too), else its session. */

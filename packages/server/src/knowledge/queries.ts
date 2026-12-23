@@ -48,6 +48,8 @@ export interface KnowledgeThreadSummary extends KnowledgeQuerySummary {
   exchanges: number;
   lastId: string;
   lastAt: number;
+  /** How the latest exchange stands (`status` is the first's). */
+  lastStatus: KnowledgeQuery['status'];
 }
 
 interface Row {
@@ -148,7 +150,8 @@ export class QueryStore {
         ORDER BY last_at DESC, thread_id DESC LIMIT @limit
       )
       SELECT ${SUMMARY_COLUMNS.split(', ').map((c) => `f.${c}`).join(', ')}, page.n, page.last_at,
-        (SELECT id FROM knowledge_queries l WHERE l.thread_id = page.thread_id ORDER BY asked_at DESC, id DESC LIMIT 1) AS last_id
+        (SELECT id FROM knowledge_queries l WHERE l.thread_id = page.thread_id ORDER BY asked_at DESC, id DESC LIMIT 1) AS last_id,
+        (SELECT status FROM knowledge_queries l WHERE l.thread_id = page.thread_id ORDER BY asked_at DESC, id DESC LIMIT 1) AS last_status
       FROM page JOIN knowledge_queries f
         ON f.id = (SELECT id FROM knowledge_queries e WHERE e.thread_id = page.thread_id ORDER BY asked_at ASC, id ASC LIMIT 1)
       ORDER BY page.last_at DESC, page.thread_id DESC
@@ -220,8 +223,8 @@ export class QueryStore {
       if (!found) return undefined;
       from = found;
     }
-    const rows = this.threadPage.all({ ...from, limit }) as Array<Row & { n: number; last_at: number; last_id: string }>;
-    return rows.map((r) => ({ ...summaryOf(r), exchanges: r.n, lastId: r.last_id, lastAt: r.last_at }));
+    const rows = this.threadPage.all({ ...from, limit }) as Array<Row & { n: number; last_at: number; last_id: string; last_status: KnowledgeQuery['status'] }>;
+    return rows.map((r) => ({ ...summaryOf(r), exchanges: r.n, lastId: r.last_id, lastAt: r.last_at, lastStatus: r.last_status }));
   }
 
   /** A thread's exchanges, oldest first, without their traces. */

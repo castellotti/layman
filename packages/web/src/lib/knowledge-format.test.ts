@@ -102,30 +102,37 @@ describe('the legend', () => {
 });
 
 const st = (kind: KnowledgeStep['kind'], ok: boolean | null, detail = ''): KnowledgeStep => ({ kind, startedAt: 0, ms: ok === null ? null : 1200, ok, detail });
-type Q = Pick<KnowledgeQuery, 'status' | 'steps' | 'facts'>;
+type Q = Pick<KnowledgeQuery, 'status' | 'steps' | 'facts' | 'reanswerOf'>;
 const fact = { n: 1 } as KnowledgeQuery['facts'][number];
 
 describe('stepRows', () => {
   it('shows the five steps, the running one and those to come', () => {
-    const rows = stepRows({ status: 'running', steps: [st('prepare', true, '1 session refreshed'), st('plan', null)], facts: [] } as Q);
+    const rows = stepRows({ status: 'running', steps: [st('prepare', true, '1 session refreshed'), st('plan', null)], facts: [], reanswerOf: null } as Q);
     expect(rows.map((r) => [r.label, r.state])).toEqual([['Prepare', 'done'], ['Plan', 'running'], ['Lookup', 'pending'], ['Repair', 'pending'], ['Answer', 'pending']]);
     expect(rows[0].detail).toBe('1 session refreshed');
   });
   it('without a model: plan and answer skipped, saying so', () => {
-    const rows = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true, '3 facts'), st('repair', true)], facts: [fact] } as Q);
+    const rows = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true, '3 facts'), st('repair', true)], facts: [fact], reanswerOf: null } as Q);
     expect(rows[1]).toMatchObject({ state: 'skipped', detail: 'no model set' });
     expect(rows[4]).toMatchObject({ state: 'skipped', detail: 'no model set' });
   });
   it('nothing to search, nothing to answer from, and not reached after a failure', () => {
-    const empty = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true, 'No turns in this scope'), st('repair', true)], facts: [] } as Q);
+    const empty = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true, 'No turns in this scope'), st('repair', true)], facts: [], reanswerOf: null } as Q);
     expect(empty[1].detail).toBe('nothing to search');
     expect(empty[4].detail).toBe('nothing to answer from');
-    const failed = stepRows({ status: 'failed', steps: [st('prepare', true), st('lookup', false, 'Silica is not reachable')], facts: [] } as Q);
+    const failed = stepRows({ status: 'failed', steps: [st('prepare', true), st('lookup', false, 'Silica is not reachable')], facts: [], reanswerOf: null } as Q);
     expect(failed.map((r) => r.state)).toEqual(['done', 'skipped', 'failed', 'skipped', 'skipped']);
     expect(failed[3].detail).toBe('not reached');
   });
+  it('a re-answer ran the answer step alone, the rest reused', () => {
+    const rows = stepRows({ status: 'done', steps: [st('answer', true)], facts: [fact], reanswerOf: 'q-1' } as Q);
+    expect(rows.map((r) => [r.state, r.detail])).toEqual([
+      ['skipped', 'reused from the earlier answer'], ['skipped', 'reused from the earlier answer'],
+      ['skipped', 'reused from the earlier answer'], ['skipped', 'reused from the earlier answer'], ['done', ''],
+    ]);
+  });
   it('a model that did not plan (expansion off) searched the question as asked', () => {
-    const rows = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true), st('repair', true), st('answer', true)], facts: [fact] } as Q);
+    const rows = stepRows({ status: 'done', steps: [st('prepare', true), st('lookup', true), st('repair', true), st('answer', true)], facts: [fact], reanswerOf: null } as Q);
     expect(rows[1].detail).toBe('searched the question as asked');
   });
 });

@@ -472,6 +472,13 @@ describe('kept questions', () => {
     expect(index).toBeTruthy();
   });
 
+  it('lists a thread with its latest exchange\'s status beside its first\'s', () => {
+    const store = new QueryStore(makeDb());
+    store.create({ ...kept('t-0000001', 1), threadId: 't-0000001' });
+    store.create({ ...kept('t-0000002', 2), threadId: 't-0000001', parentId: 't-0000001', status: 'running' });
+    expect(store.threads(10, null)).toMatchObject([{ id: 't-0000001', status: 'done', lastId: 't-0000002', lastStatus: 'running' }]);
+  });
+
   it('follows a chain of parents, oldest first, and stops at one no longer kept', () => {
     const store = new QueryStore(makeDb());
     const ex = (id: string, at: number, parentId: string | null): KnowledgeQuery => ({ ...kept(id, at), threadId: 't-0000001', parentId });

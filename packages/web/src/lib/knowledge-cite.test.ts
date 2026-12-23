@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerCopyText, citationParts, citeOf, factPath, linkCitations } from './knowledge-cite.js';
+import { answerCopyText, citationParts, citeExchange, citeOf, factPath, linkCitations } from './knowledge-cite.js';
 
 const known = (...ns: number[]) => (n: number) => ns.includes(n);
 
@@ -23,13 +23,18 @@ describe('citationParts', () => {
 
 describe('linkCitations', () => {
   it('makes each known number a link, its brackets escaped text', () => {
-    expect(linkCitations('x [1, 9] y', known(1))).toBe('x \\[[1](#cite-1), 9\\] y');
-    expect(linkCitations('no cites', known(1))).toBe('no cites');
+    expect(linkCitations('x [1, 9] y', known(1), 'ab12cd34')).toBe('x \\[[1](#cite-ab12cd34-1), 9\\] y');
+    expect(linkCitations('no cites', known(1), 'ab12cd34')).toBe('no cites');
   });
   it('reads the number back from the link', () => {
-    expect(citeOf('#cite-4')).toBe(4);
-    expect(citeOf('https://x')).toBeNull();
-    expect(citeOf('#cite-x')).toBeNull();
+    expect(citeOf('#cite-ab12cd34-4', 'ab12cd34')).toBe(4);
+    expect(citeOf('https://x', 'ab12cd34')).toBeNull();
+    expect(citeOf('#cite-ab12cd34-x', 'ab12cd34')).toBeNull();
+    expect(citeOf('#cite-ab12cd34-1.5', 'ab12cd34')).toBeNull();
+    // Each answer of a conversation reads back its own links only.
+    expect(citeOf('#cite-ab12cd34-4', 'ef56ab78')).toBeNull();
+    expect(citeExchange('2c13b652-7d85-4128')).toBe('2c13b652');
+    expect(citeExchange('a-b.c_d!e')).toBe('abcd');
   });
 });
 
