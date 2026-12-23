@@ -41,7 +41,10 @@ export function ChatMeta({ meta, style, children }: { meta: ChatMetaInfo; style?
   );
 }
 
-const MARK: React.CSSProperties = { fontSize: 11, flexShrink: 0, fontFamily: 'var(--font-mono)' };
+/** The Q: and A: marks, and the question's text (shared with `PendingExchange`). */
+export const Q_MARK: React.CSSProperties = { fontSize: 11, flexShrink: 0, fontFamily: 'var(--font-mono)', color: 'var(--info)' };
+export const A_MARK: React.CSSProperties = { ...Q_MARK, color: 'var(--ok)' };
+export const QUESTION_TEXT: React.CSSProperties = { fontSize: 11, color: 'var(--text-muted)', flex: 1, minWidth: 0, fontFamily: 'var(--font-ui)' };
 
 export function ChatExchange({ question, answer, meta, answerBody, children }: {
   question: string;
@@ -56,12 +59,12 @@ export function ChatExchange({ question, answer, meta, answerBody, children }: {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: sp(4) }}>
       <div style={{ display: 'flex', gap: sp(8), alignItems: 'flex-start' }}>
-        <span style={{ ...MARK, color: 'var(--info)' }}>Q:</span>
-        <span style={{ fontSize: 11, color: 'var(--text-muted)', flex: 1, minWidth: 0, fontFamily: 'var(--font-ui)' }}>{question}</span>
+        <span style={Q_MARK}>Q:</span>
+        <span style={QUESTION_TEXT}>{question}</span>
         <CopyButton text={question} />
       </div>
       <div style={{ display: 'flex', gap: sp(8), marginLeft: sp(16), alignItems: 'flex-start' }}>
-        <span style={{ ...MARK, color: 'var(--ok)' }}>A:</span>
+        <span style={A_MARK}>A:</span>
         <div style={{ flex: 1, minWidth: 0 }}>
           {answerBody ?? <MarkdownOrText text={answer} />}
         </div>

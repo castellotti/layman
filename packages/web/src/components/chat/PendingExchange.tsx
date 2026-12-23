@@ -4,6 +4,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { rad, sp } from '../../lib/density.js';
+import { A_MARK, Q_MARK, QUESTION_TEXT } from './ChatExchange.js';
 
 export interface PendingAsk {
   question: string;
@@ -54,11 +55,11 @@ export function PendingExchange({ pending }: { pending: PendingAsk }) {
   return (
     <div style={{ border: 'var(--stroke) solid var(--border)', borderRadius: rad(6), padding: sp(8), background: 'var(--bg-raised)', display: 'flex', flexDirection: 'column', gap: sp(4) }}>
       <div style={{ display: 'flex', gap: sp(8), alignItems: 'flex-start' }}>
-        <span style={{ color: 'var(--info)', fontSize: 11, flexShrink: 0, fontFamily: 'var(--font-mono)' }}>Q:</span>
-        <span style={{ fontSize: 11, color: 'var(--text-muted)', flex: 1, minWidth: 0, fontFamily: 'var(--font-ui)' }}>{pending.question}</span>
+        <span style={Q_MARK}>Q:</span>
+        <span style={QUESTION_TEXT}>{pending.question}</span>
       </div>
       <div style={{ display: 'flex', gap: sp(8), marginLeft: sp(16), alignItems: 'center' }}>
-        <span style={{ color: 'var(--ok)', fontSize: 11, flexShrink: 0, fontFamily: 'var(--font-mono)' }}>A:</span>
+        <span style={A_MARK}>A:</span>
         <span style={MONO}>{pending.phase === 'connecting' ? 'Connecting…' : 'Waiting for response…'}</span>
         <span style={{ ...MONO, fontVariantNumeric: 'tabular-nums' }}>{(pending.elapsedMs / 1000).toFixed(1)}s</span>
       </div>

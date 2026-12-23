@@ -17,6 +17,23 @@ import { ThinkingBlock } from '../shared/ThinkingBlock.js';
 import { tokenColor } from '../../lib/tokens.js';
 import { sp, rad } from '../../lib/density.js';
 
+/** A section's heading (Input, Analysis, Questions, …). */
+const SECTION_LABEL: React.CSSProperties = {
+  fontFamily: 'var(--font-mono)', fontSize: 9.5, fontWeight: 600, letterSpacing: '0.08em',
+  textTransform: 'uppercase', color: 'var(--text-faint)',
+};
+
+const FAILURE_QUESTION = {
+  quick: 'Why did this tool call fail and what was wrong?',
+  detailed: 'Why did this tool call fail? What was wrong with the approach, what error occurred, and what was the eventual solution or workaround? Provide a detailed analysis.',
+} as const;
+
+/** What a blank answer is recorded as. */
+const BLANK_ANSWER = {
+  chat: '[The model returned a blank response. This may indicate a token limit was reached, the model refused to answer, or a provider-side issue occurred.]',
+  failure: '[The model returned a blank response.]',
+} as const;
+
 function AgentResponsePrompt({ event }: { event: TimelineEvent }) {
   const { thinking, response } = getEffectiveAgentContent(event);
   return (
@@ -65,12 +82,11 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
 
   const { getEvent } = useEventStore();
   const [activeTab, setActiveTab] = useState<'explain' | 'chat'>('explain');
-  const [isAskingQuestion, setIsAskingQuestion] = useState(false);
+  const [asking, setAsking] = useState<'chat' | 'failure' | null>(null);
   const [askModel, setAskModel] = useState('');
   const { models: availableModels, error: fetchModelError } = useModels();
   const [laymansDepth, setLaymansDepth] = useState<'quick' | 'detailed' | null>(null);
   const [analysisDepth, setAnalysisDepth] = useState<'quick' | 'detailed' | null>(null);
-  const [isAskingFailure, setIsAskingFailure] = useState(false);
   const { pending: pendingAsk, start: startPendingTimer, stop: stopPendingTimer } = usePendingAsk();
 
   // Sync askModel default from config when config loads
@@ -147,12 +163,10 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
     onSend({ type: 'laymans:request', eventId: selectedEventId, depth, ...(askModel ? { model: askModel } : {}) });
   };
 
-  const handleAskWhyFailed = async (depth: 'quick' | 'detailed') => {
-    const question = depth === 'quick'
-      ? 'Why did this tool call fail and what was wrong?'
-      : 'Why did this tool call fail? What was wrong with the approach, what error occurred, and what was the eventual solution or workaround? Provide a detailed analysis.';
+  /** Chat's questions and Failure Analysis's both ask here; their answers appear in Chat. */
+  const ask = async (question: string, from: 'chat' | 'failure') => {
     markSessionInvestigated(event.sessionId);
-    setIsAskingFailure(true);
+    setAsking(from);
     startPendingTimer(question);
     try {
       const response = await fetch(`/api/analysis/${selectedEventId}/ask`, {
@@ -170,47 +184,7 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
       });
       if (response.ok) {
         const data = await response.json() as { answer: string; tokens?: { input: number; output: number }; latencyMs?: number; model?: string };
-        const answer = data.answer?.trim();
-        addInvestigationQuestion(selectedEventId, question,
-          answer || '[The model returned a blank response.]',
-          { tokens: data.tokens, latencyMs: data.latencyMs, model: data.model });
-      } else {
-        addInvestigationQuestion(selectedEventId, question, `Request failed (HTTP ${response.status}). Please try again.`);
-      }
-    } catch (err) {
-      addInvestigationQuestion(selectedEventId, question,
-        `Network error: ${err instanceof Error ? err.message : 'Could not reach the server.'}`);
-    } finally {
-      stopPendingTimer();
-      setIsAskingFailure(false);
-    }
-  };
-
-  const handleAsk = async (question: string) => {
-    markSessionInvestigated(event.sessionId);
-    setIsAskingQuestion(true);
-    startPendingTimer(question);
-    try {
-      const response = await fetch(`/api/analysis/${selectedEventId}/ask`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question,
-          ...(askModel ? { model: askModel } : {}),
-          ...(event.laymans?.explanation ? { laymansTerms: event.laymans.explanation } : {}),
-          ...(event.data.error ? { failureReason: String(event.data.error) } : {}),
-          ...(state.questions.length > 0 ? {
-            previousQuestions: state.questions.map((q) => ({ question: q.question, answer: q.answer })),
-          } : {}),
-        }),
-      });
-      if (response.ok) {
-        const data = await response.json() as { answer: string; tokens?: { input: number; output: number }; latencyMs?: number; model?: string };
-        const answer = data.answer?.trim();
-        const finalAnswer = answer
-          ? answer
-          : '[The model returned a blank response. This may indicate a token limit was reached, the model refused to answer, or a provider-side issue occurred.]';
-        addInvestigationQuestion(selectedEventId, question, finalAnswer, {
+        addInvestigationQuestion(selectedEventId, question, data.answer?.trim() || BLANK_ANSWER[from], {
           tokens: data.tokens,
           latencyMs: data.latencyMs,
           model: data.model,
@@ -225,7 +199,7 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
         `Network error: ${err instanceof Error ? err.message : 'Could not reach the server. Please try again.'}`);
     } finally {
       stopPendingTimer();
-      setIsAskingQuestion(false);
+      setAsking(null);
     }
   };
 
@@ -255,7 +229,7 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
           <ModelPicker value={askModel} onChange={setAskModel}
             title="Model — applies to Explain and Chat (default: Settings → Connection → Models)" />
           <button
-            onClick={() => { if (onClose) onClose(); else setInvestigationOpen(false); }}
+            onClick={closeDrawer}
             style={{
               background: 'none', border: 'none', cursor: 'pointer',
               color: 'var(--text-muted)', fontSize: 18, lineHeight: 1, padding: sp('0 2px'),
@@ -306,7 +280,7 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
         {/* INPUT section */}
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: sp(8), marginBottom: sp(8) }}>
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-faint)' }}>Input</span>
+            <span style={SECTION_LABEL}>Input</span>
           </div>
 
           {event.data.toolInput && (
@@ -325,7 +299,7 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
         {/* LAYMAN'S TERMS section */}
         <div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: sp(8) }}>
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text)' }}>
+            <span style={{ ...SECTION_LABEL, color: 'var(--text)' }}>
               Layman&apos;s Terms
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: sp(6) }}>
@@ -375,7 +349,7 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
         {/* ANALYSIS section */}
         <div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: sp(8) }}>
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-faint)' }}>
+            <span style={SECTION_LABEL}>
               Analysis
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: sp(6) }}>
@@ -428,21 +402,21 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
         {event.type === 'tool_call_failed' && (
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: sp(8) }}>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--error)' }}>
+              <span style={{ ...SECTION_LABEL, color: 'var(--error)' }}>
                 Failure Analysis
               </span>
               <div style={{ display: 'flex', alignItems: 'center', gap: sp(6) }}>
                 <DepthButton
                   depth="quick"
-                  onClick={() => void handleAskWhyFailed('quick')}
-                  disabled={isAskingFailure || isAskingQuestion}
-                  loading={isAskingFailure}
+                  onClick={() => void ask(FAILURE_QUESTION.quick, 'failure')}
+                  disabled={asking !== null}
+                  loading={asking === 'failure'}
                   loadingLabel="Analyzing…"
                 />
                 <DepthButton
                   depth="detailed"
-                  onClick={() => void handleAskWhyFailed('detailed')}
-                  disabled={isAskingFailure || isAskingQuestion}
+                  onClick={() => void ask(FAILURE_QUESTION.detailed, 'failure')}
+                  disabled={asking !== null}
                 />
               </div>
             </div>
@@ -462,7 +436,7 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
         {/* Investigation Q&A */}
         {(state.questions.length > 0 || pendingAsk) && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: sp(10) }}>
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-faint)' }}>
+            <span style={SECTION_LABEL}>
               Questions
             </span>
             {pendingAsk && <PendingExchange pending={pendingAsk} />}
@@ -476,7 +450,7 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
         {/* Per-event Access Log */}
         {(event.data.fileAccess?.length || event.data.urlAccess?.length) ? (
           <div>
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-faint)', display: 'block', marginBottom: sp(8) }}>
+            <span style={{ ...SECTION_LABEL, display: 'block', marginBottom: sp(8) }}>
               Access Log
             </span>
             {event.data.fileAccess && event.data.fileAccess.length > 0 && (
@@ -516,7 +490,7 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
 
         {/* ASK A QUESTION section */}
         <div>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-faint)', display: 'block', marginBottom: sp(8) }}>
+          <span style={{ ...SECTION_LABEL, display: 'block', marginBottom: sp(8) }}>
             Ask a question
           </span>
           {fetchModelError && (
@@ -524,8 +498,8 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
           )}
           <ReplyBar
             placeholder="Ask a question about this action..."
-            onSubmit={(q) => void handleAsk(q)}
-            isLoading={isAskingQuestion}
+            onSubmit={(q) => void ask(q, 'chat')}
+            isLoading={asking === 'chat'}
           />
         </div>
         </>}
