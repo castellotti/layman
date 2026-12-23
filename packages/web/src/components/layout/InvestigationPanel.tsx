@@ -1,21 +1,21 @@
-import React, { useState, useCallback, useEffect, useRef } from 'react';
-import ReactMarkdown from 'react-markdown';
+import React, { useState, useEffect } from 'react';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import { useEventStore } from '../../hooks/useEventStore.js';
 import { AnalysisCard } from '../analysis/AnalysisCard.js';
-import { AskQuestion } from '../analysis/AskQuestion.js';
+import { ChatExchange, ChatMeta, MarkdownOrText } from '../chat/ChatExchange.js';
+import { ModelPicker } from '../chat/ModelPicker.js';
+import { PendingExchange, usePendingAsk } from '../chat/PendingExchange.js';
+import { ReplyBar } from '../chat/ReplyBar.js';
+import { useModels } from '../../hooks/useModels.js';
 import { RiskBadge } from '../shared/RiskBadge.js';
 import { CodeBlock } from '../shared/CodeBlock.js';
 import { CopyButton, DepthButton } from '../primitives/index.js';
-import { isMarkdown, MARKDOWN_PROSE, REMARK_PLUGINS } from '../../lib/markdown.js';
 import { getEffectiveAgentContent } from '../../lib/reasoning.js';
 import type { ClientMessage } from '../../lib/ws-protocol.js';
 import type { TimelineEvent } from '../../lib/types.js';
 import { ThinkingBlock } from '../shared/ThinkingBlock.js';
 import { tokenColor } from '../../lib/tokens.js';
 import { sp, rad } from '../../lib/density.js';
-
-type AskPhase = 'connecting' | 'waiting';
 
 function AgentResponsePrompt({ event }: { event: TimelineEvent }) {
   const { thinking, response } = getEffectiveAgentContent(event);
@@ -34,13 +34,6 @@ function AgentResponsePrompt({ event }: { event: TimelineEvent }) {
       )}
     </>
   );
-}
-
-function MarkdownOrText({ text, className }: { text: string; className?: string }) {
-  if (isMarkdown(text)) {
-    return <div className={className ?? MARKDOWN_PROSE}><ReactMarkdown remarkPlugins={REMARK_PLUGINS}>{text}</ReactMarkdown></div>;
-  }
-  return <p className={className ?? 'text-xs text-[var(--text)] leading-relaxed whitespace-pre-wrap'}>{text}</p>;
 }
 
 interface InvestigationPanelProps {
@@ -74,73 +67,11 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
   const [activeTab, setActiveTab] = useState<'explain' | 'chat'>('explain');
   const [isAskingQuestion, setIsAskingQuestion] = useState(false);
   const [askModel, setAskModel] = useState('');
-  const [availableModels, setAvailableModels] = useState<string[]>([]);
-  const [fetchingModels, setFetchingModels] = useState(false);
-  const [fetchModelError, setFetchModelError] = useState<string | null>(null);
+  const { models: availableModels, error: fetchModelError } = useModels();
   const [laymansDepth, setLaymansDepth] = useState<'quick' | 'detailed' | null>(null);
   const [analysisDepth, setAnalysisDepth] = useState<'quick' | 'detailed' | null>(null);
   const [isAskingFailure, setIsAskingFailure] = useState(false);
-
-  const [pendingAsk, setPendingAsk] = useState<{
-    question: string;
-    phase: AskPhase;
-    startedAt: number;
-    elapsedMs: number;
-  } | null>(null);
-  const pendingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const startPendingTimer = useCallback((question: string) => {
-    const startedAt = Date.now();
-    setPendingAsk({ question, phase: 'connecting', startedAt, elapsedMs: 0 });
-    if (pendingTimerRef.current) clearInterval(pendingTimerRef.current);
-    pendingTimerRef.current = setInterval(() => {
-      setPendingAsk((prev) => {
-        if (!prev) return null;
-        const elapsed = Date.now() - prev.startedAt;
-        return { ...prev, elapsedMs: elapsed, phase: elapsed > 800 ? 'waiting' : 'connecting' };
-      });
-    }, 200);
-  }, []);
-
-  const clearPendingTimer = useCallback(() => {
-    if (pendingTimerRef.current) {
-      clearInterval(pendingTimerRef.current);
-      pendingTimerRef.current = null;
-    }
-  }, []);
-
-  const fetchModels = useCallback(async () => {
-    if (!config) return;
-    const p = config.analysis.provider;
-    setFetchingModels(true);
-    setFetchModelError(null);
-    try {
-      const params = new URLSearchParams({ provider: p });
-      if (config.analysis.endpoint) params.set('endpoint', config.analysis.endpoint);
-      const res = await fetch(`/api/models?${params}`);
-      const data = await res.json() as { models?: string[]; error?: string };
-      if (!res.ok || data.error) {
-        setFetchModelError(data.error ?? `HTTP ${res.status}`);
-        setAvailableModels([]);
-      } else {
-        const models = data.models ?? [];
-        setAvailableModels(models);
-        // Functional update so this always resolves against the *current* live
-        // askModel — not the value captured when this async call started — so it
-        // can never race with (and override) the "sync from config" effect below,
-        // regardless of which one happens to settle first.
-        if (models.length) {
-          const configModel = config.analysis.model;
-          setAskModel((prev) => prev || configModel || models[0]);
-        }
-      }
-    } catch (err) {
-      setFetchModelError(err instanceof Error ? err.message : String(err));
-      setAvailableModels([]);
-    } finally {
-      setFetchingModels(false);
-    }
-  }, [config?.analysis.provider, config?.analysis.endpoint, config?.analysis.model]);
+  const { pending: pendingAsk, start: startPendingTimer, stop: stopPendingTimer } = usePendingAsk();
 
   // Sync askModel default from config when config loads
   useEffect(() => {
@@ -149,23 +80,21 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
     }
   }, [config?.analysis.model]);
 
-  // Auto-fetch the model list once on mount so the header selector is populated without
-  // requiring a manual refresh click.
+  // Once the model list arrives, an empty choice becomes Settings' model, else the first listed.
+  // Functional update so it resolves against the current choice, never one captured earlier.
   useEffect(() => {
-    if (config && availableModels.length === 0 && !fetchingModels) {
-      void fetchModels();
+    if (availableModels.length) {
+      const configModel = config?.analysis.model;
+      setAskModel((prev) => prev || configModel || availableModels[0]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config]);
+  }, [availableModels]);
 
   // Reset depth tracking when navigating to a different event
   useEffect(() => {
     setLaymansDepth(null);
     setAnalysisDepth(null);
   }, [selectedEventId]);
-
-  // Cancel the tick timer when the panel unmounts
-  useEffect(() => () => clearPendingTimer(), [clearPendingTimer]);
 
   // ESC closes the drawer (before any other ESC-bound behavior elsewhere in the app)
   useEffect(() => {
@@ -252,8 +181,7 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
       addInvestigationQuestion(selectedEventId, question,
         `Network error: ${err instanceof Error ? err.message : 'Could not reach the server.'}`);
     } finally {
-      clearPendingTimer();
-      setPendingAsk(null);
+      stopPendingTimer();
       setIsAskingFailure(false);
     }
   };
@@ -296,8 +224,7 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
       addInvestigationQuestion(selectedEventId, question,
         `Network error: ${err instanceof Error ? err.message : 'Could not reach the server. Please try again.'}`);
     } finally {
-      clearPendingTimer();
-      setPendingAsk(null);
+      stopPendingTimer();
       setIsAskingQuestion(false);
     }
   };
@@ -325,24 +252,8 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: sp(6) }}>
           {/* Compact model selector — overrides the model for Explain (laymans/analysis) and Chat */}
-          <select
-            value={askModel}
-            onChange={(e) => setAskModel(e.target.value)}
-            title="Model — applies to Explain and Chat (default: Settings → Connection → Models)"
-            style={{
-              maxWidth: 100, padding: sp('2px 4px'), fontSize: 10,
-              fontFamily: 'var(--font-mono)', background: 'var(--bg-card)',
-              border: 'var(--stroke) solid var(--border-strong)', borderRadius: rad(4),
-              color: 'var(--text-body)', outline: 'none', cursor: 'pointer',
-            }}
-          >
-            {askModel && !availableModels.includes(askModel) && (
-              <option value={askModel}>{askModel}</option>
-            )}
-            {availableModels.map((m) => (
-              <option key={m} value={m}>{m}</option>
-            ))}
-          </select>
+          <ModelPicker value={askModel} onChange={setAskModel}
+            title="Model — applies to Explain and Chat (default: Settings → Connection → Models)" />
           <button
             onClick={() => { if (onClose) onClose(); else setInvestigationOpen(false); }}
             style={{
@@ -438,17 +349,7 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
           {event.laymans ? (
             <div style={{ background: 'var(--bg-raised)', border: 'var(--stroke) solid var(--border)', borderRadius: rad(8), padding: sp('10px 12px'), display: 'flex', flexDirection: 'column', gap: sp(8) }}>
               <MarkdownOrText text={event.laymans.explanation} />
-              <div style={{ display: 'flex', alignItems: 'center', gap: sp(6), paddingTop: sp(6), borderTop: 'var(--stroke) solid var(--border)', fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-faint)' }}>
-                {event.laymans.latencyMs !== undefined && <span>{event.laymans.latencyMs}ms</span>}
-                {event.laymans.tokens && (
-                  <>
-                    <span>·</span>
-                    <span style={{ color: tokenColor('ok', '70%') }}>↑{event.laymans.tokens.input.toLocaleString()}</span>
-                    <span style={{ color: tokenColor('info', '70%') }}>↓{event.laymans.tokens.output.toLocaleString()}</span>
-                  </>
-                )}
-                {event.laymans.model && <><span>·</span><span>{event.laymans.model}</span></>}
-              </div>
+              <ChatMeta meta={event.laymans} style={{ paddingTop: sp(6), borderTop: 'var(--stroke) solid var(--border)' }} />
             </div>
           ) : isLaymansLoading ? (
             <div style={{ background: 'var(--bg-raised)', border: 'var(--stroke) solid var(--border)', borderRadius: rad(8), padding: sp('16px'), textAlign: 'center' }}>
@@ -564,52 +465,10 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-faint)' }}>
               Questions
             </span>
-            {pendingAsk && (
-              <div style={{ border: 'var(--stroke) solid var(--border)', borderRadius: rad(6), padding: sp(8), background: 'var(--bg-raised)', display: 'flex', flexDirection: 'column', gap: sp(4) }}>
-                <div style={{ display: 'flex', gap: sp(8), alignItems: 'flex-start' }}>
-                  <span style={{ color: 'var(--info)', fontSize: 11, flexShrink: 0, fontFamily: 'var(--font-mono)' }}>Q:</span>
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)', flex: 1, minWidth: 0, fontFamily: 'var(--font-ui)' }}>{pendingAsk.question}</span>
-                </div>
-                <div style={{ display: 'flex', gap: sp(8), marginLeft: sp(16), alignItems: 'center' }}>
-                  <span style={{ color: 'var(--ok)', fontSize: 11, flexShrink: 0, fontFamily: 'var(--font-mono)' }}>A:</span>
-                  <span style={{ fontSize: 10, color: 'var(--text-faint)', fontFamily: 'var(--font-mono)' }}>
-                    {pendingAsk.phase === 'connecting' ? 'Connecting…' : 'Waiting for response…'}
-                  </span>
-                  <span style={{ fontSize: 10, color: 'var(--text-faint)', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>
-                    {(pendingAsk.elapsedMs / 1000).toFixed(1)}s
-                  </span>
-                </div>
-              </div>
-            )}
+            {pendingAsk && <PendingExchange pending={pendingAsk} />}
 
             {state.questions.map((qa, i) => (
-              <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: sp(4) }}>
-                <div style={{ display: 'flex', gap: sp(8), alignItems: 'flex-start' }}>
-                  <span style={{ color: 'var(--info)', fontSize: 11, flexShrink: 0, fontFamily: 'var(--font-mono)' }}>Q:</span>
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)', flex: 1, minWidth: 0, fontFamily: 'var(--font-ui)' }}>{qa.question}</span>
-                  <CopyButton text={qa.question} />
-                </div>
-                <div style={{ display: 'flex', gap: sp(8), marginLeft: sp(16), alignItems: 'flex-start' }}>
-                  <span style={{ color: 'var(--ok)', fontSize: 11, flexShrink: 0, fontFamily: 'var(--font-mono)' }}>A:</span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <MarkdownOrText text={qa.answer} />
-                  </div>
-                  <CopyButton text={qa.answer} />
-                </div>
-                {(qa.tokens || qa.latencyMs) && (
-                  <div style={{ marginLeft: sp(16), display: 'flex', alignItems: 'center', gap: sp(6), fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-faint)' }}>
-                    {qa.latencyMs !== undefined && <span>{qa.latencyMs}ms</span>}
-                    {qa.tokens && (
-                      <>
-                        <span>·</span>
-                        <span style={{ color: tokenColor('ok', '70%') }}>↑{qa.tokens.input.toLocaleString()}</span>
-                        <span style={{ color: tokenColor('info', '70%') }}>↓{qa.tokens.output.toLocaleString()}</span>
-                      </>
-                    )}
-                    {qa.model && <><span>·</span><span>{qa.model}</span></>}
-                  </div>
-                )}
-              </div>
+              <ChatExchange key={i} question={qa.question} answer={qa.answer} meta={qa} />
             ))}
           </div>
         )}
@@ -663,9 +522,9 @@ export function InvestigationPanel({ onSend, eventId: embeddedEventId, onClose, 
           {fetchModelError && (
             <p style={{ fontSize: 10, color: 'var(--error)', fontFamily: 'var(--font-ui)', marginBottom: sp(8), margin: sp('0 0 8px 0') }}>{fetchModelError}</p>
           )}
-          <AskQuestion
-            eventId={selectedEventId}
-            onAsk={handleAsk}
+          <ReplyBar
+            placeholder="Ask a question about this action..."
+            onSubmit={(q) => void handleAsk(q)}
             isLoading={isAskingQuestion}
           />
         </div>

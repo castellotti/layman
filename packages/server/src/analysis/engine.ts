@@ -175,14 +175,16 @@ export class AnalysisEngine {
   /**
    * A plain completion with the caller's prompts and length, through the same providers, queue
    * and concurrency limit as everything else (the Knowledge pipeline's plan and answer steps).
+   * `model` overrides Settings' model for this call (as `ask()`'s `modelOverride`); empty is the default.
    */
   async complete(
     system: string,
     user: string,
-    options: { maxTokens: number; temperature?: number },
+    options: { maxTokens: number; temperature?: number; model?: string },
     priority: 'high' | 'normal' = 'normal',
   ): Promise<Completion> {
     return this.callRaw(system, user, {
+      ...(options.model ? { model: options.model } : {}),
       maxTokens: options.maxTokens,
       ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
     }, priority);

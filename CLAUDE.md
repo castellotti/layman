@@ -873,6 +873,12 @@ Four rules that must not be relaxed casually:
 
 ### Key design decisions
 
+- **Chat pieces are shared, not copied** (`components/chat/`): `ModelPicker` (the compact model `<select>`; its list from
+  `useModels()`, one fetch of `/api/models` for Settings' provider and endpoint shared by every picker on the page, a
+  success kept five minutes, a failure not kept), `ChatExchange` (Q/A, Copy, the meta line, a slot after it), `ChatMeta`,
+  `PendingExchange` with `usePendingAsk()`, and `ReplyBar` (the question box). Investigation's Chat and the Knowledge
+  tab both use them; a change to how a question and answer look is made there once.
+
 - **An expanded Logs row has one Copy, and what it copies is `eventCopyText()`** (`lib/event-copy.ts`): the body's sections in the order shown, whole, as source text (a new body section goes there too). Its text is unboxed so the first line carries the actions and the body repeats nothing: `PlainBlock`, and `flat` on `CommandBlock` / `DiffBlock` (the Investigation panel keeps the boxed forms). Anything cut behind "show more" uses `usePrintExpandable()`, since print hides the button.
 
 - **Dashboard panes live in the store, not the Dashboard** (`dashboardOpenPanes` /
