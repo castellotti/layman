@@ -336,6 +336,8 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     if (!source) return reply;
     if (running.has(source.id) || source.status === 'running') return reply.code(409).send({ error: 'The question is still running.' });
     if (source.facts.length === 0) return reply.code(409).send({ error: 'The question has no checked facts to answer from.' });
+    // Only the answer step runs: without a model it could only fail, and take one of the thread's places.
+    if (!modelState(deps.analysis(), deps.env).configured) return reply.code(409).send({ error: 'No model is set (Settings → Models).' });
     if (full(source.threadId, reply)) return reply;
     if (running.size >= MAX_RUNNING) return reply.code(429).send({ error: `${MAX_RUNNING} questions are already running; wait for one to finish.` });
     const base: QueryBase = {
@@ -370,23 +372,32 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     return { deleted: 1 };
   });
 
-  // A thread by any of its exchanges' ids or a prefix: its exchanges oldest first, without their traces.
+  /**
+   * A thread's id from its own id (which outlives its first exchange, deleted alone or trimmed), or
+   * from any of its exchanges' ids or a prefix; null with the 404 / 409 already sent.
+   */
+  const findThread = (id: string, reply: FastifyReply): string | null => {
+    if (deps.queries.count(id) > 0) return id;
+    return findQuery(id, reply)?.threadId ?? null;
+  };
+
+  // A thread by its id or any of its exchanges' (or a prefix): its exchanges oldest first, without their traces.
   fastify.get<{ Params: { id: string } }>('/api/knowledge/threads/:id', async (request, reply) => {
     if (!deps.enabled()) return off(reply);
-    const found = findQuery(request.params.id, reply);
-    if (!found) return reply;
-    return { threadId: found.threadId, exchanges: deps.queries.thread(found.threadId) };
+    const threadId = findThread(request.params.id, reply);
+    if (!threadId) return reply;
+    return { threadId, exchanges: deps.queries.thread(threadId) };
   });
 
   // Deletes a whole thread (History's delete). Refused while one of its exchanges runs.
   fastify.delete<{ Params: { id: string } }>('/api/knowledge/threads/:id', async (request, reply) => {
     if (!deps.enabled()) return off(reply);
-    const found = findQuery(request.params.id, reply);
-    if (!found) return reply;
-    if (deps.queries.thread(found.threadId).some((q) => running.has(q.id))) {
+    const threadId = findThread(request.params.id, reply);
+    if (!threadId) return reply;
+    if (deps.queries.thread(threadId).some((q) => running.has(q.id))) {
       return reply.code(409).send({ error: 'A question of this conversation is still running.' });
     }
-    return { deleted: deps.queries.deleteThread(found.threadId) };
+    return { deleted: deps.queries.deleteThread(threadId) };
   });
 
   const activity = (reply: FastifyReply, body: unknown, rawLimit: unknown) => {

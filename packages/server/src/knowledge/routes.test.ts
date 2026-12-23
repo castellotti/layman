@@ -31,6 +31,8 @@ function setup(enabled = true) {
     probeUntil: null as Promise<void> | null,
     /** A model answers when set; what it was asked is kept. */
     model: false,
+    /** Whether Settings → Models names a model (`modelState`). */
+    configured: true,
     prompts: [] as Array<{ user: string; model?: string }>,
     /** Silica tool calls, by tool. */
     calls: { lookup: 0, tools: 0, verify: 0 },
@@ -42,7 +44,7 @@ function setup(enabled = true) {
   registerKnowledgeRoutes(app, {
     enabled: () => state.enabled,
     generator: g.generator,
-    analysis: () => AnalysisConfigSchema.parse({ provider: 'openai-compatible', model: 'qwen3', endpoint: 'http://localhost:11434/v1' }),
+    analysis: () => AnalysisConfigSchema.parse({ provider: 'openai-compatible', model: state.configured ? 'qwen3' : '', endpoint: 'http://localhost:11434/v1' }),
     broadcast: (m) => {
       all.push(m);
       if (m.type === 'knowledge:store') frames.push(m);
@@ -396,6 +398,11 @@ describe('conversations', () => {
     expect(again.facts.map((f) => [f.key, f.verdict])).toEqual(one.facts.map((f) => [f.key, f.verdict]));
     expect(state.prompts.map((p) => p.model)).toEqual(['other-model']);
     expect((await app.inject({ method: 'POST', url: '/api/knowledge/queries/nope-nope-nope/reanswer', payload: {} })).statusCode).toBe(404);
+    // Without a model there is nothing to run: refused, and nothing kept.
+    state.configured = false;
+    const none = await app.inject({ method: 'POST', url: `/api/knowledge/queries/${first}/reanswer`, payload: {} });
+    expect([none.statusCode, none.json().error]).toEqual([409, 'No model is set (Settings → Models).']);
+    expect((await app.inject({ method: 'GET', url: `/api/knowledge/threads/${first}` })).json().exchanges).toHaveLength(2);
   });
 
   it('refuses to re-answer an exchange without facts', async () => {
@@ -424,10 +431,11 @@ describe('conversations', () => {
     expect(thread.threadId).toBe(first);
     expect(thread.exchanges.map((q: { id: string }) => q.id)).toEqual([first, second]);
     expect(thread.exchanges[0].steps).toBeUndefined();
-    // One exchange deleted, the rest kept; its follow-up still reads.
+    // One exchange deleted, the rest kept; the thread still reads by any exchange and by its own id.
     expect((await app.inject({ method: 'DELETE', url: `/api/knowledge/queries/${first}` })).json()).toEqual({ deleted: 1 });
     expect((await app.inject({ method: 'GET', url: `/api/knowledge/threads/${second}` })).json().exchanges.map((q: { id: string }) => q.id)).toEqual([second]);
-    expect((await app.inject({ method: 'DELETE', url: `/api/knowledge/threads/${second}` })).json()).toEqual({ deleted: 1 });
+    expect((await app.inject({ method: 'GET', url: `/api/knowledge/threads/${first}` })).json()).toMatchObject({ threadId: first, exchanges: [{ id: second }] });
+    expect((await app.inject({ method: 'DELETE', url: `/api/knowledge/threads/${first}` })).json()).toEqual({ deleted: 1 });
     expect((await app.inject({ method: 'GET', url: '/api/knowledge/queries' })).json().queries.map((t: { id: string }) => t.id)).toEqual([other]);
   });
 });

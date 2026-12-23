@@ -785,9 +785,11 @@ Rules that must not be relaxed casually:
   `model_choice`; old rows are threads of one). A follow-up (`POST /queries` with `parent`) gets the
   exchanges its parent closes (`QueryStore.chain`, the last 6, answers cut at 2,000) in the plan and answer
   prompts (`historyBlock`, `planMessage`, `HISTORY_RULE`: earlier answers are never cited, and the latest
-  question's correction wins), and its parent's cited facts (at most 4, `MAX_CARRIED`) checked again with
-  `silica_verify { keys }` and placed after the new facts within the limit: Silica's answer has no value, so
-  the value is the parent's and only the verdict is new. **A re-answer runs the answer step alone**
+  question's correction wins), and its parent's cited facts in its own scope (at most 4, `MAX_CARRIED`, and
+  never more than `silica.facts`) checked again with `silica_verify { keys }` and placed in the last turn
+  slots, so the limit holds (one the new lookups found again keeps its place and is not checked twice):
+  Silica's answer has no value, so the value is the parent's and only the verdict is new. A re-answer is
+  refused (409) without a model, and `/threads/:id` takes a thread's own id, which outlives its first exchange. **A re-answer runs the answer step alone**
   (`runReanswer`) on the source's facts with their verdicts and check times as they were, and calls no
   Silica tool: the answers stay comparable and nothing is checked twice. A thread holds at most 20
   exchanges; a deleted parent makes its child a thread's first for history.

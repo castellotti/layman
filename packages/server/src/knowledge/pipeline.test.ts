@@ -304,7 +304,38 @@ describe('follow-ups', () => {
       lookup: (a) => ({ facts: a.within?.[0] === 'turns/' ? [{ ...turnFact('s-garden', 0), key: carried[0].key }] : [] }),
     });
     await runQuery('q', ALL, d, () => {}, { carried });
-    expect(verifies).toEqual([carried.slice(1, 1 + MAX_CARRIED).map((f) => f.key)]);
+    // Four at most, the one found again among them: three are checked.
+    expect(verifies).toEqual([carried.slice(1, MAX_CARRIED).map((f) => f.key)]);
+  });
+
+  const cited = (key: string, sessionId = 's-garden') => ({
+    n: 1, key, kind: 'turn' as const, sessionId, promptEventId: null, sessionName: 'x', harness: 'pi', at: T0, title: 't', value: `kept ${key}`,
+    cited: true, repaired: false, verdict: { level: 're-derived', verified: true, detail: '', checkedAt: '', cached: false },
+  });
+  const fresh = (keys: string[]) => ({ facts: keys.map((key) => ({ key, title: 't', verdict: verified, ok: true })) });
+
+  it('keeps a carried fact the new lookups found again, even at the end of the turn slots', async () => {
+    const { generator } = await setup();
+    const eight = Array.from({ length: 8 }, (_, i) => turnFact('s-garden', 1, { key: `turns/s-garden/s-garden-p1#t${i}` }));
+    const { deps: d } = deps(generator, { lookup: (a) => ({ facts: a.within?.[0] === 'turns/' ? eight : [] }), verify: fresh });
+    const carried = [cited(eight[7].key as string), cited('turns/s-garden/s-garden-p0#a'), cited('turns/s-garden/s-garden-p0#b')];
+    const out = await runQuery('q', ALL, d, () => {}, { carried });
+    const keys = out.facts.map((f) => f.key);
+    expect(keys).toHaveLength(8);
+    expect(keys).toContain(eight[7].key);
+    expect(keys.slice(-2)).toEqual(['turns/s-garden/s-garden-p0#a', 'turns/s-garden/s-garden-p0#b']);
+  });
+
+  it('never carries more than the turn slots, nor a fact outside the follow-up\'s scope', async () => {
+    const { generator } = await setup();
+    const { deps: d, verifies } = deps(generator, { lookup: () => ({ facts: [] }), verify: fresh });
+    d.settings = () => ({ facts: 1, maxAnswerTokens: 1200, expandQueries: false });
+    await runQuery('q', ALL, d, () => {}, { carried: [cited('turns/s-garden/s-garden-p0#a'), cited('turns/s-garden/s-garden-p0#b')] });
+    expect(verifies).toEqual([['turns/s-garden/s-garden-p0#a']]);
+    const { deps: d2, verifies: v2 } = deps(generator, { lookup: () => ({ facts: [] }), verify: fresh });
+    const out = await runQuery('q', { ...ALL, sessions: ['s-code'] }, d2, () => {}, { carried: [cited('turns/s-garden/s-garden-p0#a'), cited('turns/s-code/s-code-p0#turn', 's-code')] });
+    expect(v2).toEqual([['turns/s-code/s-code-p0#turn']]);
+    expect(out.facts.map((f) => f.key)).toEqual(['turns/s-code/s-code-p0#turn']);
   });
 
   it('carries nothing, and says why, when the check fails', async () => {

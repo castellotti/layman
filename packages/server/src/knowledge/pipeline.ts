@@ -250,18 +250,15 @@ async function answerStep(
   }
 }
 
+/** Whether a fact key lies in the scope: under one of its `within` prefixes. */
+const inScope = (key: string, prefixes: string[]) => prefixes.some((p) => key.startsWith(p));
+
 /**
- * Checks the parent's cited facts again (`silica_verify`), leaving out those the new lookups found
- * anyway: each comes back with its value as kept and the verdict just given. A key Silica no longer
- * knows is dropped. Never throws: a failed check carries nothing and says why.
+ * Checks the carried facts again (`silica_verify`): each comes back with its value as kept and the
+ * verdict just given. A key Silica no longer knows is dropped. Never throws: a failed check carries
+ * nothing and says why.
  */
-async function carry(
-  carried: KnowledgeFact[],
-  found: SilicaFact[],
-  deps: PipelineDeps,
-): Promise<{ facts: SilicaFact[]; note: string }> {
-  const have = new Set(found.map((f) => f.key));
-  const want = carried.filter((f) => !have.has(f.key)).slice(0, MAX_CARRIED);
+async function carry(want: KnowledgeFact[], deps: PipelineDeps): Promise<{ facts: SilicaFact[]; note: string }> {
   if (want.length === 0) return { facts: [], note: '' };
   try {
     const report = await deps.silica.verify(want.map((f) => f.key));
@@ -371,8 +368,17 @@ export async function runQuery(
       const turnFacts = mergeFacts(turnLists, settings.facts);
       const sessionFacts = mergeFacts(sessionLists, SESSION_FACTS);
       // A follow-up's carried facts take the last turn slots, so the limit holds.
-      const carried = await carry(options.carried ?? [], [...turnFacts, ...sessionFacts], deps);
-      const merged = [...turnFacts.slice(0, Math.max(0, settings.facts - carried.facts.length)), ...sessionFacts, ...carried.facts];
+      // A follow-up's carried facts: those of its scope, at most `MAX_CARRIED` and never more than the
+      // turn slots. One the new lookups found again keeps its place there and is not checked twice; the
+      // rest are checked again and take the last turn slots, so the limit holds.
+      const wanted = (options.carried ?? [])
+        .filter((f) => inScope(f.key, [...prefixes.turns, ...prefixes.sessions]) && !sessionFacts.some((s) => s.key === f.key))
+        .slice(0, Math.min(MAX_CARRIED, settings.facts));
+      const again = new Set(wanted.filter((f) => turnFacts.some((t) => t.key === f.key)).map((f) => f.key));
+      const carried = await carry(wanted.filter((f) => !again.has(f.key)), deps);
+      let others = settings.facts - carried.facts.length - again.size;
+      const kept = turnFacts.filter((f) => again.has(f.key as string) || others-- > 0);
+      const merged = [...kept, ...sessionFacts, ...carried.facts];
       const verified = merged.filter((f) => f.verdict?.verified === true).length;
       const updated = merged.filter((f) => f.storeUpdate).length;
       s.detail = [

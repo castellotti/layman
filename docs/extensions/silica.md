@@ -328,10 +328,11 @@ most 20). A follow-up runs the same five steps, with two additions:
   answers are not records, are never cited, and that the latest question may correct or redefine
   something said before, in which case the correction wins ("treat the sessions under `~/infra/` as the
   machines").
-- **The facts the previous answer cited** (at most 4) are checked again with `silica_verify` and listed
-  after the new lookups' facts, within the same limit, with the verdict just given. One the new lookups
-  found anyway is not checked twice; one the store no longer has is dropped; a failed check carries none
-  and the lookup step says so.
+- **The facts the previous answer cited** that lie in the follow-up's own scope (at most 4, and never more
+  than the fact limit) are checked again with `silica_verify` and listed after the new lookups' facts,
+  taking the last turn places so the limit holds, with the verdict just given. One the new lookups found
+  anyway keeps its place among them and is not checked twice; one the store no longer has is dropped; a
+  failed check carries none and the lookup step says so.
 
 **Ask again with another model** answers an exchange's question again from **its facts as they were
 checked**, verdicts and check times unchanged: only the answer step runs, and Silica is not called. The
@@ -575,10 +576,10 @@ All under `/api/knowledge/`, all 404 while the extension is off.
 | `POST /store/generate`, `/store/update`, `/store/remove` | The store's operations; progress as `knowledge:store` frames |
 | `POST /scope` | Body: a scope. Answers `{ sessions, turns, behind, missing, prefixes, tooWide, outdated }` |
 | `POST /queries` | Body: `{ question, scope, model?, parent? }`. Answers `202 { id }` and runs in the background; 400 for an empty question, a scope too wide, a model name over 200 characters or a full conversation, 404 for an unknown `parent`, 409 with no store or while `parent` runs, 429 with 2 already running. `parent` (an exchange's id or prefix) makes it a follow-up in that conversation |
-| `POST /queries/:id/reanswer` | Body: `{ model? }`. The exchange's question answered again from its facts as checked (only the answer step); `202 { id }`. 409 while it runs or when it has no facts |
-| `GET /queries?limit=&before=<id>` | Conversations, the latest asked in first: each its first kept exchange without steps and facts, plus `exchanges`, `lastId`, `lastAt`; `before` is an id of the last one of the page before |
+| `POST /queries/:id/reanswer` | Body: `{ model? }`. The exchange's question answered again from its facts as checked (only the answer step); `202 { id }`. 409 while it runs, when it has no facts, or with no model set |
+| `GET /queries?limit=&before=<id>` | Conversations, the latest asked in first: each its first kept exchange without steps and facts, plus `exchanges`, `lastId`, `lastAt`; `before` is an id of the last one of the page before. A conversation asked in while paging moves to the top, so a later page may list it again: tell them apart by `threadId` |
 | `GET /queries/:id` | One exchange, whole; an unambiguous id prefix of 8 or more characters works |
-| `GET /threads/:id` | The conversation of an exchange (id or prefix): `{ threadId, exchanges }`, oldest first, without steps and facts |
+| `GET /threads/:id` | A conversation by its `threadId`, or by any of its exchanges' ids or a prefix: `{ threadId, exchanges }`, oldest first, without steps and facts. The `threadId` still works once its first exchange is gone |
 | `DELETE /queries/:id`, `DELETE /threads/:id`, `DELETE /queries` | Delete one exchange, its whole conversation (409 while one of it runs), or all that are not running |
 | `GET /activity?sessions=<id,id>&from=&to=&limit=`, or `POST /activity` with `{ sessions, from, to, limit }` (for a long list of sessions) | Activity, newest first (at most 500, default 100): `{ rows }`, each a `question` (`id, at, question, status, error, facts` with each fact's verdict) or a `call` (`id` of the event, `at, sessionId, harness, action, via, subject, result`). No `sessions`: all |
 
