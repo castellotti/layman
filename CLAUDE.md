@@ -874,8 +874,8 @@ Four rules that must not be relaxed casually:
 ### Key design decisions
 
 - **Chat pieces are shared, not copied** (`components/chat/`): `ModelPicker` (the compact model `<select>`; its list from
-  `useModels()`, one fetch of `/api/models` for Settings' provider and endpoint shared by every picker on the page, a
-  success kept five minutes, a failure not kept), `ChatExchange` (Q/A, Copy, the meta line, a slot after it), `ChatMeta`,
+  `useModels()`, one fetch of `/api/models` for Settings' provider and endpoint shared by every picker on the page and
+  kept per provider, endpoint and key (hashed), a success five minutes, a failure asked again at the next mount or Settings change), `ChatExchange` (Q/A, Copy, the meta line, a slot after it), `ChatMeta`,
   `PendingExchange` with `usePendingAsk()`, and `ReplyBar` (the question box). Investigation's Chat and the Knowledge
   tab both use them; a change to how a question and answer look is made there once.
 
