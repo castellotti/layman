@@ -82,6 +82,23 @@ export function folderTree(sessions: readonly Pick<RecordedSession, 'cwd'>[]): F
   return [...counts].map(([folder, n]) => ({ folder, sessions: n })).sort((a, b) => (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0));
 }
 
+/** The suggestions a typed text leaves: those holding it, case-blind (all for no text). */
+export function folderMatches(folders: readonly FolderCount[], text: string): FolderCount[] {
+  const q = text.trim().toLowerCase();
+  return q ? folders.filter((f) => f.folder.toLowerCase().includes(q)) : [...folders];
+}
+
+/**
+ * What Enter chooses from a typed text: the folder written exactly so (a trailing separator aside),
+ * else the first suggestion holding it, else none. No text chooses none: Enter never picks a folder
+ * the person did not type.
+ */
+export function folderForEnter(folders: readonly FolderCount[], text: string): string | null {
+  const t = text.trim().replace(/(.)[\\/]+$/, '$1');
+  if (!t) return null;
+  return folders.find((f) => f.folder === t)?.folder ?? folderMatches(folders, t)[0]?.folder ?? null;
+}
+
 /** The filters that hide rows, in words, for the footer: "search", "search and folder", … */
 export function filterWords(filters: ChooserFilters): string {
   const on = [filters.query.trim() ? 'search' : '', filters.harness ? 'harness' : '', filters.folder?.trim() ? 'folder' : ''].filter(Boolean);

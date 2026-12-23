@@ -8,7 +8,7 @@
  * still applies session ids.
  */
 import React, { useMemo, useRef, useState } from 'react';
-import type { FolderCount } from '../../lib/knowledge-chooser.js';
+import { folderForEnter, folderMatches, type FolderCount } from '../../lib/knowledge-chooser.js';
 import { buttonStyle, moveFocusIn } from './kui.js';
 import { rad, sp } from '../../lib/density.js';
 
@@ -27,11 +27,8 @@ export function FolderField({ folders, folder, onChange }: {
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
 
-  const matches = useMemo(() => {
-    const q = text.trim().toLowerCase();
-    // The chosen folder's own text shows every suggestion: reopening is for choosing another.
-    return q && text !== folder ? folders.filter((f) => f.folder.toLowerCase().includes(q)) : folders;
-  }, [folders, text, folder]);
+  // The chosen folder's own text shows every suggestion: reopening is for choosing another.
+  const matches = useMemo(() => folderMatches(folders, text === folder ? '' : text), [folders, text, folder]);
 
   const choose = (f: string | null) => {
     setText(f ?? '');
@@ -56,7 +53,13 @@ export function FolderField({ folders, folder, onChange }: {
           }}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { if (open) moveFocusIn(list.current, 'button', e); else { e.preventDefault(); setOpen(true); } return; }
-            if (e.key === 'Enter') { e.preventDefault(); if (matches[0]) choose(matches[0].folder); return; }
+            if (e.key === 'Enter') {
+              // Only what was typed since the last choice: Enter on the chosen folder or an empty field changes nothing.
+              e.preventDefault();
+              const f = text === folder ? null : folderForEnter(folders, text);
+              if (f !== null) choose(f);
+              return;
+            }
             // Escape closes the suggestions first, then (on a second press) the chooser.
             if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false); }
           }}
@@ -71,19 +74,23 @@ export function FolderField({ folders, folder, onChange }: {
         )}
       </div>
       {open && (
-        <div ref={list} id="knowledge-folder-list" role="listbox" aria-label="Folders" data-own-arrows=""
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); input.current?.focus(); return; }
-            moveFocusIn(list.current, 'button', e);
-          }}
-          style={{
-            position: 'absolute', left: 0, right: 0, top: '100%', zIndex: 1, maxHeight: 220, overflowY: 'auto', marginTop: sp(4),
-            border: 'var(--stroke) solid var(--border-strong)', borderRadius: rad(6), background: 'var(--bg-card)',
-            boxShadow: '0 6px 18px rgba(0, 0, 0, 0.35)',
-          }}>
-          {matches.length === 0
-            ? <div style={{ fontSize: 11, color: 'var(--text-faint)', padding: sp('5px 8px') }}>{folders.length ? 'No folder matches.' : 'No folder is recorded.'}</div>
-            : matches.slice(0, MAX_SUGGESTIONS).map((f) => (
+        // A press here keeps focus where it is: Safari and Firefox on macOS do not focus a clicked button, so
+        // focus would go to the page, the field's blur would close the list, and the click would never land.
+        <div onMouseDown={(e) => e.preventDefault()} style={{
+          position: 'absolute', left: 0, right: 0, top: '100%', zIndex: 1, maxHeight: 220, overflowY: 'auto', marginTop: sp(4),
+          border: 'var(--stroke) solid var(--border-strong)', borderRadius: rad(6), background: 'var(--bg-card)',
+          boxShadow: '0 6px 18px rgba(0, 0, 0, 0.35)',
+        }}>
+          <div ref={list} id="knowledge-folder-list" role="listbox" aria-label="Folders" data-own-arrows=""
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); input.current?.focus(); return; }
+              // Up from the first suggestion goes back to the field.
+              if (e.key === 'ArrowUp' && document.activeElement === list.current?.querySelector('button')) {
+                e.preventDefault(); input.current?.focus(); return;
+              }
+              moveFocusIn(list.current, 'button', e);
+            }}>
+            {matches.slice(0, MAX_SUGGESTIONS).map((f) => (
               <button key={f.folder} type="button" role="option" aria-selected={f.folder === folder} onClick={() => choose(f.folder)} style={{
                 display: 'flex', width: '100%', gap: sp(8), alignItems: 'baseline', textAlign: 'left', padding: sp('3px 8px'), cursor: 'pointer',
                 background: f.folder === folder ? 'var(--bg-selected)' : 'transparent', border: 'none', color: 'var(--text)',
@@ -94,6 +101,11 @@ export function FolderField({ folders, folder, onChange }: {
                 </span>
               </button>
             ))}
+          </div>
+          {/* Outside the listbox, which holds options only. */}
+          {matches.length === 0 && (
+            <div style={{ fontSize: 11, color: 'var(--text-faint)', padding: sp('5px 8px') }}>{folders.length ? 'No folder matches.' : 'No folder is recorded.'}</div>
+          )}
           {matches.length > MAX_SUGGESTIONS && (
             <div style={{ fontSize: 11, color: 'var(--text-faint)', padding: sp('5px 8px') }}>
               {(matches.length - MAX_SUGGESTIONS).toLocaleString('en-US')} more: type to narrow them.

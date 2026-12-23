@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RecordedSession } from './types.js';
-import { applied, chooserRows, filterWords, type ChooserFilters, folderTree, hiddenTicked, selectAll, shownSessions, underFolder, usedIds } from './knowledge-chooser.js';
+import { applied, chooserRows, filterWords, folderForEnter, folderMatches, type ChooserFilters, folderTree, hiddenTicked, selectAll, shownSessions, underFolder, usedIds } from './knowledge-chooser.js';
 
 const row = (id: string, agentType = 'claude-code', cwd = `/home/u/infra/${id}`, sessionName?: string): RecordedSession =>
   ({ sessionId: id, agentType, cwd, sessionName, startedAt: 0, lastSeen: 0 });
@@ -112,6 +112,18 @@ describe('folders', () => {
     // Select all then ticks exactly what the three show, and Use these applies them.
     const shown = shownSessions(rows, { ...none, folder: '~/infra' });
     expect(applied(selectAll(new Set(), shown), shown, rows.length)).toEqual(['alpha', 'beta']);
+  });
+
+  it('Enter chooses the folder typed exactly, else the first holding it, and nothing for no text', () => {
+    const folders = [{ folder: '~/Infra', sessions: 1 }, { folder: '~/infra', sessions: 2 }, { folder: '~/infra/alpha', sessions: 1 }];
+    expect(folderForEnter(folders, '~/infra')).toBe('~/infra');
+    expect(folderForEnter(folders, ' ~/infra/ ')).toBe('~/infra');
+    expect(folderForEnter(folders, 'alp')).toBe('~/infra/alpha');
+    expect(folderForEnter(folders, 'INFRA')).toBe('~/Infra');
+    expect(folderForEnter(folders, '')).toBeNull();
+    expect(folderForEnter(folders, 'nowhere')).toBeNull();
+    expect(folderMatches(folders, 'ALPHA')).toEqual([{ folder: '~/infra/alpha', sessions: 1 }]);
+    expect(folderMatches(folders, ' ')).toHaveLength(3);
   });
 
   it('names the filters that hide ticked rows', () => {
