@@ -10,6 +10,7 @@
 import type { RecordedSession } from './types.js';
 import type { SessionInfo } from './ws-protocol.js';
 import { sessionDisplayName } from './session-state.js';
+import { folderOf } from './knowledge-folder.js';
 
 /**
  * The chooser's rows: the recorded sessions, after any chosen session they do not hold yet (a live session
@@ -33,12 +34,66 @@ export interface ChooserFilters {
   query: string;
   /** One harness (`agentType`), or null for all. */
   harness: string | null;
+  /** A folder (`folderOf`'s form): its sessions and those under it; null or empty for all. */
+  folder: string | null;
 }
 
-/** The rows the filters show, in the list's order (every one, not only those drawn). */
+/** A folder as typed or chosen, in `folderOf`'s form, except that `~` stays `~` (every session under home). */
+function folderPrefix(folder: string): string {
+  const f = folder.trim();
+  if (f === '~' || f === '~/' || f === '~\\') return '~';
+  return folderOf(f) || (/^[\\/]+$/.test(f) ? '/' : '');
+}
+
+/**
+ * Whether a session's folder is `prefix` or lies under it, on whole path segments: `~/infra` holds
+ * `~/infra/alpha`, never `~/infrastructure`. Both in `folderOf`'s form (`prefix` may be typed with `\`
+ * or a trailing `/`). An empty prefix holds every folder; an empty folder is under none but that.
+ */
+export function underFolder(folder: string, prefix: string): boolean {
+  const p = folderPrefix(prefix);
+  if (p === '') return true;
+  if (folder === '') return false;
+  if (p === '/') return folder.startsWith('/');
+  return folder === p || folder.startsWith(p + '/');
+}
+
+export interface FolderCount {
+  /** In `folderOf`'s form. */
+  folder: string;
+  /** Sessions whose folder is it or lies under it. */
+  sessions: number;
+}
+
+/**
+ * Every folder the sessions ran in and each of its ancestors (`~` too, never a bare root or drive),
+ * with how many sessions it holds, sorted by path: the In folder field's suggestions.
+ */
+export function folderTree(sessions: readonly Pick<RecordedSession, 'cwd'>[]): FolderCount[] {
+  const counts = new Map<string, number>();
+  for (const s of sessions) {
+    const parts = folderOf(s.cwd).split('/');
+    for (let i = 1; i <= parts.length; i++) {
+      const p = parts.slice(0, i).join('/');
+      if (/^\/*$/.test(p) || /^[A-Za-z]:$/.test(p)) continue;
+      counts.set(p, (counts.get(p) ?? 0) + 1);
+    }
+  }
+  return [...counts].map(([folder, n]) => ({ folder, sessions: n })).sort((a, b) => (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0));
+}
+
+/** The filters that hide rows, in words, for the footer: "search", "search and folder", … */
+export function filterWords(filters: ChooserFilters): string {
+  const on = [filters.query.trim() ? 'search' : '', filters.harness ? 'harness' : '', filters.folder?.trim() ? 'folder' : ''].filter(Boolean);
+  return on.length <= 1 ? (on[0] ?? 'filters') : `${on.slice(0, -1).join(', ')} and ${on[on.length - 1]}`;
+}
+
+/** The rows the filters show, in the list's order (every one, not only those drawn): all must match. */
 export function shownSessions(sessions: readonly RecordedSession[], filters: ChooserFilters): RecordedSession[] {
   const q = filters.query.trim().toLowerCase();
+  const folder = filters.folder ?? '';
   return sessions.filter((s) => (filters.harness === null || s.agentType === filters.harness)
+    && (!folder || underFolder(folderOf(s.cwd), folder))
     && (!q || `${sessionDisplayName(s.sessionName, s.cwd, s.sessionId)} ${s.cwd} ${s.sessionId}`.toLowerCase().includes(q)));
 }
 

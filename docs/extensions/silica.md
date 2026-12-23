@@ -367,10 +367,16 @@ It is one screen in three bands:
   session**, the one chosen in the header, as a shortcut). The choice is the tab's own: the header's
   session does not change it, and it does not change the header or the other tabs, so what a question
   covers is always what this button says. The chooser lists the recorded sessions with a search and a
-  row of harness filters, the scope's own sessions ticked. **Select all** ticks every session the search
-  and filter show (also those past the 200 drawn), **Clear** unticks all, and **Use these** uses only
-  the sessions that are ticked **and shown**: a ticked session the search hides is not used, and the
-  footer says how many are hidden that way. Ticking every recorded session is All sessions. *Time*: the network tabs' range picker. For one session that glove sandboxed it
+  row of harness filters, the scope's own sessions ticked. **In folder** narrows the list to the sessions
+  run in a folder or under it: it suggests every folder the sessions ran in and each folder above them,
+  written as the store writes them (`~/infra`, `~/infra/alpha`, see "Folders"), with how many sessions
+  each holds; type to narrow the suggestions, choose one to filter, ✕ to clear. A folder matches on whole
+  names, so `~/infra` holds `~/infra/alpha` but not `~/infrastructure`. **Select all** ticks every
+  session the search, the harness filter and the folder show (also those past the 200 drawn), **Clear**
+  unticks all, and **Use these** uses only the sessions that are ticked **and shown**: a ticked session
+  the filters hide is not used, and the footer says how many are hidden that way. A folder is a way to
+  choose sessions, not a scope of its own: the question is asked of (and keeps) the sessions it gave,
+  so a session started in that folder later is not added. Ticking every recorded session is All sessions. *Time*: the network tabs' range picker. For one session that glove sandboxed it
   offers that session's runs, bursts and agent sessions as well as the calendar; otherwise the calendar
   alone. *Also search*: **Messages** (what the agent wrote between tool calls) and **Tool names** (the
   names of the tools each turn used), both off by default. On the right: what the scope holds

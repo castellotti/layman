@@ -601,6 +601,7 @@ at `silica.url`); it never imports Silica's packages or runs its command.
 
 ```
 packages/server/src/knowledge/render.ts       pure: a session's record → the exact text of its snapshot, concepts and indexes
+packages/server/src/knowledge/folder.ts       pure: folderOf (a cwd → `~/a/b`), folderNames; byte-identical in packages/web/src/lib/knowledge-folder.ts
 packages/server/src/knowledge/source.ts       reads recorded_sessions (+ origin host) and a session's turns by the turn rule
 packages/server/src/knowledge/store-files.ts  the folder: manifest, ensureInside, atomic writes, a session's file list
 packages/server/src/knowledge/generator.ts    Generate / Update / Remove / status, one at a time, with progress
@@ -620,13 +621,13 @@ packages/server/src/events/extension.ts       extensionOf: which extension a too
 packages/web/src/lib/knowledge-types.ts        the scope, facts, steps and kept question (mirror of the server's)
 packages/web/src/lib/knowledge-format.ts       the status types (mirror), harness labels, the state line; KNOWLEDGE_LEGEND, verdictState, stepRows
 packages/web/src/lib/knowledge-scope.ts        pure: scopeOf (the store's selection → the scope sent), the scope and a range in words
-packages/web/src/lib/knowledge-chooser.ts      pure: the Sessions chooser's rows shown, Select all, and what Use these applies
+packages/web/src/lib/knowledge-chooser.ts      pure: the Sessions chooser's rows shown, Select all, what Use these applies, folderTree / underFolder
 packages/web/src/lib/knowledge-cite.ts         pure: an answer's [n] → links to its sources (never inside code), a fact's address, Copy's text
 packages/web/src/lib/knowledge-activity.ts     pure: an Activity row in words (actor, action, what, result)
 packages/web/src/hooks/useKnowledgeStatus.ts   the status, refetched when an operation ends; the frames' own small store
 packages/web/src/hooks/useKnowledge.ts         the scope's counts (debounced), a question by id or prefix, ask, the kept questions
 packages/web/src/stores/knowledgeStore.ts      the questions by id, fed by knowledge:query frames; an older frame never replaces a newer state
-packages/web/src/components/knowledge/         KnowledgeView (states, the question), ScopeBar, SessionChooser, AnswerPane, ChecksPane, HistoryPopover, kui
+packages/web/src/components/knowledge/         KnowledgeView (states, the question), ScopeBar, SessionChooser (+ FolderField), AnswerPane, ChecksPane, HistoryPopover, kui
 packages/web/src/components/controls/settings/SilicaSection.tsx   Settings → Extensions → Silica
 ```
 
@@ -650,6 +651,12 @@ The **Knowledge tab** (`ViewMode` `'knowledge'`, `K`, listed last while `silica.
   id says so) and is replaced, not pushed, by the tab's address (`entityKey`); an old `?glove=` on the tab
   becomes that glove's Layman session when it has one. The chooser applies only rows **ticked and shown**
   (`applied`, `lib/knowledge-chooser.ts`): a ticked row hidden by the search used to be asked about unseen.
+  **In folder** filters by the store's own folder rule (`folderOf`, `knowledge/folder.ts`, **byte-identical** in
+  `lib/knowledge-folder.ts`, a web test failing if they differ, import-free like `station.ts`), so the folders the
+  chooser offers are the ones a question names; `underFolder` matches whole segments. A folder only chooses
+  sessions: the scope stays ids (or null) and a kept question records them. Its suggestions float over the rows
+  and open on a click, typing or ↓, never on focus: inline, closing them on blur moved Select all from under the
+  pointer between press and click.
   Every recorded session ticked is sent as null, never as ids (Silica limits `within` to 2,000 prefixes). The sessions and the switches are never in the address (arriving at
   `/?view=knowledge`, Back included, keeps them), and a kept question's scope is in its record. A scope's `to` is **exclusive** on the
   server (`inRange`, `prepare.ts`): the Calendar ends a day at the next midnight.
