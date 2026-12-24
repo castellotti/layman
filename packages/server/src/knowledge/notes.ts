@@ -46,37 +46,54 @@ function noteOf(r: Row): KnowledgeNote {
 }
 
 export class NoteStore {
-  constructor(private readonly db: Database, private readonly now: () => number = Date.now) {}
+  // Prepared once, as `QueryStore` does: `unlinkGone` runs at every question asked, `list` after every change.
+  private readonly all;
+  private readonly byId;
+  private readonly total;
+  private readonly insert;
+  private readonly renew;
+  private readonly edit;
+  private readonly unlink;
+  private readonly remove;
+
+  constructor(db: Database, private readonly now: () => number = Date.now) {
+    this.all = db.prepare('SELECT * FROM knowledge_notes ORDER BY created_at ASC, id ASC');
+    this.byId = db.prepare('SELECT * FROM knowledge_notes WHERE id = ?');
+    this.total = db.prepare('SELECT COUNT(*) AS n FROM knowledge_notes');
+    this.insert = db.prepare('INSERT INTO knowledge_notes (id, text, created_at, updated_at, query_id) VALUES (?, ?, ?, ?, ?)');
+    this.renew = db.prepare('UPDATE knowledge_notes SET updated_at = ? WHERE id = ?');
+    this.edit = db.prepare('UPDATE knowledge_notes SET text = ?, updated_at = ? WHERE id = ?');
+    this.unlink = db.prepare(`UPDATE knowledge_notes SET query_id = NULL
+      WHERE query_id IS NOT NULL AND query_id NOT IN (SELECT id FROM knowledge_queries)`);
+    this.remove = db.prepare('DELETE FROM knowledge_notes WHERE id = ?');
+  }
 
   /** Every note, the oldest first (the order they were made in, which an edit does not change). */
   list(): KnowledgeNote[] {
-    return (this.db.prepare('SELECT * FROM knowledge_notes ORDER BY created_at ASC, id ASC').all() as Row[]).map(noteOf);
+    return (this.all.all() as Row[]).map(noteOf);
   }
 
   get(id: string): KnowledgeNote | null {
-    const row = this.db.prepare('SELECT * FROM knowledge_notes WHERE id = ?').get(id) as Row | undefined;
+    const row = this.byId.get(id) as Row | undefined;
     return row ? noteOf(row) : null;
   }
 
   count(): number {
-    return (this.db.prepare('SELECT COUNT(*) AS n FROM knowledge_notes').get() as { n: number }).n;
+    return (this.total.get() as { n: number }).n;
   }
 
   /** Keeps a new note; the caller has checked the text and that there is room. */
   create(text: string, queryId: string | null): KnowledgeNote {
     const at = this.now();
     const note: KnowledgeNote = { id: randomUUID(), text, createdAt: at, updatedAt: at, queryId };
-    this.db.prepare('INSERT INTO knowledge_notes (id, text, created_at, updated_at, query_id) VALUES (?, ?, ?, ?, ?)')
-      .run(note.id, note.text, note.createdAt, note.updatedAt, note.queryId);
+    this.insert.run(note.id, note.text, note.createdAt, note.updatedAt, note.queryId);
     return note;
   }
 
-  /** A new text (or the same text again, which is a Renew); null when there is no such note. */
+  /** A new text, or with none the same text again (a Renew); null when there is no such note. */
   update(id: string, text?: string): KnowledgeNote | null {
     const at = this.now();
-    const changes = text === undefined
-      ? this.db.prepare('UPDATE knowledge_notes SET updated_at = ? WHERE id = ?').run(at, id).changes
-      : this.db.prepare('UPDATE knowledge_notes SET text = ?, updated_at = ? WHERE id = ?').run(text, at, id).changes;
+    const { changes } = text === undefined ? this.renew.run(at, id) : this.edit.run(text, at, id);
     return changes > 0 ? this.get(id) : null;
   }
 
@@ -85,11 +102,10 @@ export class NoteStore {
    * conversation, or trimmed past `MAX_KEPT`), so a note never links to a missing address; how many.
    */
   unlinkGone(): number {
-    return this.db.prepare(`UPDATE knowledge_notes SET query_id = NULL
-      WHERE query_id IS NOT NULL AND query_id NOT IN (SELECT id FROM knowledge_queries)`).run().changes;
+    return this.unlink.run().changes;
   }
 
   delete(id: string): boolean {
-    return this.db.prepare('DELETE FROM knowledge_notes WHERE id = ?').run(id).changes > 0;
+    return this.remove.run(id).changes > 0;
   }
 }

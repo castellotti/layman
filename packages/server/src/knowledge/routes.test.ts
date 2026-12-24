@@ -18,7 +18,6 @@ import { makeDb, makeGenerator, seed } from './testing.js';
 let app: FastifyInstance;
 /** What the last `setup()`'s routes want called after a Settings change. */
 let configChanged: () => void = () => {};
-const registered = () => configChanged;
 afterEach(() => app?.close());
 
 function setup(enabled = true) {
@@ -592,7 +591,6 @@ describe('notes', () => {
   it('sends the notes again when a Settings change moves their end', async () => {
     const { noteFrames, state } = setup();
     await post({ text: 'Alpha runs the build.' });
-    const configChanged = registered();
     configChanged();
     expect(noteFrames).toHaveLength(1);
     state.noteDays = 30;
