@@ -810,7 +810,10 @@ Rules that must not be relaxed casually:
   one person believes. Its text goes through `filterText`; at most 500, and a 501st is refused, never an old
   one dropped. It lasts `silica.noteDays` from its last save (`noteExpires`; Renew is a save). Saving one never
   writes the store (one store operation at a time stays simple). Every change sends every note as one
-  `knowledge:notes` frame (`useKnowledgeNotes` on the web).
+  `knowledge:notes` frame (`useKnowledgeNotes` on the web), and so does a Settings change to `noteDays` (the
+  function `registerKnowledgeRoutes` returns), since `expiresAt` is computed when sent. The length limit is
+  the kept text's, after `filterText`. A deleted or trimmed question's notes keep their text and lose the link
+  (`unlinkGone`, after every path that deletes questions), never point at a missing `/k/<id>`.
 - **Kept questions are local** (`knowledge_queries`, migration 8): no sync trigger and no
   `SYNC_ENTITIES` entry, like the network rollups, because a row says what one person asked. The
   question is passed through the PII string filter (`filterText`, honouring `piiFilter`) before it is

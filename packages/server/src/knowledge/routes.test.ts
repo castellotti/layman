@@ -16,6 +16,9 @@ import type { SilicaLookup } from './silica-types.js';
 import { makeDb, makeGenerator, seed } from './testing.js';
 
 let app: FastifyInstance;
+/** What the last `setup()`'s routes want called after a Settings change. */
+let configChanged: () => void = () => {};
+const registered = () => configChanged;
 afterEach(() => app?.close());
 
 function setup(enabled = true) {
@@ -43,7 +46,7 @@ function setup(enabled = true) {
   const hold: { until: Promise<void> | null } = { until: null };
   const queries = new QueryStore(db);
   app = Fastify();
-  registerKnowledgeRoutes(app, {
+  configChanged = registerKnowledgeRoutes(app, {
     enabled: () => state.enabled,
     generator: g.generator,
     analysis: () => AnalysisConfigSchema.parse({ provider: 'openai-compatible', model: state.configured ? 'qwen3' : '', endpoint: 'http://localhost:11434/v1' }),
@@ -565,14 +568,39 @@ describe('notes', () => {
     expect(notes.count()).toBe(MAX_NOTES);
   });
 
-  it('links a note to the exchange it was said in', async () => {
-    const { ask, answered, generated } = setup();
+  it('links a note to the exchange it was said in, until that exchange is deleted', async () => {
+    const { ask, answered, generated, noteFrames } = setup();
     await generated();
     const { id } = (await ask('Which machines are there?')).json();
     await answered(id);
     const res = await post({ text: 'The machines are the sessions under ~/infra.', queryId: id });
     expect(res.statusCode).toBe(201);
     expect(res.json().queryId).toBe(id);
+    await app.inject({ method: 'DELETE', url: `/api/knowledge/threads/${id}` });
+    expect(noteFrames.at(-1)!.notes[0]).toMatchObject({ text: 'The machines are the sessions under ~/infra.', queryId: null });
+    expect((await app.inject({ method: 'GET', url: '/api/knowledge/notes' })).json().notes[0].queryId).toBeNull();
+  });
+
+  it('limits the text as it is kept, after the PII filter', async () => {
+    setup();
+    // Each 'hunter2' (7) becomes '[REDACTED]' (10): under the limit as sent, over it as kept.
+    const res = await post({ text: 'hunter2 '.repeat(120) });
+    expect(res.statusCode).toBe(400);
+    expect((await post({ text: 'hunter2' })).json().text).toBe('[REDACTED]');
+  });
+
+  it('sends the notes again when a Settings change moves their end', async () => {
+    const { noteFrames, state } = setup();
+    await post({ text: 'Alpha runs the build.' });
+    const configChanged = registered();
+    configChanged();
+    expect(noteFrames).toHaveLength(1);
+    state.noteDays = 30;
+    configChanged();
+    expect(noteFrames).toHaveLength(2);
+    expect(noteFrames[1].notes[0].expiresAt).toBe(state.now + 30 * DAY_MS);
+    configChanged();
+    expect(noteFrames).toHaveLength(2);
   });
 
   it('edits, renews and deletes a note, each starting its attestation anew', async () => {
@@ -585,6 +613,7 @@ describe('notes', () => {
     const renewed = await app.inject({ method: 'PUT', url: `/api/knowledge/notes/${note.id}`, payload: { renew: true } });
     expect(renewed.json()).toMatchObject({ text: 'Alpha runs the nightly build.', updatedAt: state.now, expiresAt: state.now + 365 * DAY_MS });
     expect((await app.inject({ method: 'PUT', url: `/api/knowledge/notes/${note.id}`, payload: { text: '' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: `/api/knowledge/notes/${note.id}`, payload: { text: 'Other', renew: true } })).statusCode).toBe(400);
     expect((await app.inject({ method: 'PUT', url: '/api/knowledge/notes/nope', payload: { renew: true } })).statusCode).toBe(404);
     expect((await app.inject({ method: 'DELETE', url: `/api/knowledge/notes/${note.id}` })).json()).toEqual({ deleted: 1 });
     expect((await app.inject({ method: 'DELETE', url: `/api/knowledge/notes/${note.id}` })).statusCode).toBe(404);

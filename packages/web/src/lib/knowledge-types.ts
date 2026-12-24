@@ -95,7 +95,6 @@ export interface KnowledgeThreadSummary extends KnowledgeQuerySummary {
   lastStatus: KnowledgeQuery['status'];
 }
 
-/** `POST /api/knowledge/scope`. */
 /** A note: what the person taught the tab (mirrors `KnowledgeNoteView` in packages/server/src/knowledge/notes.ts). */
 export interface KnowledgeNote {
   id: string;
@@ -109,6 +108,7 @@ export interface KnowledgeNote {
   expiresAt: number;
 }
 
+/** `POST /api/knowledge/scope`. */
 export interface KnowledgeScopeInfo {
   sessions: number;
   turns: number;

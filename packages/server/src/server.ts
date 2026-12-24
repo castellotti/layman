@@ -300,6 +300,9 @@ export function createServer(config: LaymanConfig): LaymanServer {
     };
   }
 
+  // Set by the Knowledge routes: a Settings change may change every note's end (`silica.noteDays`).
+  let knowledgeConfigChanged: () => void = () => {};
+
   // Injectable so tests can drive the pusher without a network; overridden in
   // reconcileSync() to a real HTTP client bound to the current config.
   let makeSyncClient: (() => SyncClient) | null = null;
@@ -746,7 +749,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     const knowledgeNotes = new NoteStore(db);
     knowledgeQueries.failRunning('Layman restarted while this question was running.');
     turnStore.resolveKnowledge(() => getConfig().silica.enabled);
-    registerKnowledgeRoutes(fastify, {
+    knowledgeConfigChanged = registerKnowledgeRoutes(fastify, {
       enabled: () => getConfig().silica.enabled,
       generator: knowledgeGenerator,
       analysis: () => getConfig().analysis,
@@ -915,6 +918,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
       saveConfig(activeConfig);
       reconcileSync();
       broadcast({ type: 'session:config', config: activeConfig });
+      knowledgeConfigChanged();
       return activeConfig;
     });
 
@@ -2067,6 +2071,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
         // Start/stop the push loop when role, credentials or recording change.
         reconcileSync();
         broadcast({ type: 'session:config', config: activeConfig });
+        knowledgeConfigChanged();
         // Release drift blocks if drift blocking was effectively disabled
         const wasDriftBlocking = prevDriftEnabled && prevBlockOnRed;
         const isDriftBlocking = activeConfig.driftMonitoring.enabled && activeConfig.driftMonitoring.blockOnRed;

@@ -34,6 +34,7 @@ Go to **Settings → Extensions → Silica**. The settings are the `silica` bloc
 | `silica.facts` | `8` | Facts asked of Silica per search (1–20) |
 | `silica.maxAnswerTokens` | `1200` | The answer's length (100–8000) |
 | `silica.expandQueries` | `true` | Let the model turn a question into searches |
+| `silica.noteDays` | `365` | How long a note stays your word, in days from its last save (1–366) |
 
 `LAYMAN_SILICA_URL` and `LAYMAN_SILICA_TOKEN` set the URL and token at the lowest layer, for a Layman
 container started beside a Silica service. Settings overrides them. A value that came from these variables
@@ -380,7 +381,8 @@ or a fact. It is your word, not a record, and it is labelled so.
 
 Notes are kept in Layman's database (the `knowledge_notes` table), at most 500 of at most 1,000 characters
 each, through the PII filter as a question is. A note made in a conversation names the exchange it was
-made in (`queryId`), so it links back to it. They are **local**: never synced to another host, as they say
+made in (`queryId`), so it links back to it; once that exchange is deleted (alone, with its conversation,
+or as one of the oldest past 500), the note stays and its `queryId` becomes null. They are **local**: never synced to another host, as they say
 what one person believes. Each lasts `silica.noteDays` (default 365, at most 366) from its last save: an
 edit, or **Renew**, starts that time again.
 
@@ -616,14 +618,15 @@ All under `/api/knowledge/`, all 404 while the extension is off.
 | `DELETE /queries/:id`, `DELETE /threads/:id`, `DELETE /queries` | Delete one exchange, its whole conversation (409 while one of it runs), or all that are not running |
 | `GET /notes` | Every note, oldest first: `{ notes }`, each `{ id, text, createdAt, updatedAt, queryId, expiresAt }` (`expiresAt` is `updatedAt` plus `silica.noteDays`) |
 | `POST /notes` | Body: `{ text, queryId? }`. `201` with the note; 400 for an empty text, one over 1,000 characters, a `queryId` that is not a kept question's id, or a 501st note (one is never dropped to make room) |
-| `PUT /notes/:id` | Body: `{ text }` (a new text) or `{ renew: true }`; either starts the note's time again. 404 for an unknown id |
+| `PUT /notes/:id` | Body: `{ text }` (a new text) or `{ renew: true }` (not both); either starts the note's time again. 404 for an unknown id |
 | `DELETE /notes/:id` | Deletes a note |
 | `GET /activity?sessions=<id,id>&from=&to=&limit=`, or `POST /activity` with `{ sessions, from, to, limit }` (for a long list of sessions) | Activity, newest first (at most 500, default 100): `{ rows }`, each a `question` (`id, at, question, status, error, facts` with each fact's verdict) or a `call` (`id` of the event, `at, sessionId, harness, action, via, subject, result`). No `sessions`: all |
 
 A scope is `{ sessions: string[] | null, from: ms | null, to: ms | null, interim: boolean, tools: boolean }`;
 `to` is exclusive (a day ends at the next midnight, as the Calendar writes it), and null runs until now.
 A question's progress arrives as `knowledge:query` frames (at most every 100 ms, and once when it ends);
-after any note changes, every note arrives as one `knowledge:notes` frame.
+after any note changes (and after a Settings change to `silica.noteDays`), every note arrives as one
+`knowledge:notes` frame.
 `GET /api/resolve?id=` finds a kept question as the kind `knowledge` while the extension is on.
 
 ```sh

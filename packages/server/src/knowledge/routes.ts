@@ -106,9 +106,24 @@ export function parseScope(value: unknown): KnowledgeScope | string {
   };
 }
 
-export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: KnowledgeDeps): void {
+/**
+ * Registers the routes; returns what to call after a Settings change (it sends the notes again when
+ * `silica.noteDays`, and so every note's end, changed).
+ */
+export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: KnowledgeDeps): () => void {
   const now = deps.now ?? Date.now;
   const off = (reply: FastifyReply) => reply.code(404).send({ error: 'Silica is not enabled' });
+  /** The `noteDays` every note's `expiresAt` was last sent with. */
+  let sentDays = deps.noteDays();
+  const view = (n: KnowledgeNote, days = deps.noteDays()): KnowledgeNoteView => ({ ...n, expiresAt: noteExpires(n.updatedAt, days) });
+  const notesChanged = () => {
+    sentDays = deps.noteDays();
+    deps.broadcast({ type: 'knowledge:notes', notes: deps.notes.list().map((n) => view(n, sentDays)) });
+  };
+  /** After questions went: a note naming one no longer links to it (and every view hears so). */
+  const unlinkNotes = () => {
+    if (deps.notes.unlinkGone() > 0) notesChanged();
+  };
   /** A refusal in words: 409 while busy, 400 for the folder; anything else is not a refusal. */
   const refuse = (reply: FastifyReply, err: unknown) => {
     if (err instanceof StoreBusyError) return reply.code(409).send({ error: err.message });
@@ -261,6 +276,8 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
   const launch = (reply: FastifyReply, base: QueryBase, run: (onChange: (o: QueryOutcome) => void) => Promise<QueryOutcome>) => {
     const record: KnowledgeQuery = { ...base, ...emptyOutcome() };
     deps.queries.create(record);
+    // Keeping it may have trimmed the oldest question, which a note may name.
+    unlinkNotes();
     running.add(record.id);
     send(record, false);
     // A failed save (a busy or full disk) must neither crash the server from this detached chain nor
@@ -391,6 +408,7 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     if (!found) return reply;
     if (running.has(found.id)) return reply.code(409).send({ error: 'The question is still running.' });
     if (!deps.queries.delete(found.id)) return reply.code(404).send({ error: 'No such question.' });
+    unlinkNotes();
     return { deleted: 1 };
   });
 
@@ -419,7 +437,9 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     if (deps.queries.thread(threadId).some((q) => running.has(q.id))) {
       return reply.code(409).send({ error: 'A question of this conversation is still running.' });
     }
-    return { deleted: deps.queries.deleteThread(threadId) };
+    const deleted = deps.queries.deleteThread(threadId);
+    unlinkNotes();
+    return { deleted };
   });
 
   const activity = (reply: FastifyReply, body: unknown, rawLimit: unknown) => {
@@ -449,25 +469,25 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
   fastify.delete('/api/knowledge/queries', async (_request, reply) => {
     if (!deps.enabled()) return off(reply);
     // Running questions stay: they would be written again by their next step.
-    return { deleted: deps.queries.clear(running) };
+    const deleted = deps.queries.clear(running);
+    unlinkNotes();
+    return { deleted };
   });
 
   // ── Notes ────────────────────────────────────────────────────────────────────
   // A note is kept here only; the store gets it at the next question or Update, so saving one is
   // never a store operation (one at a time) of its own.
-  const view = (n: KnowledgeNote): KnowledgeNoteView => ({ ...n, expiresAt: noteExpires(n.updatedAt, deps.noteDays()) });
-  const notesChanged = () => deps.broadcast({ type: 'knowledge:notes', notes: deps.notes.list().map(view) });
-  /** A note's text from a request, filtered as a question is, or why it is not one. */
+  /** A note's text from a request, filtered as a question is, or why it is not one. The limit is the kept text's. */
   const noteText = (value: unknown): string | { error: string } => {
-    const raw = typeof value === 'string' ? value.trim() : '';
-    if (!raw) return { error: 'A note needs some text.' };
-    if (raw.length > MAX_NOTE_CHARS) return { error: `A note is at most ${MAX_NOTE_CHARS.toLocaleString('en-US')} characters.` };
-    return deps.filterText(raw);
+    const text = deps.filterText(typeof value === 'string' ? value.trim() : '').trim();
+    if (!text) return { error: 'A note needs some text.' };
+    if (text.length > MAX_NOTE_CHARS) return { error: `A note is at most ${MAX_NOTE_CHARS.toLocaleString('en-US')} characters.` };
+    return text;
   };
 
   fastify.get('/api/knowledge/notes', async (_request, reply) => {
     if (!deps.enabled()) return off(reply);
-    return { notes: deps.notes.list().map(view) };
+    return { notes: deps.notes.list().map((n) => view(n)) };
   });
 
   fastify.post<{ Body: { text?: unknown; queryId?: unknown } | undefined }>('/api/knowledge/notes', async (request, reply) => {
@@ -491,6 +511,7 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
   // `{ text }` saves a new text, `{ renew: true }` the same one again: either starts the attestation anew.
   fastify.put<{ Params: { id: string }; Body: { text?: unknown; renew?: unknown } | undefined }>('/api/knowledge/notes/:id', async (request, reply) => {
     if (!deps.enabled()) return off(reply);
+    if (request.body?.renew === true && request.body.text !== undefined) return reply.code(400).send({ error: 'Send a text or renew, not both.' });
     let text: string | undefined;
     if (request.body?.renew !== true) {
       const t = noteText(request.body?.text);
@@ -509,4 +530,8 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     notesChanged();
     return { deleted: 1 };
   });
+
+  return () => {
+    if (deps.noteDays() !== sentDays && deps.notes.count() > 0) notesChanged();
+  };
 }

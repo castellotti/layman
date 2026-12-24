@@ -80,6 +80,15 @@ export class NoteStore {
     return changes > 0 ? this.get(id) : null;
   }
 
+  /**
+   * Forgets the exchange of every note whose exchange is no longer kept (deleted alone, with its
+   * conversation, or trimmed past `MAX_KEPT`), so a note never links to a missing address; how many.
+   */
+  unlinkGone(): number {
+    return this.db.prepare(`UPDATE knowledge_notes SET query_id = NULL
+      WHERE query_id IS NOT NULL AND query_id NOT IN (SELECT id FROM knowledge_queries)`).run().changes;
+  }
+
   delete(id: string): boolean {
     return this.db.prepare('DELETE FROM knowledge_notes WHERE id = ?').run(id).changes > 0;
   }
