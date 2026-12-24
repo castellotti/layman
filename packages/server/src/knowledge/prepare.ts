@@ -19,7 +19,7 @@
  * scope: they are few and small, always Layman's canonical rendering, and a note saved a moment ago
  * must be searched by the next question.
  */
-import { existsSync, readFileSync, statSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import type { TimelineEvent } from '../events/types.js';
 import { inStore, renderStored, type SessionSummary, type StoreSettings } from './source.js';
@@ -145,12 +145,10 @@ export async function prepareStore(input: PrepareInput, scope: Pick<KnowledgeSco
     for (const [rel, text] of root) put(rel, text);
     // Notes deleted since, and the notes folder's index once none is left.
     for (const rel of [...Object.keys(input.manifest.notes ?? {}).map(notePath), 'notes/index.md']) {
-      if (root.has(rel)) continue;
-      const path = ensureInside(dir, rel);
-      if (!existsSync(path)) continue;
-      bytes -= statSync(path).size;
+      const size = root.has(rel) ? null : removeStoreFile(dir, rel);
+      if (size === null) continue;
+      bytes -= size;
       files--;
-      removeStoreFile(dir, rel);
     }
     delete manifest.notes;
     Object.assign(manifest, notesRecord(input.notes));

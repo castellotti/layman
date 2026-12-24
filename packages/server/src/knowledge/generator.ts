@@ -404,7 +404,7 @@ export class KnowledgeGenerator {
       bytes += Buffer.byteLength(text);
     };
     const drop = (rels: Iterable<string>) => {
-      for (const rel of rels) if (removeStoreFile(dir, rel)) result.removed++;
+      for (const rel of rels) if (removeStoreFile(dir, rel) !== null) result.removed++;
     };
 
     for await (const { id, files: rendered, entry } of this.rendered(scoped, report)) {

@@ -123,17 +123,18 @@ export function writeIfChanged(root: string, rel: string, text: string): boolean
   return writeIfDiffers(ensureInside(root, rel), text);
 }
 
-/** Deletes a store file, then its folders up to the root while they are empty. True when it deleted. */
-export function removeStoreFile(root: string, rel: string): boolean {
+/** Deletes a store file, then its folders up to the root while they are empty. The bytes it held, or null when absent. */
+export function removeStoreFile(root: string, rel: string): number | null {
   const path = ensureInside(root, rel);
-  if (!existsSync(path)) return false;
+  if (!existsSync(path)) return null;
+  const size = statSync(path).size;
   unlinkSync(path);
   const base = resolve(root);
   for (let dir = dirname(path); within(dir, base); dir = dirname(dir)) {
     if (readdirSync(dir).length > 0) break;
     rmdirSync(dir);
   }
-  return true;
+  return size;
 }
 
 /** The store-relative paths of everything a session put in the store, from its manifest entry. */
@@ -186,6 +187,7 @@ export function notesBehind(m: Manifest, input: NotesInput): number {
   return changed + Object.keys(kept).filter((id) => !(id in now)).length;
 }
 
+/** The store was written by another `renderSession` than this one's: Update rewrites every session. */
 export const outdated = (m: Manifest): boolean => (m.format ?? 1) !== RENDER_FORMAT;
 
 export const manifestText = (m: Manifest): string => JSON.stringify(m, null, 1) + '\n';
