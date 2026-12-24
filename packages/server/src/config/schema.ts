@@ -148,6 +148,8 @@ export const SilicaConfigSchema = z.object({
   maxAnswerTokens: z.number().int().min(100).max(8000).default(1200),
   /** Let the model turn the question into search queries first. */
   expandQueries: z.boolean().default(true),
+  /** How long a note stays the person's word (its attestation in the store), in days from its last save. */
+  noteDays: z.number().int().min(1).max(366).default(365),
 });
 
 /**

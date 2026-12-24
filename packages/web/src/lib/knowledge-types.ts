@@ -96,6 +96,19 @@ export interface KnowledgeThreadSummary extends KnowledgeQuerySummary {
 }
 
 /** `POST /api/knowledge/scope`. */
+/** A note: what the person taught the tab (mirrors `KnowledgeNoteView` in packages/server/src/knowledge/notes.ts). */
+export interface KnowledgeNote {
+  id: string;
+  text: string;
+  createdAt: number;
+  /** Its last save (an edit or a Renew): its attestation runs `silica.noteDays` from here. */
+  updatedAt: number;
+  /** The exchange it was made in; null when written in Settings. */
+  queryId: string | null;
+  /** When it stops being the person's word (`updatedAt` + `silica.noteDays`). */
+  expiresAt: number;
+}
+
 export interface KnowledgeScopeInfo {
   sessions: number;
   turns: number;

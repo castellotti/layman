@@ -372,6 +372,25 @@ of a deleted one then starts its conversation's history), or with its whole conv
 another host, as they say what one person asked. Each has an address, `/k/<id>`, which opens it in the Knowledge tab and which `/api/resolve` knows, and can be deleted. A
 question that was running when Layman stopped is marked failed at the next start.
 
+### Notes
+
+A **note** is something you taught the tab that should hold for later questions: a definition ("the
+machines on the network are the sessions under `~/infra/`"), a correction ("beta was retired in March"),
+or a fact. It is your word, not a record, and it is labelled so.
+
+Notes are kept in Layman's database (the `knowledge_notes` table), at most 500 of at most 1,000 characters
+each, through the PII filter as a question is. A note made in a conversation names the exchange it was
+made in (`queryId`), so it links back to it. They are **local**: never synced to another host, as they say
+what one person believes. Each lasts `silica.noteDays` (default 365, at most 366) from its last save: an
+edit, or **Renew**, starts that time again.
+
+Why the database and not the store: the store is a function of Layman's records and settings. Generate
+replaces its folder, Remove deletes it, and Update rewrites every file Layman writes that differs. A fact
+that lived only in the store would be lost by Generate or Remove and could never be made again, and one
+written into a session's concept would be overwritten by Update. So a note is a record (with the
+conversation it came from), and the store holds a rendering of it, which Silica reports as a person's word
+with an end date, never as checked against a source.
+
 ### What is sent where
 
 - To the **Silica service** (`silica.url`): the search queries, the scope as folder names, and nothing
@@ -595,11 +614,16 @@ All under `/api/knowledge/`, all 404 while the extension is off.
 | `GET /queries/:id` | One exchange, whole; an unambiguous id prefix of 8 or more characters works |
 | `GET /threads/:id` | A conversation by its `threadId`, or by any of its exchanges' ids or a prefix: `{ threadId, exchanges }`, oldest first, without steps and facts. The `threadId` still works once its first exchange is gone |
 | `DELETE /queries/:id`, `DELETE /threads/:id`, `DELETE /queries` | Delete one exchange, its whole conversation (409 while one of it runs), or all that are not running |
+| `GET /notes` | Every note, oldest first: `{ notes }`, each `{ id, text, createdAt, updatedAt, queryId, expiresAt }` (`expiresAt` is `updatedAt` plus `silica.noteDays`) |
+| `POST /notes` | Body: `{ text, queryId? }`. `201` with the note; 400 for an empty text, one over 1,000 characters, a `queryId` that is not a kept question's id, or a 501st note (one is never dropped to make room) |
+| `PUT /notes/:id` | Body: `{ text }` (a new text) or `{ renew: true }`; either starts the note's time again. 404 for an unknown id |
+| `DELETE /notes/:id` | Deletes a note |
 | `GET /activity?sessions=<id,id>&from=&to=&limit=`, or `POST /activity` with `{ sessions, from, to, limit }` (for a long list of sessions) | Activity, newest first (at most 500, default 100): `{ rows }`, each a `question` (`id, at, question, status, error, facts` with each fact's verdict) or a `call` (`id` of the event, `at, sessionId, harness, action, via, subject, result`). No `sessions`: all |
 
 A scope is `{ sessions: string[] | null, from: ms | null, to: ms | null, interim: boolean, tools: boolean }`;
 `to` is exclusive (a day ends at the next midnight, as the Calendar writes it), and null runs until now.
-A question's progress arrives as `knowledge:query` frames (at most every 100 ms, and once when it ends).
+A question's progress arrives as `knowledge:query` frames (at most every 100 ms, and once when it ends);
+after any note changes, every note arrives as one `knowledge:notes` frame.
 `GET /api/resolve?id=` finds a kept question as the kind `knowledge` while the extension is on.
 
 ```sh
@@ -623,7 +647,7 @@ The store is a folder of plain files. It holds your prompts and answers as Layma
 PII filter, and the names of the tools each turn used. It never holds command lines, queries or paths
 beyond their last two parts.
 
-The store is local and is never synced to another host. Kept questions are local too. Layman's only outbound calls for this feature are
+The store is local and is never synced to another host. Kept questions and notes are local too. Layman's only outbound calls for this feature are
 to the configured Silica service and, through Layman's analysis engine, the model you set. A test fails on
 any other network call in this code, on the server and in the browser.
 

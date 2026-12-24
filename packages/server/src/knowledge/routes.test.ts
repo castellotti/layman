@@ -3,9 +3,10 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { mkdirSync, readdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { AnalysisConfigSchema } from '../config/schema.js';
-import { MAX_RUNNING, parseScope, registerKnowledgeRoutes, type KnowledgeMessage, type KnowledgeQueryMessage, type KnowledgeStoreMessage } from './routes.js';
+import { MAX_RUNNING, parseScope, registerKnowledgeRoutes, type KnowledgeMessage, type KnowledgeNotesMessage, type KnowledgeQueryMessage, type KnowledgeStoreMessage } from './routes.js';
 import { modelState } from '../analysis/engine.js';
 import { QueryStore, type KnowledgeQuery } from './queries.js';
+import { DAY_MS, MAX_NOTES, NoteStore } from './notes.js';
 import BetterSqlite3 from 'better-sqlite3';
 import { applyKnowledgeMigration, applyKnowledgeThreadMigration, type Database } from '../db/database.js';
 import { ActivityReader } from './activity.js';
@@ -25,8 +26,9 @@ function setup(enabled = true) {
   const all: KnowledgeMessage[] = [];
   const frames: KnowledgeStoreMessage[] = [];
   const queryFrames: KnowledgeQueryMessage[] = [];
+  const noteFrames: KnowledgeNotesMessage[] = [];
   const state = {
-    enabled, now: 1_000_000, probes: 0, probe: { reachable: true, within: true, layman: true, error: null } as SilicaProbe,
+    enabled, now: 1_000_000, noteDays: 365, probes: 0, probe: { reachable: true, within: true, layman: true, error: null } as SilicaProbe,
     /** The probe waits on this when set. */
     probeUntil: null as Promise<void> | null,
     /** A model answers when set; what it was asked is kept. */
@@ -48,6 +50,7 @@ function setup(enabled = true) {
     broadcast: (m) => {
       all.push(m);
       if (m.type === 'knowledge:store') frames.push(m);
+      else if (m.type === 'knowledge:notes') noteFrames.push(m);
       else queryFrames.push(m);
     },
     showPath: (p) => p.replace(g.root, '~/data'),
@@ -62,6 +65,8 @@ function setup(enabled = true) {
       },
     },
     queries,
+    notes: new NoteStore(db, () => state.now),
+    noteDays: () => state.noteDays,
     activity: new ActivityReader(db),
     filterText: (text) => text.replace(/hunter2/g, '[REDACTED]'),
     pipeline: () => ({
@@ -118,7 +123,7 @@ function setup(enabled = true) {
   };
   const ask = (question: string, scope: object = { sessions: null, from: null, to: null }, extra: object = {}) =>
     app.inject({ method: 'POST', url: '/api/knowledge/queries', payload: { question, scope, ...extra } });
-  return { ...g, db, all, frames, queryFrames, state, hold, queries, ended, answered, generated, ask };
+  return { ...g, db, all, frames, queryFrames, noteFrames, state, hold, queries, ended, answered, generated, ask };
 }
 
 describe('knowledge routes', () => {
@@ -140,6 +145,10 @@ describe('knowledge routes', () => {
       ['DELETE', '/api/knowledge/threads/abc'],
       ['GET', '/api/knowledge/activity'],
       ['POST', '/api/knowledge/activity'],
+      ['GET', '/api/knowledge/notes'],
+      ['POST', '/api/knowledge/notes'],
+      ['PUT', '/api/knowledge/notes/abc'],
+      ['DELETE', '/api/knowledge/notes/abc'],
     ] as const) {
       expect((await app.inject({ method, url })).statusCode).toBe(404);
     }
@@ -520,6 +529,67 @@ describe('kept questions', () => {
     expect(store.find('query-0')).toBeNull();
     expect(store.find('query-04')).toMatchObject({ ambiguous: expect.any(Array) });
     expect(store.find('query-0501')).toMatchObject({ id: 'query-0501' });
+  });
+});
+
+describe('notes', () => {
+  const post = (payload: object) => app.inject({ method: 'POST', url: '/api/knowledge/notes', payload });
+
+  it('keeps a note, filtered, with when its attestation ends, and sends every note after a change', async () => {
+    const { noteFrames, state } = setup();
+    const res = await post({ text: '  Machine beta was retired in March; its password was hunter2.  ' });
+    expect(res.statusCode).toBe(201);
+    const note = res.json();
+    expect(note).toMatchObject({
+      text: 'Machine beta was retired in March; its password was [REDACTED].',
+      createdAt: state.now, updatedAt: state.now, queryId: null, expiresAt: state.now + 365 * DAY_MS,
+    });
+    expect(noteFrames.at(-1)!.notes.map((n) => n.id)).toEqual([note.id]);
+    expect((await app.inject({ method: 'GET', url: '/api/knowledge/notes' })).json().notes).toEqual([note]);
+    // How long a note lasts is the setting's now, not when it was saved.
+    state.noteDays = 30;
+    expect((await app.inject({ method: 'GET', url: '/api/knowledge/notes' })).json().notes[0].expiresAt).toBe(state.now + 30 * DAY_MS);
+  });
+
+  it('refuses an empty or long text, a question it was not said in, and a note past the limit', async () => {
+    const { db, state } = setup();
+    expect((await post({ text: '   ' })).statusCode).toBe(400);
+    expect((await post({ text: 'x'.repeat(1001) })).statusCode).toBe(400);
+    expect((await post({ text: 'x'.repeat(1000) })).statusCode).toBe(201);
+    expect((await post({ text: 'A note', queryId: 'no-such-question' })).statusCode).toBe(400);
+    const notes = new NoteStore(db, () => state.now);
+    for (let i = notes.count(); i < MAX_NOTES; i++) notes.create(`note ${i}`, null);
+    const res = await post({ text: 'One more' });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toMatch(/At most 500 notes/);
+    expect(notes.count()).toBe(MAX_NOTES);
+  });
+
+  it('links a note to the exchange it was said in', async () => {
+    const { ask, answered, generated } = setup();
+    await generated();
+    const { id } = (await ask('Which machines are there?')).json();
+    await answered(id);
+    const res = await post({ text: 'The machines are the sessions under ~/infra.', queryId: id });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().queryId).toBe(id);
+  });
+
+  it('edits, renews and deletes a note, each starting its attestation anew', async () => {
+    const { noteFrames, state } = setup();
+    const note = (await post({ text: 'Alpha runs the build.' })).json();
+    state.now += 10 * DAY_MS;
+    const edited = await app.inject({ method: 'PUT', url: `/api/knowledge/notes/${note.id}`, payload: { text: 'Alpha runs the nightly build.' } });
+    expect(edited.json()).toMatchObject({ text: 'Alpha runs the nightly build.', createdAt: note.createdAt, updatedAt: state.now });
+    state.now += DAY_MS;
+    const renewed = await app.inject({ method: 'PUT', url: `/api/knowledge/notes/${note.id}`, payload: { renew: true } });
+    expect(renewed.json()).toMatchObject({ text: 'Alpha runs the nightly build.', updatedAt: state.now, expiresAt: state.now + 365 * DAY_MS });
+    expect((await app.inject({ method: 'PUT', url: `/api/knowledge/notes/${note.id}`, payload: { text: '' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/knowledge/notes/nope', payload: { renew: true } })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'DELETE', url: `/api/knowledge/notes/${note.id}` })).json()).toEqual({ deleted: 1 });
+    expect((await app.inject({ method: 'DELETE', url: `/api/knowledge/notes/${note.id}` })).statusCode).toBe(404);
+    expect(noteFrames.at(-1)!.notes).toEqual([]);
+    expect(noteFrames).toHaveLength(4);
   });
 });
 

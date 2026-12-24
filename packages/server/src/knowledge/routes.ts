@@ -3,7 +3,8 @@
  * question, and the questions themselves, asked and kept (docs/extensions/silica.md → "The API").
  * Every route answers 404 while `silica.enabled` is off, checked per request because the setting
  * changes at runtime. Store progress goes out as `knowledge:store` frames, at most every 250 ms and
- * once at the end; a question's as `knowledge:query` frames, at most every 100 ms and once at the end.
+ * once at the end; a question's as `knowledge:query` frames, at most every 100 ms and once at the end;
+ * the notes, whole, as a `knowledge:notes` frame after any of them changed.
  */
 import { randomUUID } from 'crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -13,6 +14,7 @@ import { NoStoreError, StoreBusyError, type KnowledgeGenerator, type StoreOp, ty
 import { ACTIVITY_LIMIT, MAX_ACTIVITY_LIMIT, type ActivityReader } from './activity.js';
 import { MAX_CARRIED, emptyOutcome, runQuery, runReanswer, type AskOptions, type PipelineDeps, type QueryOutcome } from './pipeline.js';
 import { MAX_EXCHANGES, type KnowledgeQuery, type QueryBase, type QueryStore } from './queries.js';
+import { MAX_NOTES, MAX_NOTE_CHARS, noteExpires, type KnowledgeNote, type KnowledgeNoteView, type NoteStore } from './notes.js';
 import { MAX_HISTORY } from './prompts.js';
 import { TOO_WIDE, type KnowledgeScope } from './scope.js';
 import { startCommand, type SilicaContainer, type SilicaProbe } from './silica-client.js';
@@ -33,7 +35,13 @@ export interface KnowledgeQueryMessage {
   query: KnowledgeQuery;
 }
 
-export type KnowledgeMessage = KnowledgeStoreMessage | KnowledgeQueryMessage;
+/** The `knowledge:notes` frame (mirrored in the web's ws-protocol.ts): every note, after any of them changed. */
+export interface KnowledgeNotesMessage {
+  type: 'knowledge:notes';
+  notes: KnowledgeNoteView[];
+}
+
+export type KnowledgeMessage = KnowledgeStoreMessage | KnowledgeQueryMessage | KnowledgeNotesMessage;
 
 export interface KnowledgeDeps {
   /** `getConfig().silica.enabled`, read per request. */
@@ -45,6 +53,10 @@ export interface KnowledgeDeps {
   /** The Silica service: its URL as requests go to it, the probe, and the compose overlay's Silica. */
   silica: { url: () => string; probe: () => Promise<SilicaProbe>; container?: () => SilicaContainer | null };
   queries: QueryStore;
+  /** What the person taught the tab. */
+  notes: NoteStore;
+  /** `getConfig().silica.noteDays`: how long a note's attestation lasts from its last save. */
+  noteDays: () => number;
   /** Every Silica action Layman knows of: its own questions and the sessions' Silica calls. */
   activity: ActivityReader;
   /** What a question runs with (the service, the model, the settings), read when it is asked. */
@@ -438,5 +450,63 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     if (!deps.enabled()) return off(reply);
     // Running questions stay: they would be written again by their next step.
     return { deleted: deps.queries.clear(running) };
+  });
+
+  // ── Notes ────────────────────────────────────────────────────────────────────
+  // A note is kept here only; the store gets it at the next question or Update, so saving one is
+  // never a store operation (one at a time) of its own.
+  const view = (n: KnowledgeNote): KnowledgeNoteView => ({ ...n, expiresAt: noteExpires(n.updatedAt, deps.noteDays()) });
+  const notesChanged = () => deps.broadcast({ type: 'knowledge:notes', notes: deps.notes.list().map(view) });
+  /** A note's text from a request, filtered as a question is, or why it is not one. */
+  const noteText = (value: unknown): string | { error: string } => {
+    const raw = typeof value === 'string' ? value.trim() : '';
+    if (!raw) return { error: 'A note needs some text.' };
+    if (raw.length > MAX_NOTE_CHARS) return { error: `A note is at most ${MAX_NOTE_CHARS.toLocaleString('en-US')} characters.` };
+    return deps.filterText(raw);
+  };
+
+  fastify.get('/api/knowledge/notes', async (_request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    return { notes: deps.notes.list().map(view) };
+  });
+
+  fastify.post<{ Body: { text?: unknown; queryId?: unknown } | undefined }>('/api/knowledge/notes', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    const text = noteText(request.body?.text);
+    if (typeof text !== 'string') return reply.code(400).send(text);
+    const queryArg = request.body?.queryId;
+    let queryId: string | null = null;
+    if (queryArg !== undefined && queryArg !== null) {
+      // The exchange it was said in, by its whole id: a note links back to it.
+      if (typeof queryArg !== 'string' || !deps.queries.get(queryArg)) return reply.code(400).send({ error: 'queryId must be the id of a kept question.' });
+      queryId = queryArg;
+    }
+    // A note is the person's word: one beyond the limit is refused, never an old one dropped to make room.
+    if (deps.notes.count() >= MAX_NOTES) return reply.code(400).send({ error: `At most ${MAX_NOTES} notes are kept. Delete one first.` });
+    const note = deps.notes.create(text, queryId);
+    notesChanged();
+    return reply.code(201).send(view(note));
+  });
+
+  // `{ text }` saves a new text, `{ renew: true }` the same one again: either starts the attestation anew.
+  fastify.put<{ Params: { id: string }; Body: { text?: unknown; renew?: unknown } | undefined }>('/api/knowledge/notes/:id', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    let text: string | undefined;
+    if (request.body?.renew !== true) {
+      const t = noteText(request.body?.text);
+      if (typeof t !== 'string') return reply.code(400).send(t);
+      text = t;
+    }
+    const note = deps.notes.update(request.params.id, text);
+    if (!note) return reply.code(404).send({ error: 'No such note.' });
+    notesChanged();
+    return view(note);
+  });
+
+  fastify.delete<{ Params: { id: string } }>('/api/knowledge/notes/:id', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    if (!deps.notes.delete(request.params.id)) return reply.code(404).send({ error: 'No such note.' });
+    notesChanged();
+    return { deleted: 1 };
   });
 }

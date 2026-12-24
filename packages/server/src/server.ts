@@ -48,6 +48,7 @@ import { expandHome, laymanDataDir, settingDir, silicaDir, silicaStoreDir } from
 import { KnowledgeGenerator } from './knowledge/generator.js';
 import { registerKnowledgeRoutes } from './knowledge/routes.js';
 import { QueryStore } from './knowledge/queries.js';
+import { NoteStore } from './knowledge/notes.js';
 import { ActivityReader } from './knowledge/activity.js';
 import { containerState, SILICA_TOKEN_ENV, SilicaClient, startCommand } from './knowledge/silica-client.js';
 import { resolveInstanceUrl } from './export/urls.js';
@@ -742,6 +743,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     const silicaClient = new SilicaClient(() => ({ url: getConfig().silica.url, token: getConfig().silica.token }));
     const silicaContainer = () => containerState(process.env, getConfig().silica);
     const knowledgeQueries = new QueryStore(db);
+    const knowledgeNotes = new NoteStore(db);
     knowledgeQueries.failRunning('Layman restarted while this question was running.');
     turnStore.resolveKnowledge(() => getConfig().silica.enabled);
     registerKnowledgeRoutes(fastify, {
@@ -754,6 +756,8 @@ export function createServer(config: LaymanConfig): LaymanServer {
       recordedHarnesses: () => countRecordedSessionsByAgentType(db),
       silica: { url: () => silicaClient.url(), probe: () => silicaClient.probe(), container: silicaContainer },
       queries: knowledgeQueries,
+      notes: knowledgeNotes,
+      noteDays: () => getConfig().silica.noteDays,
       activity: new ActivityReader(db),
       filterText: (text) => (getConfig().piiFilter ? redactString(text) : text),
       pipeline: () => {

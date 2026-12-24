@@ -319,6 +319,8 @@ export interface SilicaConfig {
   maxAnswerTokens: number;
   /** Let the model turn the question into search queries first. */
   expandQueries: boolean;
+  /** How long a note stays the person's word, in days from its last save (1–366). */
+  noteDays: number;
 }
 
 export interface LaymanConfig {

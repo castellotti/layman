@@ -13,7 +13,7 @@ import { sp, rad } from '../../../lib/density.js';
 const DOC = 'https://github.com/castellotti/layman/blob/main/docs/extensions/silica.md';
 const DEFAULTS: SilicaConfig = {
   enabled: false, url: 'http://127.0.0.1:8787/mcp', token: '', storeDir: '', harnesses: {},
-  includeRemoteHosts: false, facts: 8, maxAnswerTokens: 1200, expandQueries: true,
+  includeRemoteHosts: false, facts: 8, maxAnswerTokens: 1200, expandQueries: true, noteDays: 365,
 };
 
 const help: React.CSSProperties = { fontSize: 10.5, color: 'var(--text-faint)', lineHeight: 1.5 };

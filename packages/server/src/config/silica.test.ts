@@ -16,6 +16,7 @@ const DEFAULTS = {
   facts: 8,
   maxAnswerTokens: 1200,
   expandQueries: true,
+  noteDays: 365,
 };
 
 describe('silica config', () => {

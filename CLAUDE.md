@@ -616,6 +616,7 @@ packages/server/src/knowledge/prompts.ts      pure: the plan and answer prompts,
 packages/server/src/knowledge/pipeline.ts     runQuery: prepare, plan, lookup, repair, answer, each step reported as it runs
 packages/server/src/knowledge/pipeline.silica.test.ts   the pipeline against the real service (a stale concept found and corrected)
 packages/server/src/knowledge/queries.ts      kept questions: the knowledge_queries table (migration 8), at most 500, local only
+packages/server/src/knowledge/notes.ts        notes: the knowledge_notes table (migration 10), at most 500, local only, noteExpires
 packages/server/src/knowledge/activity.ts     Activity: the kept questions and the sessions' Silica calls (extensionOf), merged newest first
 packages/server/src/events/extension.ts       extensionOf: which extension a tool call is (Silica), byte-identical in packages/web/src/lib/
 packages/web/src/lib/knowledge-types.ts        the scope, facts, steps and kept question (mirror of the server's)
@@ -802,6 +803,14 @@ Rules that must not be relaxed casually:
   scope bar's scope at that moment, never its parent's; the top field always starts a new thread. `stepRows` says a
   re-answer's other steps were reused, never "not run". History is one row per thread; its mark and Delete read
   `lastStatus` (the latest exchange's), since a summary's `status` is the first's.
+- **Notes are records, not store files** (`knowledge_notes`, migration 10, `knowledge/notes.ts`): what the person
+  taught the tab, kept in the database because the store is derived (Generate replaces it, Remove deletes it,
+  Update overwrites what differs), so a fact living only there would be lost and one written into a session's
+  concept overwritten. Local only, like kept questions (no trigger, no `SYNC_ENTITIES` entry): a note says what
+  one person believes. Its text goes through `filterText`; at most 500, and a 501st is refused, never an old
+  one dropped. It lasts `silica.noteDays` from its last save (`noteExpires`; Renew is a save). Saving one never
+  writes the store (one store operation at a time stays simple). Every change sends every note as one
+  `knowledge:notes` frame (`useKnowledgeNotes` on the web).
 - **Kept questions are local** (`knowledge_queries`, migration 8): no sync trigger and no
   `SYNC_ENTITIES` entry, like the network rollups, because a row says what one person asked. The
   question is passed through the PII string filter (`filterText`, honouring `piiFilter`) before it is
