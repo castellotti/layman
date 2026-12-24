@@ -9,7 +9,7 @@ const GEN = Date.UTC(2026, 11, 12, 14, 2);
 const base: StoreStatus = {
   dir: '~/.local/share/layman/silica/store', exists: true, foreign: false,
   sessions: 1259, turns: 8484, files: 25000, bytes: 96_000_000,
-  generatedAt: GEN, updatedAt: GEN, behind: 3, outdated: false, running: null,
+  generatedAt: GEN, updatedAt: GEN, behind: 3, outdated: false, notes: 0, notesBehind: 0, running: null,
 };
 
 describe('the store line', () => {
@@ -31,6 +31,13 @@ describe('the store line', () => {
     expect(storeLine({ ...base, behind: 1259, outdated: true }, 'UTC'))
       .toBe('1,259 sessions · 8,484 turns · 96 MB · generated 12 Dec 14:02 · written by an earlier Layman: Update rewrites it');
     expect(storeLine({ ...base, exists: false })).toBe('No store yet.');
+    // Notes are counted, and those not written yet named apart: the next question writes them.
+    expect(storeLine({ ...base, behind: 0, notes: 2 }, 'UTC'))
+      .toBe('1,259 sessions · 8,484 turns · 2 notes · 96 MB · generated 12 Dec 14:02 · in step with the records');
+    expect(storeLine({ ...base, behind: 0, notes: 2, notesBehind: 1 }, 'UTC'))
+      .toBe('1,259 sessions · 8,484 turns · 2 notes · 96 MB · generated 12 Dec 14:02 · 1 note to write at the next question');
+    expect(storeLine({ ...base, notesBehind: 1 }, 'UTC'))
+      .toBe('1,259 sessions · 8,484 turns · 96 MB · generated 12 Dec 14:02 · 3 sessions behind · 1 note to write at the next question');
     expect(storeLine({ ...base, exists: false, foreign: true })).toMatch(/^This folder holds something else/);
   });
 });

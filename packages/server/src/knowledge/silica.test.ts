@@ -54,7 +54,12 @@ describe.skipIf(!present)('the store, checked by Silica', () => {
   ).run(Date.UTC(2026, 10, 2, 9, 0, 20), JSON.stringify({ prompt: 'Checking the notes.' }));
 
   const setup = (async () => {
-    const { dir, generator } = makeGenerator(db, { includeRemoteHosts: true });
+    const { dir, generator, where } = makeGenerator(db, { includeRemoteHosts: true });
+    // Notes against Silica's real clock: one the person's word now, one whose year has passed.
+    where.notes = [
+      { id: 'n-machines', text: 'The machines on the network are the sessions under ~/infra/.', updatedAt: Date.now(), queryId: 'q-1' },
+      { id: 'n-old', text: 'Beta was retired in March.', updatedAt: Date.now() - 400 * 86_400_000, queryId: null },
+    ];
     await generator.generate();
     return dir;
   })();
@@ -74,7 +79,7 @@ describe.skipIf(!present)('the store, checked by Silica', () => {
     expect(keys).toContain('interim/s-garden/s-garden-p0#interim');
     expect(keys).toContain('tools/s-garden/s-garden-p0#tools');
     expect(keys).toContain('sessions/s-garden#last-active');
-    const failed = report.facts.filter((f) => f.verdict.level !== 're-derived' || !f.verdict.verified);
+    const failed = report.facts.filter((f) => !f.key.startsWith('notes/') && (f.verdict.level !== 're-derived' || !f.verdict.verified));
     // A footnote marker drifted in every Silica built before its footnote fix: name that case.
     const footnotes = failed.filter((f) => f.key === 'turns/s-garden/s-garden-p0#turn');
     expect(failed, footnotes.length === failed.length && failed.length > 0
@@ -82,7 +87,15 @@ describe.skipIf(!present)('the store, checked by Silica', () => {
       : JSON.stringify(failed, null, 1)).toEqual([]);
     // A folder whose names hold a space, a dot and an accent: its fact and its tags pass Silica's checks.
     expect(keys).toContain(`sessions/${safeName('odd/id:1')}#folder`);
-    // Five turns, one turn's messages and tools, three sessions of six fields.
-    expect(report.facts.length).toBe(5 + 1 + 1 + 3 * 6);
+    // Five turns, one turn's messages and tools, three sessions of six fields; the notes apart.
+    expect(report.facts.filter((f) => !f.key.startsWith('notes/')).length).toBe(5 + 1 + 1 + 3 * 6);
+  });
+
+  it('verify --all: a note is attested while it holds and unverified once it has lapsed, never checked', async () => {
+    const report = silica(await setup, 'verify', '--all') as { facts: Fact[] };
+    const notes = Object.fromEntries(report.facts.filter((f) => f.key.startsWith('notes/')).map((f) => [f.key, f.verdict]));
+    expect(notes['notes/n-machines#note']).toMatchObject({ level: 'attested', verified: false });
+    expect(notes['notes/n-old#note']).toMatchObject({ level: 'unverified', verified: false });
+    expect(Object.keys(notes)).toHaveLength(2);
   });
 });

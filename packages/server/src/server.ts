@@ -722,8 +722,11 @@ export function createServer(config: LaymanConfig): LaymanServer {
     });
 
     // Silica: the knowledge store made from Layman's records, and questions asked of it (docs/extensions/silica.md).
+    const knowledgeNotes = new NoteStore(db);
     const knowledgeGenerator = new KnowledgeGenerator({
       db,
+      notes: () => knowledgeNotes.list(),
+      noteDays: () => getConfig().silica.noteDays,
       eventsFor: (id) => turnStore.eventsFor(id),
       storeDir: () => silicaStoreDir(getConfig().silica.storeDir),
       silicaDir,
@@ -746,7 +749,6 @@ export function createServer(config: LaymanConfig): LaymanServer {
     const silicaClient = new SilicaClient(() => ({ url: getConfig().silica.url, token: getConfig().silica.token }));
     const silicaContainer = () => containerState(process.env, getConfig().silica);
     const knowledgeQueries = new QueryStore(db);
-    const knowledgeNotes = new NoteStore(db);
     knowledgeQueries.failRunning('Layman restarted while this question was running.');
     turnStore.resolveKnowledge(() => getConfig().silica.enabled);
     knowledgeConfigChanged = registerKnowledgeRoutes(fastify, {

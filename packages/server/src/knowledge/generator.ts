@@ -11,16 +11,16 @@ import { rm } from 'fs/promises';
 import { basename, dirname, join, relative, sep } from 'path';
 import type { Database } from '../db/database.js';
 import type { TimelineEvent } from '../events/types.js';
-import { RENDER_FORMAT, ROOT_FOLDERS, deploymentConfig } from './render.js';
+import { RENDER_FORMAT, ROOT_FOLDERS, deploymentConfig, notePath, type StoreNote } from './render.js';
 import { inStore, listSessions, renderStored, type SessionSummary, type StoreSettings } from './source.js';
 import { behindInScope, isBehind, prepareStore, type PrepareResult } from './prepare.js';
 import { withinFor, type KnowledgeScope } from './scope.js';
 import { applyCorrections, type ApplyResult } from './apply.js';
 import type { SilicaFact } from './silica-types.js';
 import {
-  MANIFEST, StoreError, ensureInside, entryFiles, folderState, manifestText, outdated, readManifest, realExisting, removeStoreFile, storeRoot,
-  within, writeAtomic, writeIfChanged, writeIfDiffers,
-  type Manifest, type ManifestSession,
+  MANIFEST, StoreError, ensureInside, entryFiles, folderState, manifestText, notesBehind, notesRecord, outdated, readManifest, realExisting,
+  removeStoreFile, storeRoot, within, writeAtomic, writeIfChanged, writeIfDiffers,
+  type Manifest, type ManifestSession, type NotesInput,
 } from './store-files.js';
 
 export type StoreOp = 'generate' | 'update';
@@ -55,6 +55,10 @@ export interface StoreStatus {
   behind: number;
   /** The store was written by an older Layman (`RENDER_FORMAT`): every session is behind until Update. */
   outdated: boolean;
+  /** Notes in the store. */
+  notes: number;
+  /** Notes the store does not match (added, changed or deleted since): the next question or Update writes them. */
+  notesBehind: number;
   running: StoreProgress | null;
 }
 
@@ -69,6 +73,10 @@ export interface GeneratorDeps {
   settings: () => StoreSettings;
   /** The base of the addresses written into concepts (`resolveInstanceUrl`). */
   baseUrl: () => string;
+  /** The person's notes (`NoteStore.list`), rendered into `notes/`; none when absent. */
+  notes?: () => StoreNote[];
+  /** `silica.noteDays`: how long a note's attestation lasts from its last save. */
+  noteDays?: () => number;
   /**
    * A path as the host names it (`toHostPath`), for a store outside `<data dir>/silica`, which the
    * deployment file then names in full: a Silica (or Pi) on the host reads it, and in Docker the
@@ -146,8 +154,15 @@ export class KnowledgeGenerator {
       updatedAt: manifest?.updatedAt ?? null,
       behind: manifest ? this.behind(manifest) : 0,
       outdated: manifest ? outdated(manifest) : false,
+      notes: Object.keys(manifest?.notes ?? {}).length,
+      notesBehind: manifest ? notesBehind(manifest, this.notesInput()) : 0,
       running: this.progress,
     };
+  }
+
+  /** What the notes are rendered from now. */
+  private notesInput(): NotesInput {
+    return { notes: this.deps.notes?.() ?? [], baseUrl: this.deps.baseUrl(), noteDays: this.deps.noteDays?.() ?? 365 };
   }
 
   /** Sessions the store does not match: in scope and new or changed, or in the store and gone or excluded. */
@@ -232,7 +247,10 @@ export class KnowledgeGenerator {
   prepare(scope: Pick<KnowledgeScope, 'sessions' | 'from' | 'to'>): Promise<PrepareResult> {
     return this.forQuery((dir, manifest) =>
       prepareStore(
-        { dir, manifest, sessions: listSessions(this.deps.db), settings: manifest.settings, eventsFor: this.deps.eventsFor, baseUrl: this.deps.baseUrl(), tick },
+        {
+          dir, manifest, sessions: listSessions(this.deps.db), settings: manifest.settings, eventsFor: this.deps.eventsFor,
+          baseUrl: this.deps.baseUrl(), notes: this.notesInput(), tick,
+        },
         scope,
       ),
     );
@@ -356,9 +374,12 @@ export class KnowledgeGenerator {
         sessions[id] = entry;
         for (const [rel, text] of rendered) put(rel, text);
       }
-      for (const [rel, text] of storeRoot(Object.values(sessions))) put(rel, text);
+      const notes = this.notesInput();
+      for (const [rel, text] of storeRoot(Object.values(sessions), notes)) put(rel, text);
       const at = this.now();
-      writeAtomic(join(temp, MANIFEST), manifestText({ v: 1, generatedAt: at, updatedAt: at, settings, baseUrl, format: RENDER_FORMAT, files, bytes, sessions }));
+      writeAtomic(join(temp, MANIFEST), manifestText({
+        v: 1, generatedAt: at, updatedAt: at, settings, baseUrl, format: RENDER_FORMAT, files, bytes, sessions, ...notesRecord(notes),
+      }));
       const old = swapInto(temp, dir, state);
       if (old) await rm(old, { recursive: true, force: true });
       result = { sessions: countKept(sessions), written: files, removed: 0, unchanged: 0 };
@@ -395,12 +416,16 @@ export class KnowledgeGenerator {
     // Sessions that are gone, switched off, or from another host with that switch off.
     for (const [id, old] of Object.entries(before.sessions)) if (!sessions[id]) drop(entryFiles(old));
 
-    const root = storeRoot(Object.values(sessions));
+    const notes = this.notesInput();
+    const root = storeRoot(Object.values(sessions), notes);
     for (const [rel, text] of root) put(rel, text);
     drop(ROOT_FOLDERS.map(({ folder }) => `${folder}/index.md`).filter((rel) => !root.has(rel)));
+    // Notes deleted since: the database is their source, so their files go.
+    drop(Object.keys(before.notes ?? {}).map(notePath).filter((rel) => !root.has(rel)));
 
     writeAtomic(join(dir, MANIFEST), manifestText({
       v: 1, generatedAt: before.generatedAt, updatedAt: this.now(), settings, baseUrl: this.deps.baseUrl(), format: RENDER_FORMAT, files, bytes, sessions,
+      ...notesRecord(notes),
     }));
     this.writeDeployment(dir);
     result.sessions = countKept(sessions);

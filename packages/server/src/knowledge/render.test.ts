@@ -3,6 +3,7 @@ import type { TimelineEvent } from '../events/types.js';
 import {
   deploymentConfig, folderNames, folderOf, pointer, projectOf, renderIndexes, renderSession, safeName, sessionTags, toolsText, turnTitle,
   type StoreSession,
+  renderNote, renderNotes, noteTags, type StoreNote,
 } from './render.js';
 import { storeTurns } from './source.js';
 
@@ -403,5 +404,57 @@ describe('the deployment file', () => {
     expect(text).toContain('server: { port: 8787, tokens: [{ label: layman, env: LAYMAN_SILICA_TOKEN }] }\n');
     // Its comment no longer offers the native command, which would start without the token.
     expect(text.split('\n')[0]).toBe("# Written by Layman. Silica's container beside Layman starts with it (docker-compose.silica.yml), the token in LAYMAN_SILICA_TOKEN");
+  });
+});
+
+describe('notes', () => {
+  const note = (over: Partial<StoreNote> = {}): StoreNote => ({
+    id: 'n-1', text: 'The machines on the network are the sessions under ~/infra/.', updatedAt: Date.UTC(2026, 11, 1, 9, 30, 15, 250), queryId: null, ...over,
+  });
+
+  it('renders a note as one attested fact, the person\'s word until its end, in whole seconds', () => {
+    expect(renderNote(note(), 'http://layman.example:8880', 365)).toBe(`---
+type: Note
+title: "The machines on the network are the sessions under ~/infra/."
+tags: ["note", "machines", "network", "sessions", "infra"]
+layman: { note: "n-1", query: null }
+sources:
+  - { id: said, resource: "http://layman.example:8880/", title: "Written in Layman's Settings" }
+x-silica:
+  v: 1
+  sources:
+    said: { kind: attested }
+  facts:
+    - { id: note, at: { body: true }, source: said, mode: attested, attest: { by: "human:layman-user", at: "2026-12-01T09:30:15Z", expires: "2027-12-01T09:30:15Z" } }
+---
+
+The machines on the network are the sessions under ~/infra/.
+`);
+  });
+
+  it('names the conversation it was said in as its source', () => {
+    const text = renderNote(note({ queryId: 'q-42', text: 'Beta was retired in March.\nIt ran the old build.' }), 'http://layman.example:8880', 30);
+    expect(text).toContain('title: "Beta was retired in March."\n');
+    expect(text).toContain('layman: { note: "n-1", query: "q-42" }\n');
+    expect(text).toContain('sources:\n  - { id: said, resource: "http://layman.example:8880/k/q-42", title: "Said in this conversation" }\n');
+    expect(text).toContain('expires: "2026-12-31T09:30:15Z"');
+    expect(text.endsWith('\n\nBeta was retired in March.\nIt ran the old build.\n')).toBe(true);
+  });
+
+  it('tags a note with its title\'s words but common ones, in Silica\'s tag form, at most 8 with `note`', () => {
+    expect(noteTags('The build for alpha and beta runs at night')).toEqual(['note', 'build', 'alpha', 'beta', 'runs', 'night']);
+    expect(noteTags('Alpha, ALPHA: alpha!')).toEqual(['note', 'alpha']);
+    expect(noteTags('one two three four five six seven eight nine ten eleven')).toEqual(['note', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight']);
+    // Silica's form: letters and digits first; a word it would refuse (an accent) is left out, not sent.
+    expect(noteTags('café v1.2 _x ~/infra/alpha')).toEqual(['note', 'v1', 'infra', 'alpha']);
+  });
+
+  it('lists the notes in their folder\'s index and adds the folder to the root only when there are some', () => {
+    const files = renderNotes([note(), note({ id: 'n-2', text: 'Beta [old] was retired.' })], 'http://x', 365);
+    expect([...files.keys()]).toEqual(['notes/n-1.md', 'notes/n-2.md', 'notes/index.md']);
+    expect(files.get('notes/index.md')).toBe('# Concepts\n\n* [The machines on the network are the sessions under ~/infra/.](n-1.md)\n* [Beta \\[old\\] was retired.](n-2.md)\n');
+    expect(renderNotes([], 'http://x', 365).size).toBe(0);
+    expect(renderIndexes([], true).get('index.md')).toContain('* [Notes](notes/) - What the person taught Layman: their word, not a record\n');
+    expect(renderIndexes([]).get('index.md')).not.toContain('Notes');
   });
 });

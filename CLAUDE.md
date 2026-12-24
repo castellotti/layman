@@ -616,7 +616,7 @@ packages/server/src/knowledge/prompts.ts      pure: the plan and answer prompts,
 packages/server/src/knowledge/pipeline.ts     runQuery: prepare, plan, lookup, repair, answer, each step reported as it runs
 packages/server/src/knowledge/pipeline.silica.test.ts   the pipeline against the real service (a stale concept found and corrected)
 packages/server/src/knowledge/queries.ts      kept questions: the knowledge_queries table (migration 8), at most 500, local only
-packages/server/src/knowledge/notes.ts        notes: the knowledge_notes table (migration 10), at most 500, local only, noteExpires
+packages/server/src/knowledge/notes.ts        notes: the knowledge_notes table (migration 10), at most 500, local only, noteExpires; rendered by render.ts
 packages/server/src/knowledge/activity.ts     Activity: the kept questions and the sessions' Silica calls (extensionOf), merged newest first
 packages/server/src/events/extension.ts       extensionOf: which extension a tool call is (Silica), byte-identical in packages/web/src/lib/
 packages/web/src/lib/knowledge-types.ts        the scope, facts, steps and kept question (mirror of the server's)
@@ -814,6 +814,17 @@ Rules that must not be relaxed casually:
   function `registerKnowledgeRoutes` returns), since `expiresAt` is computed when sent. The length limit is
   the kept text's, after `filterText`. A deleted or trimmed question's notes keep their text and lose the link
   (`unlinkGone`, after every path that deletes questions), never point at a missing `/k/<id>`.
+  **In the store** (`renderNote` / `renderNotes`, pure, in `render.ts`): `notes/<safeName(id)>.md`, type `Note`, one
+  fact `note` at `{ body: true }` in **attested** mode with an `{ kind: attested }` recipe (Silica serves an attested
+  fact with no source as unverified) and an OKF `sources` entry for it (Silica warns of a recipe without one: the
+  conversation's `/k/<id>`, or the base URL for a Settings note); `by` is the fixed `human:layman-user`, `at` and
+  `expires` whole-second ISO. The store's policy needs no change (`allowAttestedSubmissions` is for submissions).
+  Notes are rendered whole with the root (`storeRoot(entries, notes)`), so Generate and Update always write them,
+  Update removes deleted ones by the manifest's `notes` (id → `updatedAt`, with `noteDays`), and the
+  question's prepare step syncs them whatever the scope (a note file is always rewritten there, unlike a session
+  concept). A store without notes is byte for byte what it was before them, so `RENDER_FORMAT` did not move.
+  Notes behind (`notesBehind`: added, changed, deleted, or all on a `noteDays` or base URL change) are counted
+  apart from sessions in the status, since the next question writes them.
 - **Kept questions are local** (`knowledge_queries`, migration 8): no sync trigger and no
   `SYNC_ENTITIES` entry, like the network rollups, because a row says what one person asked. The
   question is passed through the PII string filter (`filterText`, honouring `piiFilter`) before it is

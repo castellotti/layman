@@ -7,6 +7,7 @@ import { applyMigrations, type Database } from '../db/database.js';
 import { BookmarkStore } from '../db/bookmarks.js';
 import { KnowledgeGenerator } from './generator.js';
 import type { StoreSettings } from './source.js';
+import type { StoreNote } from './render.js';
 import { MANIFEST } from './store-files.js';
 
 export const LOCAL = 'host-local';
@@ -54,7 +55,11 @@ export function makeGenerator(db: Database, settings: Partial<StoreSettings> = {
   const store = new BookmarkStore(db);
   const current: StoreSettings = { harnesses: {}, includeRemoteHosts: false, ...settings };
   /** What the generator reads per call, so a test can change the folder or the address base. */
-  const where = { storeDir: join(root, 'silica', 'store'), baseUrl: 'http://layman.example:8880', hostPath: (p: string) => p, tokenEnv: undefined as string | undefined };
+  const where = {
+    storeDir: join(root, 'silica', 'store'), baseUrl: 'http://layman.example:8880', hostPath: (p: string) => p, tokenEnv: undefined as string | undefined,
+    /** The notes the generator renders, and their `noteDays`. */
+    notes: [] as StoreNote[], noteDays: 365,
+  };
   const generator = new KnowledgeGenerator({
     db,
     eventsFor: (id) => store.getEventsForSession(id),
@@ -64,6 +69,8 @@ export function makeGenerator(db: Database, settings: Partial<StoreSettings> = {
     baseUrl: () => where.baseUrl,
     hostPath: (p) => where.hostPath(p),
     tokenEnv: () => where.tokenEnv,
+    notes: () => where.notes,
+    noteDays: () => where.noteDays,
     now: () => T0 + 86_400_000,
   });
   return { root, dir: where.storeDir, generator, settings: current, where };

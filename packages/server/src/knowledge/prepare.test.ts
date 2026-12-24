@@ -204,3 +204,45 @@ describe('prepare', () => {
     expect([a.refreshed, b.refreshed]).toEqual([1, 0]);
   });
 });
+
+describe('prepare: notes', () => {
+  const note = { id: 'n-beta', text: 'Beta was retired in March.', updatedAt: T0, queryId: null };
+
+  it('writes a note saved since, whatever the scope, and removes one deleted since', async () => {
+    const g = makeGenerator(garden());
+    await g.generator.generate();
+    g.where.notes = [note];
+    // A scope that holds no session still brings the notes up to date.
+    const r = await g.generator.prepare({ sessions: ['no-such-session'], from: null, to: null });
+    expect(r.refreshed).toBe(0);
+    const tree = storeTree(g.dir);
+    expect(tree['notes/n-beta.md']).toContain('Beta was retired in March.');
+    expect(tree['index.md']).toContain('* [Notes](notes/)');
+    expect(readManifest(g.dir)).toMatchObject({ notes: { 'n-beta': T0 }, noteDays: 365 });
+    expect(g.generator.status().notesBehind).toBe(0);
+
+    g.where.notes = [{ ...note, text: 'Beta was retired in April.', updatedAt: T0 + 1 }];
+    await g.generator.prepare(ALL);
+    expect(storeTree(g.dir)['notes/n-beta.md']).toContain('April');
+
+    const { files, bytes } = readManifest(g.dir)!;
+    g.where.notes = [];
+    await g.generator.prepare(ALL);
+    const after = storeTree(g.dir);
+    expect(Object.keys(after).filter((p) => p.startsWith('notes/'))).toEqual([]);
+    expect(after['index.md']).not.toContain('Notes');
+    const m = readManifest(g.dir)!;
+    expect(m).not.toHaveProperty('notes');
+    expect(m.files).toBe(files - 2);
+    expect(m.bytes).toBeLessThan(bytes);
+  });
+
+  it('writes nothing when the notes are as the store holds them', async () => {
+    const g = makeGenerator(garden());
+    g.where.notes = [note];
+    await g.generator.generate();
+    const manifest = readFileSync(join(g.dir, '.layman/manifest.json'), 'utf8');
+    await g.generator.prepare(ALL);
+    expect(readFileSync(join(g.dir, '.layman/manifest.json'), 'utf8')).toBe(manifest);
+  });
+});

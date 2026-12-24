@@ -150,7 +150,40 @@ one that both the container and a Silica on the host can see.
     interim/<sid>/<pid>.md  type: Turn messages  the agent's other messages in that turn
     tools/<sid>/<pid>.md    type: Turn tools     the tools the turn called, names only
     snapshots/<sid>.json    the source every fact of the session is checked against
+    notes/<id>.md           type: Note           a note you taught the tab (only when you have notes)
 ```
+
+### A note in the store
+
+Each note (see "Notes") is one concept, `notes/<id>.md`:
+
+```yaml
+---
+type: Note
+title: "The machines on the network are the sessions under ~/infra/."
+tags: ["note", "machines", "network", "sessions", "infra"]
+layman: { note: "<note id>", query: "<question id>" }
+sources:
+  - { id: said, resource: "http://localhost:8880/k/<question id>", title: "Said in this conversation" }
+x-silica:
+  v: 1
+  sources:
+    said: { kind: attested }
+  facts:
+    - { id: note, at: { body: true }, source: said, mode: attested, attest: { by: "human:layman-user", at: "2026-12-01T09:30:15Z", expires: "2027-12-01T09:30:15Z" } }
+---
+
+The machines on the network are the sessions under ~/infra/.
+```
+
+- The title is the note's first line, cut at 80 characters. The tags are `note` and the title's words
+  that are not common words, at most 8 in all, in Silica's tag form.
+- Its one fact is **attested**: Silica reports it as a person's word until `expires` (`at` plus
+  `silica.noteDays`) and as unverified once it has lapsed, and never checks it against a source. That
+  needs a source of kind `attested`; the store's policy allows no other source, and needs no change for it.
+- The source's resource is where it was said: the conversation (`/k/<id>`), or Layman's address for a note
+  written in Settings. It is provenance; Silica never fetches it.
+- `by` is always `human:layman-user`, never a name or an address.
 
 ### Names in the store
 
@@ -260,13 +293,20 @@ again to the same bytes, and nothing is ever read from it back into Layman's rec
 
   With nothing changed it writes nothing.
 - **Remove** deletes the store folder, and only one that holds `.layman/manifest.json`. Your records and
-  Silica's state are untouched.
+  Silica's state are untouched, and so are your notes: they are in the database, and the next Generate
+  writes them again.
+
+Generate and Update write every note; Update also removes the files of notes deleted since. A question
+does too, before it searches (see "How a question is answered"), so a note saved a moment ago is used at
+once. Saving a note never writes the store itself.
 
 The settings never let these touch Silica's own files. A store folder that is Layman's `silica` folder,
 holds it, or lies inside Silica's `state/` is refused.
 
 Only one operation runs at a time. Settings shows its progress ("412 of 1,259 sessions"), then a state line
-such as "906 sessions · 5,902 turns · 88 MB · generated 12 Dec 14:02 · 3 sessions behind".
+such as "906 sessions · 5,902 turns · 2 notes · 88 MB · generated 12 Dec 14:02 · 3 sessions behind". Notes
+added, changed or deleted since the store was written are named apart ("1 note to write at the next
+question"), as are all of them when `silica.noteDays` or the public URL changed.
 
 A session is **behind** when its records no longer match what the store was made from. That happens when:
 
@@ -291,7 +331,9 @@ the turns' interim messages and tool names as well as the turns. It goes through
    Settings catches them up). The settings used are those the store was made with: a change of
    harnesses or hosts takes effect at the next Update. **An existing concept file is never rewritten here.** Finding that one no
    longer matches its source is Silica's work, and the point of asking it. Settings counts a session
-   refreshed this way as behind until the next Update, which makes every file canonical again. With no
+   refreshed this way as behind until the next Update, which makes every file canonical again. The
+   notes are brought up to date too, whatever the scope: a changed note's file is written again and a
+   deleted note's removed (notes are always Layman's own text, so this is no correction to hide). With no
    store the question is refused: generate the store first.
 2. **Plan** (the model, only when one is set and `silica.expandQueries` is on). Before it, Layman asks
    Silica for its tools (`tools/list`, milliseconds): a service that is down, or too old to take `within`,

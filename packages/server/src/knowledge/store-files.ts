@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { randomBytes } from 'crypto';
-import { RENDER_FORMAT, STORE_CONFIG, renderIndexes, type RenderedEntry } from './render.js';
+import { RENDER_FORMAT, STORE_CONFIG, renderIndexes, renderNotes, type RenderedEntry, type StoreNote } from './render.js';
 import type { StoreSettings } from './source.js';
 
 /** Layman's bookkeeping: a dot-folder Silica never reads. Its presence is what makes a folder a Layman store. */
@@ -40,6 +40,10 @@ export interface Manifest {
   files: number;
   bytes: number;
   sessions: Record<string, ManifestSession>;
+  /** Each note in the store → its `updatedAt` when written; absent is none. */
+  notes?: Record<string, number>;
+  /** `silica.noteDays` the notes were written with (their `expires`); absent is none written. */
+  noteDays?: number;
 }
 
 export class StoreError extends Error {}
@@ -144,11 +148,41 @@ export function entryFiles(e: RenderedEntry): string[] {
   return files;
 }
 
-/** The root index, the folder indexes and Silica's store policy, from the manifest's entries. */
-export function storeRoot(entries: RenderedEntry[]): Map<string, string> {
-  const files = renderIndexes(entries);
+/** What the store's notes are rendered from: the notes, the address base and `silica.noteDays`. */
+export interface NotesInput {
+  notes: StoreNote[];
+  baseUrl: string;
+  noteDays: number;
+}
+
+/**
+ * The root index, the folder indexes and Silica's store policy, from the manifest's entries, and
+ * every note's concept with the notes folder's index. Notes are few and small, and always canonical
+ * (nothing else writes them), so they are rendered whole whenever the root is.
+ */
+export function storeRoot(entries: RenderedEntry[], notes: NotesInput): Map<string, string> {
+  const files = renderIndexes(entries, notes.notes.length > 0);
+  for (const [rel, text] of renderNotes(notes.notes, notes.baseUrl, notes.noteDays)) files.set(rel, text);
   files.set('.silica/config.yaml', STORE_CONFIG);
   return files;
+}
+
+/** The manifest's record of the notes written: each note's `updatedAt`, and the `noteDays` (absent without notes). */
+export function notesRecord(input: NotesInput): Pick<Manifest, 'notes' | 'noteDays'> {
+  if (input.notes.length === 0) return {};
+  return { notes: Object.fromEntries(input.notes.map((n) => [n.id, n.updatedAt])), noteDays: input.noteDays };
+}
+
+/**
+ * Notes the store does not match: added, changed (a new `updatedAt`) or deleted since it was written,
+ * or all of them when `noteDays` or the address base changed (both are in every note's file).
+ */
+export function notesBehind(m: Manifest, input: NotesInput): number {
+  const kept = m.notes ?? {};
+  const moved = input.notes.length > 0 && (m.noteDays !== input.noteDays || m.baseUrl !== input.baseUrl);
+  const ids = new Set(input.notes.map((n) => n.id));
+  const changed = input.notes.filter((n) => moved || kept[n.id] !== n.updatedAt).length;
+  return changed + Object.keys(kept).filter((id) => !ids.has(id)).length;
 }
 
 /** The store was written by another `renderSession` than this one's: Update rewrites every session. */

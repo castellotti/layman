@@ -34,6 +34,10 @@ export interface StoreStatus {
   behind: number;
   /** Written by an older Layman (the server's `RENDER_FORMAT`): every session is behind until Update. */
   outdated: boolean;
+  /** Notes in the store. */
+  notes: number;
+  /** Notes the store does not match yet: the next question or Update writes them. */
+  notesBehind: number;
   running: StoreProgress | null;
 }
 
@@ -170,8 +174,9 @@ export function factLabel(fact: Pick<KnowledgeFact, 'kind' | 'key' | 'title' | '
 }
 
 /**
- * The store's one state line: "906 sessions · 5,902 turns · 88 MB · generated 12 Dec 14:02 ·
- * 3 sessions behind", or what to do when there is none.
+ * The store's one state line: "906 sessions · 5,902 turns · 2 notes · 88 MB · generated 12 Dec 14:02 ·
+ * 3 sessions behind", or what to do when there is none. Notes behind are named apart: the next
+ * question writes them, so they are no reason on their own to run Update.
  */
 export function storeLine(s: StoreStatus, zone?: string): string {
   if (s.foreign) return 'This folder holds something else. Choose an empty folder, or one that holds a Layman store.';
@@ -182,10 +187,12 @@ export function storeLine(s: StoreStatus, zone?: string): string {
   return [
     count(s.sessions, 'session'),
     count(s.turns, 'turn'),
+    s.notes > 0 ? count(s.notes, 'note') : '',
     formatBytes(s.bytes),
     when,
     s.outdated ? 'written by an earlier Layman: Update rewrites it'
-      : s.behind > 0 ? `${count(s.behind, 'session')} behind` : 'in step with the records',
+      : s.behind > 0 ? `${count(s.behind, 'session')} behind` : s.notesBehind > 0 ? '' : 'in step with the records',
+    s.notesBehind > 0 ? `${count(s.notesBehind, 'note')} to write at the next question` : '',
   ].filter(Boolean).join(' · ');
 }
 
