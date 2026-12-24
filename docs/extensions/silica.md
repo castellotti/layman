@@ -337,8 +337,9 @@ the turns' interim messages and tool names as well as the turns. It goes through
    store the question is refused: generate the store first.
 2. **Plan** (the model, only when one is set and `silica.expandQueries` is on). Before it, Layman asks
    Silica for its tools (`tools/list`, milliseconds): a service that is down, or too old to take `within`,
-   fails the question here, before the model is asked anything. Then it looks up **your notes** with the
-   question (at most 3, from `notes/` only, whatever the scope: a note is your standing word), so a note that
+   fails the question here, before the model is asked anything. Then, with or without a model, it looks
+   up **your notes** with the question (at most 3, from `notes/` only, whatever sessions the scope names:
+   a note is your standing word; a scope with no turns searches nothing, notes included), so a note that
    says what a name means can shape the searches. The model then turns the question into up
    to three keyword searches, given the notes found; the question itself is always the first. It may use 1,000 tokens, because a
    model that reasons before it answers spends most of a smaller allowance thinking and returns nothing. A
@@ -443,9 +444,12 @@ written into a session's concept would be overwritten by Update. So a note is a 
 conversation it came from), and the store holds a rendering of it, which Silica reports as a person's word
 with an end date, never as checked against a source.
 
-Every question is given the notes that match it (at most 3), whatever its scope, and the Checks pane lists
+Every question is given the notes that match it (at most 3), whatever sessions it asks about (a scope with
+no turns searches nothing), and the Checks pane lists
 them first as **Your note** (✎, with its end date and a link to the conversation it was said in), or **Note
-expired** (⌛) once its time has passed: renew it in Settings to have it taken as your word again. The lookup
+expired** (⌛) once its time has passed: renew it in Settings to have it taken as your word again. A follow-up
+does not carry the notes its parent cited (it looks them up again), and an answer asked again proposes no
+note: the proposal belongs to the exchange that first answered the question. The lookup
 step says how many notes it found ("2 notes of yours"); they are not counted among the facts.
 
 **Remember this?** When an answer proposes a note, a card under it shows the note, which you can edit, with

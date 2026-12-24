@@ -11,7 +11,7 @@ import { addNote, deleteNote, editNote, listNotes, renewNote } from '../../../ho
 import { dayOf } from '../../../lib/knowledge-format.js';
 import { buildPath } from '../../../lib/layman-url.js';
 import { useSessionStore } from '../../../stores/sessionStore.js';
-import { followHere, linkButton } from '../../knowledge/kui.js';
+import { followHere, isPlainClick, linkButton } from '../../knowledge/kui.js';
 import { NOTE_MAX } from '../../knowledge/RememberCard.js';
 import { CustomRow } from './primitives.js';
 import { rad, sp } from '../../../lib/density.js';
@@ -57,7 +57,7 @@ function NoteRow({ note, now }: { note: KnowledgeNote; now: number }) {
         <span>Saved {dayOf(note.updatedAt)}</span>
         <span style={{ color: expired ? 'var(--warn)' : undefined }}>{expired ? `Expired ${dayOf(note.expiresAt)}` : `Until ${dayOf(note.expiresAt)}`}</span>
         {path && (
-          <a href={path} onClick={(e) => { followHere(e, path); useSessionStore.getState().setSettingsOpen(false); }}
+          <a href={path} onClick={(e) => { if (!isPlainClick(e)) return; followHere(e, path); useSessionStore.getState().setSettingsOpen(false); }}
             style={{ color: 'var(--text-muted)' }}>
             The conversation
           </a>
@@ -100,7 +100,7 @@ export function NotesList() {
       <CustomRow>
         <span style={help}>
           Notes are kept in Layman&rsquo;s database and written into the store as your word; Update, Generate and Remove never lose them.
-          Every question is given the notes that match it, whatever its scope.
+          Every question is given the notes that match it, whatever sessions it asks about.
         </span>
       </CustomRow>
       <CustomRow>

@@ -144,7 +144,7 @@ export interface ActivityQuestion {
   question: string;
   status: KnowledgeQuery['status'];
   error: string | null;
-  facts: Array<{ verdict: Pick<KnowledgeVerdict, 'level' | 'problem'>; repaired: boolean }>;
+  facts: Array<{ kind?: KnowledgeFactKind; verdict: Pick<KnowledgeVerdict, 'level' | 'problem'>; repaired: boolean }>;
 }
 
 /** …or a Silica call recorded in a session (actor that session), as `extensionOf` read it. */

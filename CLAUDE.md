@@ -828,8 +828,8 @@ Rules that must not be relaxed casually:
   the base URL and an unlinked conversation all change a note's file without a save, and the prepare step does
   not move `manifest.baseUrl` (sessions leave that to Update), so comparing it left notes behind for good.
   **In a question** (`pipeline.ts`): one `silica_lookup` with `within: ['notes/']` (`NOTES_WITHIN`, at most
-  `NOTE_FACTS`, 3) with the question, **before the plan and never confined to the scope** (a note is the person's
-  standing word), and only when the manifest holds notes; a failure leaves the question without them and the
+  `NOTE_FACTS`, 3) with the question, **before the plan and never confined to the scope's sessions** (a note is the
+  person's standing word), and only when the manifest holds notes and the scope has turns (no turns, no lookup); a failure leaves the question without them and the
   lookup step says so. The notes go to the plan (`planMessage`'s third argument, to choose search words) and to the
   answer **first**, numbered and citable, marked `NOTE (the person's own word, not checked against a record)`,
   never `NOT VERIFIED`. They are not counted in `silica.facts` nor among the lookup step's facts or verified. A
@@ -842,7 +842,10 @@ Rules that must not be relaxed casually:
   as `proposedNote` in the trace, **never saved by Layman**: only the person's click (Remember, which posts the
   note with the exchange's id, or Dismiss, `PUT /queries/:id/note`) settles it, as `noteState`, once. A citation is
   read from the answer without the block. `isNewer` counts a settled note as progress, or a read from before the
-  click brings the card back.
+  click brings the card back. A re-answer drops its proposal (the source's card settles it; another would save it
+  twice), and a follow-up never carries a note fact (it is looked up again, and counted in `MAX_CARRIED` it took a
+  turn's place). Note expired is only Silica's `expired` (or no problem); another problem says itself, since
+  renewing would not mend it. Activity keeps each fact's `kind` so its counts read a note as Checks does.
 - **Kept questions are local** (`knowledge_queries`, migration 8): no sync trigger and no
   `SYNC_ENTITIES` entry, like the network rollups, because a row says what one person asked. The
   question is passed through the PII string filter (`filterText`, honouring `piiFilter`) before it is

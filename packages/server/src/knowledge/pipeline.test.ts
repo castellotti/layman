@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import type { Completion } from '../analysis/engine.js';
-import { MAX_CARRIED, NOTE_FACTS, SESSION_FACTS, mergeFacts, runQuery, runReanswer, type PipelineDeps, type QueryOutcome } from './pipeline.js';
+import { MAX_CARRIED, NOTE_FACTS, carriable, SESSION_FACTS, mergeFacts, runQuery, runReanswer, type KnowledgeFact, type PipelineDeps, type QueryOutcome } from './pipeline.js';
 import { MAX_RECORDS_CHARS } from './prompts.js';
 import type { KnowledgeScope } from './scope.js';
 import { SilicaError, TOO_OLD } from './silica-client.js';
@@ -457,5 +457,17 @@ describe('notes', () => {
     expect(out.answer).toBe('Alpha runs the build [2].');
     expect(out.proposedNote).toBe('Beta was retired in March.');
     expect(out).not.toHaveProperty('noteState');
+    // Answered again, the same question proposes nothing: its card is the first exchange's.
+    const again = await runReanswer('Beta was retired in March; which machines are left?', out, d);
+    expect(again.answer).toBe('Alpha runs the build [2].');
+    expect(again.proposedNote).toBeNull();
+  });
+});
+
+describe('carriable', () => {
+  it('carries the cited facts but never a note, so the notes numbered first do not take the turns\' places', () => {
+    const f = (n: number, kind: KnowledgeFact['kind'], cited = true) => ({ n, kind, cited, key: `${kind}/${n}` }) as KnowledgeFact;
+    const facts = [f(1, 'note'), f(2, 'note'), f(3, 'turn', false), f(4, 'turn'), f(5, 'session'), f(6, 'turn'), f(7, 'turn'), f(8, 'turn')];
+    expect(carriable(facts).map((x) => x.n)).toEqual([4, 5, 6, 7]);
   });
 });

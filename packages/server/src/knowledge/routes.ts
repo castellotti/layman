@@ -12,7 +12,7 @@ import type { AnalysisConfigType } from '../config/schema.js';
 import { modelState } from '../analysis/engine.js';
 import { NoStoreError, StoreBusyError, type KnowledgeGenerator, type StoreOp, type StoreProgress, type StoreResult } from './generator.js';
 import { ACTIVITY_LIMIT, MAX_ACTIVITY_LIMIT, type ActivityReader } from './activity.js';
-import { MAX_CARRIED, emptyOutcome, runQuery, runReanswer, type AskOptions, type PipelineDeps, type QueryOutcome } from './pipeline.js';
+import { carriable, emptyOutcome, runQuery, runReanswer, type AskOptions, type PipelineDeps, type QueryOutcome } from './pipeline.js';
 import { MAX_EXCHANGES, type KnowledgeQuery, type QueryBase, type QueryStore } from './queries.js';
 import { MAX_NOTES, MAX_NOTE_CHARS, noteExpires, type KnowledgeNote, type KnowledgeNoteView, type NoteStore } from './notes.js';
 import { MAX_HISTORY } from './prompts.js';
@@ -374,7 +374,7 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
       threadId: parent?.threadId ?? id, parentId: parent?.id ?? null, reanswerOf: null, modelChoice: model,
     };
     const options: AskOptions = parent
-      ? { history: historyOf(parent.id), carried: parent.facts.filter((f) => f.cited).slice(0, MAX_CARRIED), model }
+      ? { history: historyOf(parent.id), carried: carriable(parent.facts), model }
       : { model };
     return launch(reply, base, (onChange) => runQuery(question, scope, deps.pipeline(), onChange, options));
   });

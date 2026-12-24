@@ -28,7 +28,8 @@ export interface ActivityQuestion {
   status: KnowledgeQuery['status'];
   error: string | null;
   /** Each fact's verdict, for the counts (the web's `verdictState` names them). */
-  facts: Array<{ verdict: Pick<KnowledgeFact['verdict'], 'level' | 'problem'>; repaired: boolean }>;
+  /** Each fact's state as Checks reads it (`kind` tells a note from a record). */
+  facts: Array<{ kind?: KnowledgeFact['kind']; verdict: Pick<KnowledgeFact['verdict'], 'level' | 'problem'>; repaired: boolean }>;
 }
 
 /** A Silica call inside a recorded session (mirrored in the web's knowledge-types.ts). */
@@ -115,7 +116,7 @@ export class ActivityReader {
       const trace = JSON.parse(r.trace_json ?? '{}') as { facts?: KnowledgeFact[] };
       out.push({
         kind: 'question', id: r.id, at: r.asked_at, question: r.question, status: r.status, error: r.error,
-        facts: (trace.facts ?? []).map((f) => ({ verdict: { level: f.verdict.level, ...(f.verdict.problem ? { problem: f.verdict.problem } : {}) }, repaired: f.repaired })),
+        facts: (trace.facts ?? []).map((f) => ({ kind: f.kind, verdict: { level: f.verdict.level, ...(f.verdict.problem ? { problem: f.verdict.problem } : {}) }, repaired: f.repaired })),
       });
       if (out.length >= limit) break;
     }

@@ -137,6 +137,13 @@ export interface PipelineDeps {
   now?: () => number;
 }
 
+/**
+ * The parent's facts a follow-up carries: those its answer cited, but never a note (the follow-up
+ * looks the notes up again, and one counted here took a turn's place in `MAX_CARRIED`).
+ */
+export const carriable = (facts: readonly KnowledgeFact[]): KnowledgeFact[] =>
+  facts.filter((f) => f.cited && f.kind !== 'note').slice(0, MAX_CARRIED);
+
 /** What a question is asked with besides its scope. */
 export interface AskOptions {
   /** The conversation so far, oldest first (a follow-up's); empty for a first question. */
@@ -537,6 +544,9 @@ export async function runReanswer(
   if (!model) return fail(new Error('No model is set (Settings → Models).'));
   if (out.facts.length === 0) return fail(new Error('The earlier answer has no facts to answer from.'));
   await answerStep(question, options, model, deps.settings().maxAnswerTokens, t);
+  // The question is the source's, so its proposal is the source's to settle: proposing it again here
+  // would bring back a card already remembered or dismissed, and Remember would save it twice.
+  out.proposedNote = null;
   out.status = out.answer === null ? 'failed' : 'done';
   if (out.answer === null) out.error = out.steps.at(-1)?.detail || 'The model did not answer.';
   changed();

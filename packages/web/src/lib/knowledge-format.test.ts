@@ -95,6 +95,8 @@ describe('the legend', () => {
     expect(verdictState({ verdict: v('attested'), repaired: false })).toBe('note');
     expect(verdictState({ kind: 'note', verdict: v('unverified', 'expired'), repaired: false })).toBe('noteExpired');
     expect(verdictState({ kind: 'turn', verdict: v('unverified', 'expired'), repaired: false })).toBe('unverified');
+    // A note's other problems are said as such: renewing would not mend them.
+    expect(verdictState({ kind: 'note', verdict: v('unverified', 'no-source'), repaired: false })).toBe('unverified');
     expect(verdictState({ verdict: v('something-new'), repaired: false })).toBe('unverified');
   });
   it('says what each means, the problem in words, and an unknown level as Silica said it', () => {

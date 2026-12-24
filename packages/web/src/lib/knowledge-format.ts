@@ -265,12 +265,14 @@ const PROBLEM_WORDS: Record<string, string> = {
 
 /**
  * A fact's state: a key of the legend. A correction Layman wrote makes a re-derived fact Updated.
- * Silica's `attested` is a note (the person's word); a note it no longer attests is expired.
+ * Silica's `attested` is a note (the person's word); a note whose attestation lapsed (`expired`) is
+ * expired. Any other problem with a note (no source, a store problem) is said as Silica said it, since
+ * renewing would not help.
  */
 export function verdictState(fact: { kind?: KnowledgeFact['kind']; verdict: Pick<KnowledgeFact['verdict'], 'level' | 'problem'>; repaired: boolean }): KnowledgeStateKey {
   const { level, problem } = fact.verdict;
   if (level === 'attested') return 'note';
-  if (fact.kind === 'note') return 'noteExpired';
+  if (fact.kind === 'note' && (problem === 'expired' || !problem)) return 'noteExpired';
   if (level === 're-derived') return fact.repaired ? 'updated' : 'verified';
   if (level === 'unchanged') return 'unchanged';
   if (level === 'terms-present') return 'terms';
