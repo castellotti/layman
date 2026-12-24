@@ -395,7 +395,7 @@ describe('notes in the store', () => {
     expect(tree(a.dir)).toEqual(tree(b.dir));
     expect(notesIn(a.dir)).toEqual(['notes/index.md', 'notes/n-alpha.md', 'notes/n-beta.md']);
     expect(tree(a.dir)['index.md']).toContain('* [Notes](notes/)');
-    expect(readManifest(a.dir)).toMatchObject({ notes: { 'n-beta': T0, 'n-alpha': T0 }, noteDays: 365 });
+    expect(Object.keys(readManifest(a.dir)!.notes!).sort()).toEqual(['n-alpha', 'n-beta']);
     expect(a.generator.status()).toMatchObject({ notes: 2, notesBehind: 0 });
   });
 
@@ -427,6 +427,19 @@ describe('notes in the store', () => {
     expect(notesIn(g.dir)).toEqual([]);
     expect(tree(g.dir)['index.md']).not.toContain('Notes');
     expect(readManifest(g.dir)).not.toHaveProperty('notes');
+  });
+
+  it('counts a note whose file would change without a save as behind: a new address base, its conversation deleted', async () => {
+    const g = makeGenerator(garden());
+    g.where.notes = [beta];
+    await g.generator.generate();
+    g.where.baseUrl = 'http://layman.example:9999';
+    expect(g.generator.status().notesBehind).toBe(1);
+    await g.generator.update();
+    expect(g.generator.status().notesBehind).toBe(0);
+    // Deleting its question unlinks the note without moving its save time.
+    g.where.notes = [{ ...beta, queryId: null }];
+    expect(g.generator.status().notesBehind).toBe(1);
   });
 
   it('Remove then Generate writes the notes again: the database holds them', async () => {

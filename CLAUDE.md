@@ -820,11 +820,13 @@ Rules that must not be relaxed casually:
   conversation's `/k/<id>`, or the base URL for a Settings note); `by` is the fixed `human:layman-user`, `at` and
   `expires` whole-second ISO. The store's policy needs no change (`allowAttestedSubmissions` is for submissions).
   Notes are rendered whole with the root (`storeRoot(entries, notes)`), so Generate and Update always write them,
-  Update removes deleted ones by the manifest's `notes` (id → `updatedAt`, with `noteDays`), and the
+  Update removes deleted ones by the manifest's `notes` (id → a hash of the file written), and the
   question's prepare step syncs them whatever the scope (a note file is always rewritten there, unlike a session
   concept). A store without notes is byte for byte what it was before them, so `RENDER_FORMAT` did not move.
-  Notes behind (`notesBehind`: added, changed, deleted, or all on a `noteDays` or base URL change) are counted
-  apart from sessions in the status, since the next question writes them.
+  Notes behind (`notesBehind`: added, deleted, or whose file would now differ) are counted apart from sessions
+  in the status, since the next question writes them. Compare the rendered file, never the save time: `noteDays`,
+  the base URL and an unlinked conversation all change a note's file without a save, and the prepare step does
+  not move `manifest.baseUrl` (sessions leave that to Update), so comparing it left notes behind for good.
 - **Kept questions are local** (`knowledge_queries`, migration 8): no sync trigger and no
   `SYNC_ENTITIES` entry, like the network rollups, because a row says what one person asked. The
   question is passed through the PII string filter (`filterText`, honouring `piiFilter`) before it is

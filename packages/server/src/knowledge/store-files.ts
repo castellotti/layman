@@ -5,8 +5,8 @@
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
-import { randomBytes } from 'crypto';
-import { RENDER_FORMAT, STORE_CONFIG, renderIndexes, renderNotes, type RenderedEntry, type StoreNote } from './render.js';
+import { createHash, randomBytes } from 'crypto';
+import { RENDER_FORMAT, STORE_CONFIG, renderIndexes, renderNote, renderNotes, type RenderedEntry, type StoreNote } from './render.js';
 import type { StoreSettings } from './source.js';
 
 /** Layman's bookkeeping: a dot-folder Silica never reads. Its presence is what makes a folder a Layman store. */
@@ -40,10 +40,12 @@ export interface Manifest {
   files: number;
   bytes: number;
   sessions: Record<string, ManifestSession>;
-  /** Each note in the store → its `updatedAt` when written; absent is none. */
-  notes?: Record<string, number>;
-  /** `silica.noteDays` the notes were written with (their `expires`); absent is none written. */
-  noteDays?: number;
+  /**
+   * Each note in the store → a hash of the file written for it; absent is none. The file, not the note's
+   * save time, because more than its text moves it: `noteDays`, the address base, and its conversation
+   * being deleted (the link is dropped without a save).
+   */
+  notes?: Record<string, string>;
 }
 
 export class StoreError extends Error {}
@@ -167,25 +169,23 @@ export function storeRoot(entries: RenderedEntry[], notes: NotesInput): Map<stri
   return files;
 }
 
-/** The manifest's record of the notes written: each note's `updatedAt`, and the `noteDays` (absent without notes). */
-export function notesRecord(input: NotesInput): Pick<Manifest, 'notes' | 'noteDays'> {
+/** A note file's hash, as the manifest records it. */
+const noteHash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
+
+/** The manifest's record of the notes written: each note's file hash (absent without notes). */
+export function notesRecord(input: NotesInput): Pick<Manifest, 'notes'> {
   if (input.notes.length === 0) return {};
-  return { notes: Object.fromEntries(input.notes.map((n) => [n.id, n.updatedAt])), noteDays: input.noteDays };
+  return { notes: Object.fromEntries(input.notes.map((n) => [n.id, noteHash(renderNote(n, input.baseUrl, input.noteDays))])) };
 }
 
-/**
- * Notes the store does not match: added, changed (a new `updatedAt`) or deleted since it was written,
- * or all of them when `noteDays` or the address base changed (both are in every note's file).
- */
+/** Notes the store does not match: added, deleted, or whose file would now differ from the one written. */
 export function notesBehind(m: Manifest, input: NotesInput): number {
   const kept = m.notes ?? {};
-  const moved = input.notes.length > 0 && (m.noteDays !== input.noteDays || m.baseUrl !== input.baseUrl);
-  const ids = new Set(input.notes.map((n) => n.id));
-  const changed = input.notes.filter((n) => moved || kept[n.id] !== n.updatedAt).length;
-  return changed + Object.keys(kept).filter((id) => !ids.has(id)).length;
+  const now = notesRecord(input).notes ?? {};
+  const changed = Object.entries(now).filter(([id, hash]) => kept[id] !== hash).length;
+  return changed + Object.keys(kept).filter((id) => !(id in now)).length;
 }
 
-/** The store was written by another `renderSession` than this one's: Update rewrites every session. */
 export const outdated = (m: Manifest): boolean => (m.format ?? 1) !== RENDER_FORMAT;
 
 export const manifestText = (m: Manifest): string => JSON.stringify(m, null, 1) + '\n';

@@ -153,7 +153,6 @@ export async function prepareStore(input: PrepareInput, scope: Pick<KnowledgeSco
       removeStoreFile(dir, rel);
     }
     delete manifest.notes;
-    delete manifest.noteDays;
     Object.assign(manifest, notesRecord(input.notes));
     manifest.files = files;
     manifest.bytes = bytes;

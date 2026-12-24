@@ -218,7 +218,7 @@ describe('prepare: notes', () => {
     const tree = storeTree(g.dir);
     expect(tree['notes/n-beta.md']).toContain('Beta was retired in March.');
     expect(tree['index.md']).toContain('* [Notes](notes/)');
-    expect(readManifest(g.dir)).toMatchObject({ notes: { 'n-beta': T0 }, noteDays: 365 });
+    expect(Object.keys(readManifest(g.dir)!.notes!)).toEqual(['n-beta']);
     expect(g.generator.status().notesBehind).toBe(0);
 
     g.where.notes = [{ ...note, text: 'Beta was retired in April.', updatedAt: T0 + 1 }];
@@ -235,6 +235,30 @@ describe('prepare: notes', () => {
     expect(m).not.toHaveProperty('notes');
     expect(m.files).toBe(files - 2);
     expect(m.bytes).toBeLessThan(bytes);
+  });
+
+  it('a new address base is brought up to date once, and the next question writes nothing', async () => {
+    const g = makeGenerator(garden());
+    g.where.notes = [{ ...note, queryId: 'q-1' }];
+    await g.generator.generate();
+    g.where.baseUrl = 'http://layman.example:9999';
+    await g.generator.prepare(ALL);
+    expect(storeTree(g.dir)['notes/n-beta.md']).toContain('http://layman.example:9999/k/q-1');
+    expect(g.generator.status().notesBehind).toBe(0);
+    const manifest = readFileSync(join(g.dir, '.layman/manifest.json'), 'utf8');
+    await g.generator.prepare(ALL);
+    expect(readFileSync(join(g.dir, '.layman/manifest.json'), 'utf8')).toBe(manifest);
+  });
+
+  it('a note unlinked from a deleted question is written again by the next question', async () => {
+    const g = makeGenerator(garden());
+    g.where.notes = [{ ...note, queryId: 'q-1' }];
+    await g.generator.generate();
+    g.where.notes = [note];
+    await g.generator.prepare(ALL);
+    const text = storeTree(g.dir)['notes/n-beta.md'];
+    expect(text).toContain('query: null');
+    expect(text).not.toContain('/k/q-1');
   });
 
   it('writes nothing when the notes are as the store holds them', async () => {
