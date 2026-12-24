@@ -17,6 +17,7 @@ import { instanceUrlOf, useSessionStore } from '../../stores/sessionStore.js';
 import { asButton, CopyButton, CopyLinkButton } from '../primitives/index.js';
 import { SpeakButton } from '../tts/SpeakButton.js';
 import { ChatExchange } from '../chat/ChatExchange.js';
+import { RememberCard } from './RememberCard.js';
 import { ModelPicker } from '../chat/ModelPicker.js';
 import { ReplyBar } from '../chat/ReplyBar.js';
 import { CommandLine, linkButton } from './kui.js';
@@ -186,6 +187,7 @@ function Exchange({ query, status, name, selected, selectable, showScope, onSele
         ? <span>· Re-answered with {query.model ?? (query.modelChoice || SETTINGS_MODEL)} from the same facts</span>
         : undefined}>
       {showScope && <div style={{ marginLeft: sp(16), fontSize: 11, color: 'var(--text-faint)' }}>{scopeWords(query.scope, name)}</div>}
+      {!running && query.proposedNote !== null && !query.noteState && <RememberCard key={query.proposedNote} query={query} />}
     </ChatExchange>
   );
 }

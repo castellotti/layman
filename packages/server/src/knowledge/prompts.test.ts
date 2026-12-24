@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   HISTORY_RULE, MAX_HISTORY, MAX_HISTORY_ANSWER, MAX_RECORDS_CHARS, MAX_RECORD_CHARS, answerMessage, citedNumbers, historyBlock, parsePlan,
-  planMessage, searchQueries, type Exchange, type RecordForModel,
+  planMessage, searchQueries, ANSWER_SYSTEM, NOTE_RULE, parseNote, type Exchange, type RecordForModel,
 } from './prompts.js';
 
 describe('parsePlan', () => {
@@ -97,5 +97,34 @@ describe('the conversation so far', () => {
     expect(at('Latest question')).toBeLessThan(at('Records:'));
     expect(HISTORY_RULE).toMatch(/never cite them/);
     expect(HISTORY_RULE).toMatch(/correction wins/);
+  });
+});
+
+describe('notes in the prompts', () => {
+  it('gives the plan the notes found, on one line each, before the question', () => {
+    expect(planMessage('Which machines are there?', [], ['The machines are\nthe sessions under ~/infra/.'])).toBe(
+      'Notes the person gave earlier; use them to choose the search words (a note that says what a name means turns into searches for what it names):\n' +
+      '- The machines are the sessions under ~/infra/.\n\nQuestion: Which machines are there?',
+    );
+    expect(planMessage('Which machines are there?')).toBe('Which machines are there?');
+  });
+
+  it('marks a note as the person\'s word in the answer\'s records, never as verified or not', () => {
+    const { text } = answerMessage('Which machines?', [
+      { n: 1, kind: 'note', harness: '', date: '', sessionName: '', verified: false, note: true, value: 'The machines are the sessions under ~/infra/.' },
+    ]);
+    expect(text).toContain("[1] (NOTE (the person's own word, not checked against a record))\n");
+    expect(text).not.toContain('NOT VERIFIED');
+    expect(ANSWER_SYSTEM).toContain(NOTE_RULE);
+  });
+
+  it('takes a proposed note off the answer, leniently', () => {
+    expect(parseNote('Alpha runs the build [1].')).toEqual({ answer: 'Alpha runs the build [1].', note: null });
+    expect(parseNote('Alpha runs it [1].\n\n<note>Beta was\nretired in March.</note>')).toEqual({ answer: 'Alpha runs it [1].', note: 'Beta was retired in March.' });
+    // Any case, the last of several, an unclosed one at the end, an empty one.
+    expect(parseNote('A.\n<NOTE>First.</NOTE>\nB.\n<note>Second.</note>')).toEqual({ answer: 'A.\n\nB.', note: 'Second.' });
+    expect(parseNote('A.\n\n<note>Cut off here')).toEqual({ answer: 'A.', note: 'Cut off here' });
+    expect(parseNote('A.\n<note>  </note>')).toEqual({ answer: 'A.', note: null });
+    expect(parseNote(`A.<note>${'x'.repeat(1200)}</note>`).note).toHaveLength(1000);
   });
 });

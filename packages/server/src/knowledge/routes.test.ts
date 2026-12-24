@@ -35,6 +35,8 @@ function setup(enabled = true) {
     probeUntil: null as Promise<void> | null,
     /** A model answers when set; what it was asked is kept. */
     model: false,
+    /** The answer the model gives, when set (else a fixed one citing [1]). */
+    answer: null as string | null,
     /** Whether Settings → Models names a model (`modelState`). */
     configured: true,
     prompts: [] as Array<{ user: string; model?: string }>,
@@ -92,7 +94,7 @@ function setup(enabled = true) {
         ? {
             complete: async (_system, user, options) => {
               state.prompts.push({ user, ...(options.model ? { model: options.model } : {}) });
-              return { text: user.startsWith('Earlier') || user.includes('Records:') ? 'It was fixed [1].' : '{}', tokens: { input: 10, output: 5 }, latencyMs: 3, model: options.model || 'qwen3' };
+              return { text: user.startsWith('Earlier') || user.includes('Records:') ? state.answer ?? 'It was fixed [1].' : '{}', tokens: { input: 10, output: 5 }, latencyMs: 3, model: options.model || 'qwen3' };
             },
           }
         : null),
@@ -151,6 +153,7 @@ describe('knowledge routes', () => {
       ['POST', '/api/knowledge/notes'],
       ['PUT', '/api/knowledge/notes/abc'],
       ['DELETE', '/api/knowledge/notes/abc'],
+      ['PUT', '/api/knowledge/queries/abc/note'],
     ] as const) {
       expect((await app.inject({ method, url })).statusCode).toBe(404);
     }
@@ -578,6 +581,34 @@ describe('notes', () => {
     await app.inject({ method: 'DELETE', url: `/api/knowledge/threads/${id}` });
     expect(noteFrames.at(-1)!.notes[0]).toMatchObject({ text: 'The machines are the sessions under ~/infra.', queryId: null });
     expect((await app.inject({ method: 'GET', url: '/api/knowledge/notes' })).json().notes[0].queryId).toBeNull();
+  });
+
+  it('keeps an answer\'s proposed note for the person: Remember marks it saved, Dismiss dismissed, once', async () => {
+    const { ask, answered, generated, state } = setup();
+    await generated();
+    state.model = true;
+    state.answer = 'It was fixed [1].\n<note>The build is fixed on Fridays.</note>';
+    const first = (await ask('It is fixed on Fridays. When is it fixed?')).json().id;
+    const done = await answered(first);
+    expect(done).toMatchObject({ answer: 'It was fixed [1].', proposedNote: 'The build is fixed on Fridays.' });
+    expect(done).not.toHaveProperty('noteState');
+    await post({ text: 'The build is fixed on Fridays.', queryId: first });
+    expect((await app.inject({ method: 'GET', url: `/api/knowledge/queries/${first}` })).json().noteState).toBe('saved');
+    // Dismissing what was remembered changes nothing.
+    const again = await app.inject({ method: 'PUT', url: `/api/knowledge/queries/${first}/note`, payload: { state: 'dismissed' } });
+    expect(again.json().noteState).toBe('saved');
+
+    const second = (await ask('And on Mondays?')).json().id;
+    await answered(second);
+    const dismissed = await app.inject({ method: 'PUT', url: `/api/knowledge/queries/${second}/note`, payload: { state: 'dismissed' } });
+    expect(dismissed.json()).toMatchObject({ id: second, noteState: 'dismissed' });
+    expect((await app.inject({ method: 'PUT', url: `/api/knowledge/queries/${second}/note`, payload: { state: 'open' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/knowledge/queries/nope-nope/note', payload: { state: 'dismissed' } })).statusCode).toBe(404);
+
+    state.answer = null;
+    const plain = (await ask('Anything else?')).json().id;
+    await answered(plain);
+    expect((await app.inject({ method: 'PUT', url: `/api/knowledge/queries/${plain}/note`, payload: { state: 'dismissed' } })).statusCode).toBe(400);
   });
 
   it('limits the text as it is kept, after the PII filter', async () => {

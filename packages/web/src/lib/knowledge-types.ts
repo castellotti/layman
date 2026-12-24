@@ -24,7 +24,14 @@ export interface KnowledgeVerdict {
   sourceRev?: string;
 }
 
-export type KnowledgeFactKind = 'turn' | 'interim' | 'tools' | 'session' | 'unknown';
+export type KnowledgeFactKind = 'turn' | 'interim' | 'tools' | 'session' | 'note' | 'unknown';
+
+/** Layman's record of the note a fact is from (mirror of the server's `FactNote`). */
+export interface KnowledgeFactNote {
+  id: string;
+  expiresAt: number;
+  queryId: string | null;
+}
 
 export interface KnowledgeFact {
   n: number;
@@ -40,6 +47,8 @@ export interface KnowledgeFact {
   verdict: KnowledgeVerdict;
   repaired: boolean;
   cited: boolean;
+  /** A note's record, for a fact from `notes/` (absent for a note deleted since). */
+  note?: KnowledgeFactNote;
 }
 
 export type KnowledgeStepKind = 'prepare' | 'plan' | 'lookup' | 'repair' | 'answer';
@@ -77,6 +86,10 @@ export interface KnowledgeQuery {
   left: number;
   missing: number;
   error: string | null;
+  /** A note the answer proposed, for Remember or Dismiss; else null. */
+  proposedNote: string | null;
+  /** What the person did with it; absent while it is open. */
+  noteState?: 'saved' | 'dismissed';
 }
 
 /** A kept question without its trace (`GET /api/knowledge/threads/:id` lists a thread's). */

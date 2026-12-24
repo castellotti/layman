@@ -7,7 +7,7 @@ const q = (over: Partial<KnowledgeQuery>): KnowledgeQuery => ({
   id: 'q', askedAt: 0, question: 'Q?', scope: { sessions: null, from: null, to: null, interim: false, tools: false },
   threadId: 'q', parentId: null, reanswerOf: null, modelChoice: '',
   status: 'running', answer: null, model: null, tokens: null, latencyMs: null, steps: [], facts: [], queries: [],
-  coverage: null, left: 0, missing: 0, error: null, ...over,
+  coverage: null, left: 0, missing: 0, error: null, proposedNote: null, ...over,
 });
 
 describe('knowledgeStore', () => {
@@ -37,6 +37,13 @@ describe('knowledgeStore', () => {
     expect(isNewer(q({ steps }), withFacts)).toBe(false);
     expect(isNewer(withFacts, q({ steps }))).toBe(true);
   });
+  it('a proposed note Remembered or Dismissed is not brought back by a read from before the click', () => {
+    const open = q({ status: 'done', proposedNote: 'Beta was retired in March.' });
+    const saved = { ...open, noteState: 'saved' as const };
+    expect(isNewer(open, saved)).toBe(false);
+    expect(isNewer(saved, open)).toBe(true);
+  });
+
   it('removes a conversation, or every ended one', () => {
     const s = useKnowledgeStore.getState();
     s.put(q({ id: 'a', status: 'done', threadId: 'a' }));

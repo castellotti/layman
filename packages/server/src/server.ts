@@ -48,7 +48,9 @@ import { expandHome, laymanDataDir, settingDir, silicaDir, silicaStoreDir } from
 import { KnowledgeGenerator } from './knowledge/generator.js';
 import { registerKnowledgeRoutes } from './knowledge/routes.js';
 import { QueryStore } from './knowledge/queries.js';
-import { NoteStore } from './knowledge/notes.js';
+import { NoteStore, noteExpires } from './knowledge/notes.js';
+import { notePath } from './knowledge/render.js';
+import type { FactNote } from './knowledge/pipeline.js';
 import { ActivityReader } from './knowledge/activity.js';
 import { containerState, SILICA_TOKEN_ENV, SilicaClient, startCommand } from './knowledge/silica-client.js';
 import { resolveInstanceUrl } from './export/urls.js';
@@ -767,6 +769,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
       filterText: (text) => (getConfig().piiFilter ? redactString(text) : text),
       pipeline: () => {
         const { facts, maxAnswerTokens, expandQueries } = getConfig().silica;
+        let notesByConcept: Map<string, FactNote> | undefined;
         return {
           store: { prepare: (scope) => knowledgeGenerator.prepare(scope), repair: (found) => knowledgeGenerator.repair(found) },
           silica: silicaClient,
@@ -776,6 +779,14 @@ export function createServer(config: LaymanConfig): LaymanServer {
             : null),
           settings: () => ({ facts, maxAnswerTokens, expandQueries }),
           startCommand: () => startCommand(tildeHostPath(knowledgeGenerator.deploymentPath()), silicaContainer() !== null),
+          noteOf: (concept) => {
+            // Read once per question, when its first note fact is located.
+            notesByConcept ??= new Map(knowledgeNotes.list().map((n) => [
+              notePath(n.id).replace(/\.md$/, ''),
+              { id: n.id, expiresAt: noteExpires(n.updatedAt, getConfig().silica.noteDays), queryId: n.queryId },
+            ]));
+            return notesByConcept.get(concept) ?? null;
+          },
         };
       },
     });

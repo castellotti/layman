@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import type { ActivityRow, KnowledgeQuery, KnowledgeQuerySummary, KnowledgeScope, KnowledgeScopeInfo, KnowledgeThreadSummary } from '../lib/knowledge-types.js';
+import type { ActivityRow, KnowledgeNote, KnowledgeQuery, KnowledgeQuerySummary, KnowledgeScope, KnowledgeScopeInfo, KnowledgeThreadSummary } from '../lib/knowledge-types.js';
 import { scopeKey } from '../lib/knowledge-scope.js';
 import { useKnowledgeStore } from '../stores/knowledgeStore.js';
 import { useSessionStore } from '../stores/sessionStore.js';
@@ -13,7 +13,7 @@ import { getJson } from './useNetTrace.js';
 /** A scope's counts are asked for this long after it last changed, so a run of clicks asks once. */
 const SCOPE_DEBOUNCE_MS = 300;
 
-async function send<T>(url: string, method: 'POST' | 'DELETE', body?: unknown): Promise<T> {
+async function send<T>(url: string, method: 'POST' | 'PUT' | 'DELETE', body?: unknown): Promise<T> {
   const r = await fetch(`/api/knowledge/${url}`, {
     method,
     ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
@@ -182,4 +182,20 @@ export function useKnowledgeActivity(enabled: boolean, scope: KnowledgeScope, bu
   }, [enabled, body, bump]);
   // Another scope's rows are kept until this one's arrive, so the list does not flash empty.
   return { rows: state.rows, error: state.body === body ? state.error : null };
+}
+
+/**
+ * The notes (`/api/knowledge/notes`). Each write answers with the note, and every view hears the whole
+ * list again by its `knowledge:notes` frame, so these return nothing the caller must apply.
+ */
+export const listNotes = (): Promise<KnowledgeNote[]> => getJson<{ notes: KnowledgeNote[] }>('/api/knowledge/notes').then((r) => r.notes);
+export const addNote = (text: string, queryId: string | null = null): Promise<KnowledgeNote> => send('notes', 'POST', { text, queryId });
+export const editNote = (id: string, text: string): Promise<KnowledgeNote> => send(`notes/${encodeURIComponent(id)}`, 'PUT', { text });
+export const renewNote = (id: string): Promise<KnowledgeNote> => send(`notes/${encodeURIComponent(id)}`, 'PUT', { renew: true });
+export const deleteNote = (id: string): Promise<unknown> => send(`notes/${encodeURIComponent(id)}`, 'DELETE');
+
+/** Dismisses an answer's proposed note; the exchange is sent again (as a frame) with the card closed. */
+export async function dismissNote(queryId: string): Promise<void> {
+  const q = await send<KnowledgeQuery>(`queries/${encodeURIComponent(queryId)}/note`, 'PUT', { state: 'dismissed' });
+  useKnowledgeStore.getState().put(q);
 }

@@ -114,13 +114,15 @@ export function citeOf(href: string | undefined, exchange: string): number | nul
 }
 
 /** Where a fact's **Open turn** goes: its turn (an interim or tools fact too), else its session. */
-export function factRoute(fact: Pick<KnowledgeFact, 'sessionId' | 'promptEventId'>): LaymanRoute | null {
+export function factRoute(fact: Pick<KnowledgeFact, 'sessionId' | 'promptEventId'> & { note?: KnowledgeFact['note'] }): LaymanRoute | null {
+  // A note's place is the conversation it was said in, when it was said in one.
+  if (fact.note?.queryId) return { kind: 'knowledge', queryId: fact.note.queryId };
   if (!fact.sessionId) return null;
   if (fact.promptEventId) return { kind: 'turn', sessionId: fact.sessionId, promptEventId: fact.promptEventId };
   return { kind: 'session', sessionId: fact.sessionId };
 }
 
-export function factPath(fact: Pick<KnowledgeFact, 'sessionId' | 'promptEventId'>): string | null {
+export function factPath(fact: Pick<KnowledgeFact, 'sessionId' | 'promptEventId'> & { note?: KnowledgeFact['note'] }): string | null {
   const r = factRoute(fact);
   return r ? buildPath(r) : null;
 }

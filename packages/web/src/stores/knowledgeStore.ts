@@ -9,10 +9,11 @@ import type { KnowledgeQuery } from '../lib/knowledge-types.js';
 /**
  * How far a question has got: ended beats running, then more finished steps beat fewer, then more
  * facts (they are filled in after the repair step, with no step of their own, so a read that crossed
- * that frame has the same steps and none of the facts).
+ * that frame has the same steps and none of the facts), then a proposed note settled (Remember or
+ * Dismiss) beats one still open, so a read from before the click does not bring the card back.
  */
-function progress(q: KnowledgeQuery): [number, number, number, number] {
-  return [q.status === 'running' ? 0 : 1, q.steps.filter((s) => s.ok !== null).length, q.steps.length, q.facts.length];
+function progress(q: KnowledgeQuery): [number, number, number, number, number] {
+  return [q.status === 'running' ? 0 : 1, q.steps.filter((s) => s.ok !== null).length, q.steps.length, q.facts.length, q.noteState ? 1 : 0];
 }
 
 /**

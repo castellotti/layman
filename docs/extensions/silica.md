@@ -337,8 +337,10 @@ the turns' interim messages and tool names as well as the turns. It goes through
    store the question is refused: generate the store first.
 2. **Plan** (the model, only when one is set and `silica.expandQueries` is on). Before it, Layman asks
    Silica for its tools (`tools/list`, milliseconds): a service that is down, or too old to take `within`,
-   fails the question here, before the model is asked anything. The model then turns the question into up
-   to three keyword searches; the question itself is always the first. It may use 1,000 tokens, because a
+   fails the question here, before the model is asked anything. Then it looks up **your notes** with the
+   question (at most 3, from `notes/` only, whatever the scope: a note is your standing word), so a note that
+   says what a name means can shape the searches. The model then turns the question into up
+   to three keyword searches, given the notes found; the question itself is always the first. It may use 1,000 tokens, because a
    model that reasons before it answers spends most of a smaller allowance thinking and returns nothing. A
    reply that is not the expected JSON falls back to the question as asked.
 3. **Lookup** (Silica). Each search is a `silica_lookup` confined to the scope with `within` (the turn
@@ -354,7 +356,11 @@ the turns' interim messages and tool names as well as the turns. It goes through
    refused and reported.
 5. **Answer** (the model, only when one is set and a fact was found). The model is given the question and
    the numbered facts, each cut at 6,000 characters and all at 60,000, and told to use only them and to
-   cite them as `[n]`. Facts Silica could not verify are marked so.
+   cite them as `[n]`. Facts Silica could not verify are marked so. Your notes come first, marked as your
+   own word, not checked against a record: the model follows a note that defines or corrects something
+   and says where an answer rests on one. When your latest message states such a thing, the model may end
+   its answer with one proposed note (see **Remember this?** below); it is taken off the answer, and never
+   saved without your click.
 
 Without a model the result is the checked facts themselves. A failed plan or answer leaves the facts
 standing; a failed prepare or lookup fails the question, with the reason (for an unreachable service, its
@@ -397,6 +403,8 @@ in a colour of the theme, so the colour is never the only sign.
 | `terms-present` | ≈ **Not verified** (amber) | The record changed; only the fact's words were found in it |
 | `unverified`, or a level Layman does not know | ! **Not verified** (amber) | Silica could not check it; the row says why in words (for example "The record says something else now") |
 | `unverified` with the problem `not-covered` | – **Not in the store** (grey) | The store does not cover it |
+| `attested` | ✎ **Your note** (accent) | Something you told Layman, valid until its date; not checked against a record |
+| a note no longer `attested` | ⌛ **Note expired** (amber) | Your note's time has passed; renew it in Settings |
 
 A correction Silica proposed but Layman refused (see Repair above) leaves the fact **Verified**: Silica
 still answered from the record, and the Repair step says what was refused.
@@ -435,13 +443,26 @@ written into a session's concept would be overwritten by Update. So a note is a 
 conversation it came from), and the store holds a rendering of it, which Silica reports as a person's word
 with an end date, never as checked against a source.
 
+Every question is given the notes that match it (at most 3), whatever its scope, and the Checks pane lists
+them first as **Your note** (✎, with its end date and a link to the conversation it was said in), or **Note
+expired** (⌛) once its time has passed: renew it in Settings to have it taken as your word again. The lookup
+step says how many notes it found ("2 notes of yours"); they are not counted among the facts.
+
+**Remember this?** When an answer proposes a note, a card under it shows the note, which you can edit, with
+**Remember** (saved as a note linked to that exchange) and **Dismiss**. Either is kept with the exchange, so
+the card does not come back, in this tab or another. It is not printed.
+
+**Settings → Extensions → Silica → Notes** lists every note with when it was saved and until when it holds,
+a link to its conversation, and **Edit**, **Renew** and **Delete**, then a field to add one, and **Notes last
+(days)** (`silica.noteDays`).
+
 ### What is sent where
 
 - To the **Silica service** (`silica.url`): the search queries, the scope as folder names, and nothing
   else. Silica reads the store from disk.
 - To the **model** (Settings → Models, or the one chosen for the question), when one is set: the question
   (to plan searches), and the question with the facts found (to answer); for a follow-up, the conversation's
-  earlier questions and answers too. The facts are recorded text, already through the PII filter
+  earlier questions and answers too; and the notes found for the question, to both. The facts are recorded text, already through the PII filter
   when they were recorded; the question goes through the same filter before it is kept or sent.
 
 ## The Knowledge tab
@@ -662,6 +683,7 @@ All under `/api/knowledge/`, all 404 while the extension is off.
 | `POST /notes` | Body: `{ text, queryId? }`. `201` with the note; 400 for an empty text, one over 1,000 characters, a `queryId` that is not a kept question's id, or a 501st note (one is never dropped to make room) |
 | `PUT /notes/:id` | Body: `{ text }` (a new text) or `{ renew: true }` (not both); either starts the note's time again. 404 for an unknown id |
 | `DELETE /notes/:id` | Deletes a note |
+| `PUT /queries/:id/note` | Body: `{ state: "dismissed" }`. Dismisses the exchange's proposed note (`proposedNote`); the exchange is sent again with `noteState`. A note posted with the exchange's `queryId` marks it `saved`. Either happens once. 400 when the answer proposed none, 409 while it runs |
 | `GET /activity?sessions=<id,id>&from=&to=&limit=`, or `POST /activity` with `{ sessions, from, to, limit }` (for a long list of sessions) | Activity, newest first (at most 500, default 100): `{ rows }`, each a `question` (`id, at, question, status, error, facts` with each fact's verdict) or a `call` (`id` of the event, `at, sessionId, harness, action, via, subject, result`). No `sessions`: all |
 
 A scope is `{ sessions: string[] | null, from: ms | null, to: ms | null, interim: boolean, tools: boolean }`;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import type { Completion } from '../analysis/engine.js';
-import { MAX_CARRIED, SESSION_FACTS, mergeFacts, runQuery, runReanswer, type PipelineDeps, type QueryOutcome } from './pipeline.js';
+import { MAX_CARRIED, NOTE_FACTS, SESSION_FACTS, mergeFacts, runQuery, runReanswer, type PipelineDeps, type QueryOutcome } from './pipeline.js';
 import { MAX_RECORDS_CHARS } from './prompts.js';
 import type { KnowledgeScope } from './scope.js';
 import { SilicaError, TOO_OLD } from './silica-client.js';
@@ -390,5 +390,72 @@ describe('mergeFacts', () => {
   it('stops at the limit and skips facts without a key', () => {
     const f = (k: string) => ({ key: k });
     expect(mergeFacts([[f('a'), {}, f('c')], [f('a'), f('b')]], 2).map((x) => x.key)).toEqual(['a', 'b']);
+  });
+});
+
+describe('notes', () => {
+  const noteFact: SilicaFact = {
+    key: 'notes/n-machines#note', title: 'The machines are the sessions under ~/infra/.', value: 'The machines are the sessions under ~/infra/.',
+    verdict: { level: 'attested', verified: false, detail: 'A person attested this fact until 2027-12-01.' },
+  };
+  async function withNotes() {
+    const db = makeDb();
+    seed(db, { id: 's-alpha', cwd: '/home/me/infra/alpha', turns: [['What runs here?', 'The build server.']] });
+    const g = makeGenerator(db);
+    g.where.notes = [{ id: 'n-machines', text: noteFact.value!, updatedAt: T0, queryId: 'q-1' }];
+    await g.generator.generate();
+    return g;
+  }
+  const lookup = (a: { within?: string[] }): SilicaLookup =>
+    a.within?.[0] === 'notes/' ? { facts: [noteFact] } : a.within?.[0]?.startsWith('turns/') ? { facts: [turnFact('s-alpha', 0)] } : { facts: [] };
+
+  it('searches the notes with the question, whatever the scope, and gives them to the plan and, first and marked, to the answer', async () => {
+    const { generator } = await withNotes();
+    const { deps: d, lookups, prompts } = deps(generator, {
+      lookup,
+      model: (system) => (system.startsWith('You turn') ? '{"queries": ["infra machines"]}' : 'Alpha is one [1], running the build [2].'),
+    });
+    d.noteOf = (concept) => (concept === 'notes/n-machines' ? { id: 'n-machines', expiresAt: T0 + 1000, queryId: 'q-1' } : null);
+    const out = await runQuery('Which machines are there?', { ...ALL, sessions: ['s-alpha'] }, d);
+    expect(lookups[0]).toEqual({ query: 'Which machines are there?', limit: NOTE_FACTS, within: ['notes/'] });
+    expect(lookups.filter((l) => l.within?.[0] === 'notes/')).toHaveLength(1);
+    expect(prompts[0].user).toContain('Notes the person gave earlier');
+    expect(prompts[0].user).toContain('- The machines are the sessions under ~/infra/.');
+    expect(prompts[1].user).toContain("[1] (NOTE (the person's own word, not checked against a record))\nThe machines are the sessions under ~/infra/.");
+    expect(out.facts[0]).toMatchObject({ n: 1, kind: 'note', sessionId: null, cited: true, note: { id: 'n-machines', expiresAt: T0 + 1000, queryId: 'q-1' } });
+    expect(out.facts[1]).toMatchObject({ n: 2, kind: 'turn', cited: true });
+    // The note is not one of the scope's facts, nor counted as verified.
+    expect(out.steps.find((s) => s.kind === 'lookup')!.detail).toBe('1 fact · 1 verified · 1 note of yours');
+  });
+
+  it('searches no notes in a store that has none', async () => {
+    const { generator } = await setup();
+    const { deps: d, lookups } = deps(generator, { lookup });
+    await runQuery('Which machines are there?', ALL, d);
+    expect(lookups.some((l) => l.within?.[0] === 'notes/')).toBe(false);
+  });
+
+  it('answers without the notes, saying why, when they cannot be searched', async () => {
+    const { generator } = await withNotes();
+    const { deps: d } = deps(generator, {
+      lookup: (a) => { if (a.within?.[0] === 'notes/') throw new Error('locked'); return lookup(a); },
+    });
+    const out = await runQuery('Which machines are there?', ALL, d);
+    expect(out.status).toBe('done');
+    expect(out.facts.map((f) => f.kind)).toEqual(['turn']);
+    expect(out.steps.find((s) => s.kind === 'lookup')!.detail).toContain('your notes could not be searched (locked)');
+  });
+
+  it('keeps a note the answer proposes beside it, never in it', async () => {
+    const { generator } = await withNotes();
+    const { deps: d } = deps(generator, {
+      lookup,
+      expandQueries: false,
+      model: () => 'Alpha runs the build [2].\n\n<note>Beta was retired in March.</note>',
+    });
+    const out = await runQuery('Beta was retired in March; which machines are left?', ALL, d);
+    expect(out.answer).toBe('Alpha runs the build [2].');
+    expect(out.proposedNote).toBe('Beta was retired in March.');
+    expect(out).not.toHaveProperty('noteState');
   });
 });

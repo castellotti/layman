@@ -91,7 +91,10 @@ describe('the legend', () => {
     expect(verdictState({ verdict: v('terms-present', 'drifted'), repaired: false })).toBe('terms');
     expect(verdictState({ verdict: v('unverified', 'source-unreachable'), repaired: false })).toBe('unverified');
     expect(verdictState({ verdict: v('unverified', 'not-covered'), repaired: false })).toBe('gap');
-    expect(verdictState({ verdict: v('attested'), repaired: false })).toBe('unverified');
+    // A note: Silica's attested is the person's word; a note no longer attested has expired.
+    expect(verdictState({ verdict: v('attested'), repaired: false })).toBe('note');
+    expect(verdictState({ kind: 'note', verdict: v('unverified', 'expired'), repaired: false })).toBe('noteExpired');
+    expect(verdictState({ kind: 'turn', verdict: v('unverified', 'expired'), repaired: false })).toBe('unverified');
     expect(verdictState({ verdict: v('something-new'), repaired: false })).toBe('unverified');
   });
   it('says what each means, the problem in words, and an unknown level as Silica said it', () => {
@@ -100,6 +103,10 @@ describe('the legend', () => {
     expect(stateSentence({ verdict: v('unverified', 'new-problem'), repaired: false })).toBe('Silica said: new-problem.');
     expect(stateSentence({ verdict: v('something-new'), repaired: false })).toContain('“something-new”');
     expect(stateSentence({ verdict: v('unverified'), repaired: false })).toBe(KNOWLEDGE_LEGEND.unverified.sentence);
+    const until = Date.UTC(2027, 11, 1, 12);
+    expect(stateSentence({ kind: 'note', verdict: v('attested'), repaired: false, note: { id: 'n', expiresAt: until, queryId: null } }, 'UTC'))
+      .toBe('Something you told Layman, valid until 1 Dec 2027; not checked against a record.');
+    expect(stateSentence({ kind: 'note', verdict: v('attested'), repaired: false })).toBe(KNOWLEDGE_LEGEND.note.sentence);
   });
   it('gives every state a word and a glyph of its own', () => {
     const glyphs = KNOWLEDGE_STATES.map((k) => KNOWLEDGE_LEGEND[k].glyph);

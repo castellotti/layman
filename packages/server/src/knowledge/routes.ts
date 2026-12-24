@@ -120,6 +120,19 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     sentDays = deps.noteDays();
     deps.broadcast({ type: 'knowledge:notes', notes: deps.notes.list().map((n) => view(n, sentDays)) });
   };
+  /**
+   * Records what the person did with an exchange's proposed note (once: a note dismissed and then
+   * remembered from Settings stays as it was) and sends the exchange again. Its record, or null.
+   */
+  const markNote = (id: string, state: 'saved' | 'dismissed'): KnowledgeQuery | null => {
+    const q = deps.queries.get(id);
+    if (!q || q.proposedNote === null || running.has(q.id)) return q;
+    if (q.noteState) return q;
+    const marked = { ...q, noteState: state };
+    deps.queries.save(marked);
+    deps.broadcast({ type: 'knowledge:query', query: marked });
+    return marked;
+  };
   /** After questions went: a note naming one no longer links to it (and every view hears so). */
   const unlinkNotes = () => {
     if (deps.notes.unlinkGone() > 0) notesChanged();
@@ -505,7 +518,20 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     if (deps.notes.count() >= MAX_NOTES) return reply.code(400).send({ error: `At most ${MAX_NOTES} notes are kept. Delete one first.` });
     const note = deps.notes.create(text, queryId);
     notesChanged();
+    // Remembered from the exchange's proposal: its card says so from now on, in every tab.
+    if (queryId !== null) markNote(queryId, 'saved');
     return reply.code(201).send(view(note));
+  });
+
+  // Dismiss an exchange's proposed note: its card stays hidden, kept in its trace.
+  fastify.put<{ Params: { id: string }; Body: { state?: unknown } | undefined }>('/api/knowledge/queries/:id/note', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    if (request.body?.state !== 'dismissed') return reply.code(400).send({ error: "state must be 'dismissed'." });
+    const found = findQuery(request.params.id, reply);
+    if (!found) return reply;
+    if (stillRunning(found)) return reply.code(409).send({ error: 'The question is still running.' });
+    if (found.proposedNote === null) return reply.code(400).send({ error: 'This answer proposed no note.' });
+    return markNote(found.id, 'dismissed');
   });
 
   // `{ text }` saves a new text, `{ renew: true }` the same one again: either starts the attestation anew.
