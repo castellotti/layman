@@ -410,13 +410,16 @@ session in the scope in turn instead:
 2. **Lookup**, one session at a time, newest first: the session's 3 best turn facts for the searches,
    confined to that session's turns, and its best session fact only when its turns found any. A session
    with nothing relevant is left out. The lookup line says how far it has got (`12 of 40 sessions read`)
-   and then `40 sessions read, 23 with facts · 92 facts · 90 verified`. At most 200 facts in all.
+   and then `40 sessions read, 23 with facts · 92 facts · 90 verified`. At most 200 facts in all: a
+   scope past about 50 sessions with relevant turns can reach that first, and the line then says how
+   many sessions were not read (`stopped at 200 facts: 12 sessions not read`).
 3. Repair, as usual.
 4. **Answer in parts.** The records, grouped by session and numbered once for the whole question, are
    cut into batches that fit one prompt (60,000 characters; a session is split only when it alone does
    not fit). Each batch is answered alone: what those records say about the question, in the format it
    asks for, citing them, and nothing about records it was not shown (a part with nothing relevant
-   says so and is left out). A last call is given the parts' answers, not the records, and writes the
+   says so and is left out). A last call is given the parts' answers, not the records (parts too long
+   for one call together are combined in twos or more first, so that call stays the size of a batch), and writes the
    answer in the format asked for, keeping the citations as the parts gave them, so `[17]` in the
    answer is fact 17 in the Checks pane whichever part found it. Your notes and, in a follow-up, the
    conversation so far go to every part and to the last call. When the records fit one prompt, the
@@ -428,7 +431,8 @@ rather than seconds. A Thorough question whose scope reaches more sessions with 
 `silica.thoroughSessions` (40 by default, 5 to 100) is refused, and the question box says so before you
 ask: narrow the scope with **In folder** or the time range. Thorough is kept with the question's
 scope, so a follow-up asked with it on is Thorough too, and **Ask again with** a model answers a
-Thorough exchange in parts again, from the same facts.
+Thorough exchange in parts again, from the same facts. **Ask again across all sessions** under a Thorough answer asks
+the ordinary way, and says so: every session is past Thorough's limit on any real store.
 
 ### What the checks mean
 

@@ -30,7 +30,7 @@ import type { Completion } from '../analysis/engine.js';
 import type { ApplyResult } from './apply.js';
 import type { PrepareResult } from './prepare.js';
 import {
-  ANSWER_SYSTEM, COMBINE_SYSTEM, PARTIAL_SYSTEM, PLAN_MAX_TOKENS, PLAN_SYSTEM, answerMessage, batchRecords, citedNumbers, combineMessage, isNothing,
+  ANSWER_SYSTEM, COMBINE_SYSTEM, PARTIAL_SYSTEM, PLAN_MAX_TOKENS, PLAN_SYSTEM, answerMessage, batchRecords, citedNumbers, combineGroups, combineMessage, isNothing,
   parseNote, parsePlan, planMessage, searchQueries, type Exchange, type RecordForModel,
 } from './prompts.js';
 import { TOO_WIDE, sessionsInScope, thoroughRefusal, withinFor, type KnowledgeScope } from './scope.js';
@@ -318,7 +318,24 @@ async function answerStep(
         }
         s.detail = `Combining ${batches.length} parts`;
         changed();
-        const combined = await model.complete(COMBINE_SYSTEM, combineMessage(question, parts, records.filter((r) => r.note), history), opts);
+        const notes = records.filter((r) => r.note);
+        // Parts too long for one combine are combined in groups first, as often as needed: the last
+        // call is held to the same size as a batch of records.
+        let layer = parts;
+        for (let groups = combineGroups(layer); groups.length > 1; groups = combineGroups(layer)) {
+          const next: string[] = [];
+          for (const group of groups) {
+            if (group.length === 1) {
+              next.push(group[0]);
+              continue;
+            }
+            const r = await model.complete(COMBINE_SYSTEM, combineMessage(question, group, notes, history), opts);
+            add(r);
+            next.push(parseNote(r.text).answer);
+          }
+          layer = next;
+        }
+        const combined = await model.complete(COMBINE_SYSTEM, combineMessage(question, layer, notes, history), opts);
         add(combined);
         reply = { ...combined, tokens: { input: used.input, output: used.output }, latencyMs: used.ms };
       }
@@ -456,7 +473,8 @@ async function quickRecords(
  * A Thorough lookup: each session in turn, newest first, confined to its own turns (the scope's,
  * through `withinFor`): its best `THOROUGH_PER_SESSION` turn facts, then its session fact only when
  * those found any (a session with none is left out). It stops at `budget` facts (`MAX_THOROUGH_FACTS`
- * less the notes). A follow-up's
+ * less the notes), less the places a follow-up's carried facts keep, and says how many sessions it did
+ * not read. A follow-up's
  * carried facts that no session brought again are checked again and placed last. `progress` is told
  * after each session.
  */
@@ -477,19 +495,26 @@ async function thoroughRecords(
   let coverage: string | null = null;
   let read = 0;
   let withFacts = 0;
+  // The carried facts' places are kept first, so none is checked again only to be cut.
+  const inScopeCarried = carriedFacts.filter((f) => inScope(f.key, scopePrefixes)).slice(0, MAX_CARRIED);
+  const room = budget - inScopeCarried.length;
   for (const id of order) {
-    if (records.length >= budget) break;
+    if (records.length >= room) break;
     const p = withinFor({ ...scope, sessions: [id] }, manifest);
     const turns = await search(THOROUGH_PER_SESSION, p.turns);
     coverage ??= turns[0]?.coverage ?? null;
     cut += cutOf(turns);
-    const turnFacts = mergeFacts(factsOf(turns), THOROUGH_PER_SESSION).filter((f) => !seen.has(f.key as string));
+    const turnFacts = mergeFacts(factsOf(turns), THOROUGH_PER_SESSION)
+      .filter((f) => !seen.has(f.key as string))
+      .slice(0, room - records.length);
     let sessionFacts: SilicaFact[] = [];
     if (turnFacts.length > 0) {
-      const sessions = await search(1, p.sessions);
-      cut += cutOf(sessions);
-      sessionFacts = mergeFacts(factsOf(sessions), 1).filter((f) => !seen.has(f.key as string));
       withFacts++;
+      if (records.length + turnFacts.length < room) {
+        const sessions = await search(1, p.sessions);
+        cut += cutOf(sessions);
+        sessionFacts = mergeFacts(factsOf(sessions), 1).filter((f) => !seen.has(f.key as string));
+      }
     }
     for (const f of [...turnFacts, ...sessionFacts]) {
       seen.add(f.key as string);
@@ -498,14 +523,18 @@ async function thoroughRecords(
     read++;
     progress(`${read.toLocaleString('en-US')} of ${plural(order.length, 'session')} read`);
   }
-  const wanted = carriedFacts.filter((f) => inScope(f.key, scopePrefixes) && !seen.has(f.key)).slice(0, MAX_CARRIED);
-  const carried = await carry(wanted, deps);
+  const carried = await carry(inScopeCarried.filter((f) => !seen.has(f.key)), deps);
+  const unread = order.length - read;
   return {
-    records: [...records, ...carried.facts].slice(0, budget),
+    records: [...records, ...carried.facts],
     cut,
     coverage,
     carried,
-    read: `${plural(read, 'session')} read, ${withFacts.toLocaleString('en-US')} with facts`,
+    read: [
+      `${plural(read, 'session')} read, ${withFacts.toLocaleString('en-US')} with facts`,
+      // Said, never silent: the answer is written from the sessions read.
+      unread ? `stopped at ${MAX_THOROUGH_FACTS} facts: ${plural(unread, 'session')} not read` : '',
+    ].filter(Boolean).join(' · '),
   };
 }
 

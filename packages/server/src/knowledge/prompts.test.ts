@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   HISTORY_RULE, MAX_HISTORY, MAX_HISTORY_ANSWER, MAX_RECORDS_CHARS, MAX_RECORD_CHARS, answerMessage, citedNumbers, historyBlock, parsePlan,
   planMessage, searchQueries, ANSWER_SYSTEM, NOTE_RULE, parseNote, type Exchange, type RecordForModel,
-  COMBINE_SYSTEM, PARTIAL_SYSTEM, batchRecords, combineMessage, isNothing,
+  COMBINE_SYSTEM, PARTIAL_SYSTEM, batchRecords, combineGroups, combineMessage, isNothing,
 } from './prompts.js';
 
 describe('parsePlan', () => {
@@ -167,6 +167,16 @@ describe('a Thorough answer in parts', () => {
     expect(batches).toHaveLength(2);
     expect(batches.flat()).toEqual(records);
     for (const b of batches) expect(answerMessage('Q?', b).sent).toBe(b.length);
+  });
+
+  it('groups the parts for combining: as many as fit, at least two, in order', () => {
+    const part = (n: number) => 'p'.repeat(n);
+    expect(combineGroups([part(10), part(10), part(10)])).toEqual([[part(10), part(10), part(10)]]);
+    const big = [part(25_000), part(25_000), part(25_000), part(25_000), part(25_000)];
+    expect(combineGroups(big).map((g) => g.length)).toEqual([2, 2, 1]);
+    // Two parts larger than a batch are still paired, so a round always halves them.
+    expect(combineGroups([part(40_000), part(40_000), part(40_000)]).map((g) => g.length)).toEqual([2, 1]);
+    expect(combineGroups(big).flat()).toEqual(big);
   });
 
   it('reads a part that found nothing leniently', () => {

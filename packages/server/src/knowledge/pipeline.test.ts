@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import type { Completion } from '../analysis/engine.js';
-import { MAX_CARRIED, NOTE_FACTS, THOROUGH_PER_SESSION, carriable, SESSION_FACTS, mergeFacts, runQuery, runReanswer, type KnowledgeFact, type PipelineDeps, type QueryOutcome } from './pipeline.js';
+import { MAX_CARRIED, MAX_THOROUGH_FACTS, NOTE_FACTS, THOROUGH_PER_SESSION, carriable, SESSION_FACTS, mergeFacts, runQuery, runReanswer, type KnowledgeFact, type PipelineDeps, type QueryOutcome } from './pipeline.js';
 import { ANSWER_SYSTEM, COMBINE_SYSTEM, MAX_RECORDS_CHARS, PARTIAL_SYSTEM } from './prompts.js';
 import type { KnowledgeScope } from './scope.js';
 import { SilicaError, TOO_OLD } from './silica-client.js';
@@ -480,9 +480,9 @@ describe('Thorough', () => {
     expect((await runQuery('watering', ALL, d)).status).toBe('done');
   });
 
-  async function many() {
+  async function many(machines = ['alpha', 'beta', 'gamma', 'delta']) {
     const db = makeDb();
-    for (const m of ['alpha', 'beta', 'gamma', 'delta']) {
+    for (const m of machines) {
       seed(db, { id: `s-${m}`, cwd: `/home/me/infra/${m}`, turns: [0, 1, 2].map((i) => [`What runs on ${m}? ${i}`, `Service ${i}.`] as [string, string]) });
     }
     const g = makeGenerator(db);
@@ -524,6 +524,47 @@ describe('Thorough', () => {
     expect(out.latencyMs).toBe(5 * prompts.length);
     expect(out.facts.filter((f) => f.cited).map((f) => f.n)).toEqual([2]);
     expect(out.steps.find((s) => s.kind === 'answer')!.detail).toBe(`qwen3 · ${100 * prompts.length} in / ${20 * prompts.length} out · ${parts.length} parts combined`);
+  });
+
+  it('stops at the fact limit, saying how many sessions it did not read, and keeps the carried facts\' places', async () => {
+    const db = makeDb();
+    // 60 sessions of 3 turns: 4 facts each would pass 200 before the last session.
+    for (let i = 0; i < 60; i++) seed(db, { id: `s-${String(i).padStart(2, '0')}`, turns: [0, 1, 2].map((k) => [`q${i} ${k}`, `a${i} ${k}`] as [string, string]) });
+    const g = makeGenerator(db);
+    await g.generator.generate();
+    const perSession = (a: { within?: string[] }): SilicaLookup => {
+      const [kind, sid] = (a.within?.[0] ?? '').split('/');
+      return { facts: kind === 'turns' ? [0, 1, 2].map((i) => turnFact(sid, i)) : [sessionFact(sid, 'turns')] };
+    };
+    const carried = [{ ...(await runQuery('q', { ...ALL, sessions: ['s-00'] }, deps(g.generator, { lookup: perSession }).deps)).facts[0], key: 'turns/s-00/s-00-p9#turn', cited: true }];
+    const { deps: d } = deps(g.generator, { lookup: perSession, thoroughSessions: 100, verify: (keys) => ({ facts: keys.map((key) => ({ key, title: 't', verdict: verified })) }) });
+    const out = await runQuery('q', THOROUGH, d, () => {}, { carried });
+    expect(out.facts).toHaveLength(MAX_THOROUGH_FACTS);
+    expect(out.facts.at(-1)!.key).toBe('turns/s-00/s-00-p9#turn');
+    const detail = out.steps.find((s) => s.kind === 'lookup')!.detail;
+    // 199 places for the sessions: 49 whole sessions and 3 turns of the 50th, whose session fact had no place.
+    expect(detail).toMatch(/^50 sessions read, 50 with facts · stopped at 200 facts: 10 sessions not read · 200 facts/);
+    expect(detail).toContain('1 fact carried from the earlier answer');
+  });
+
+  it('combines parts too long for one combine in groups first', async () => {
+    const { generator } = await many(Array.from({ length: 10 }, (_, k) => `m${k}`));
+    const long = 'x'.repeat(25_000);
+    const { deps: d, prompts } = deps(generator, {
+      lookup: longLookup,
+      expandQueries: false,
+      model: (system, user) => (system === PARTIAL_SYSTEM ? `${long} [${/^\[(\d+)\]/m.exec(user)![1]}]` : user.includes('Part 2:') ? 'two parts [1].' : 'one part [1].'),
+    });
+    const out = await runQuery('What runs on each machine?', THOROUGH, d);
+    const parts = prompts.filter((p) => p.system === PARTIAL_SYSTEM).length;
+    const combines = prompts.filter((p) => p.system === COMBINE_SYSTEM);
+    // Two parts of 25,000 fit one combine and three do not: the parts are combined in twos, then those.
+    expect(parts).toBeGreaterThan(2);
+    expect(combines).toHaveLength(Math.ceil(parts / 2) + 1);
+    for (const c of combines) expect(c.user.length).toBeLessThan(MAX_RECORDS_CHARS);
+    expect(combines.at(-1)!.user).not.toContain(long);
+    expect(out.status).toBe('done');
+    expect(out.tokens!.input).toBe(100 * prompts.length);
   });
 
   it('answers the ordinary way when one prompt holds the records', async () => {

@@ -283,6 +283,29 @@ export function batchRecords(question: string, records: RecordForModel[]): Recor
 export const isNothing = (reply: string): boolean => /^[`*\s]*nothing[.!\s`*]*$/i.test(reply);
 
 /**
+ * Parts' answers in groups, in order, each of at least two parts (but perhaps the last) and else as
+ * many as fit `MAX_RECORDS_CHARS` together (the size a batch of records is held to). So every round
+ * of combining at least halves the parts, and a group is over that size only when two parts are. One
+ * group: they go to one combine.
+ */
+export function combineGroups(parts: string[]): string[][] {
+  const groups: string[][] = [];
+  let length = 0;
+  for (const p of parts) {
+    const size = p.length + 12;
+    const last = groups[groups.length - 1];
+    if (last && (last.length < 2 || length + size <= MAX_RECORDS_CHARS)) {
+      last.push(p);
+      length += size;
+    } else {
+      groups.push([p]);
+      length = size;
+    }
+  }
+  return groups;
+}
+
+/**
  * A Thorough question's combine message: the conversation so far for a follow-up, the question, the
  * person's notes as numbered records, and the parts' answers (never the records themselves).
  */

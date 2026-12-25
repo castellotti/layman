@@ -862,7 +862,9 @@ Rules that must not be relaxed casually:
   turn (`sessionsInScope`, newest first by its latest turn in scope; its count is `withinFor`'s `sessionCount`):
   `THOROUGH_PER_SESSION` (3) turn facts `within` that session's own prefixes (`withinFor` with that one session),
   then its session fact (limit 1) only when those found any, through the same `searcher` as the ordinary lookup (so
-  `queries` applies), at most `MAX_THOROUGH_FACTS` (200, the notes included). **The cap** is `silica.thoroughSessions`
+  `queries` applies), at most `MAX_THOROUGH_FACTS` (200, the notes included; a follow-up's carried facts keep their
+  places before the loop, so none is checked only to be cut). Reaching it before the last session is said in the
+  lookup line (`N sessions not read`), never silent: the cap allows 100 sessions and each can bring 4 facts. **The cap** is `silica.thoroughSessions`
   (5–100, 40): `thoroughRefusal` is one rule in three places with the same words, the route (400 before anything
   runs, from `scopeInfo`), the pipeline (after prepare, which may add sessions) and the web's ask box (its own copy in
   `lib/knowledge-scope.ts`, from the scope's counts and the config); change all three. **The answer is batches then
@@ -870,7 +872,8 @@ Rules that must not be relaxed casually:
   whole question, grouped by session (`RecordForModel.group`), cut so `answerMessage` sends each batch whole (a
   session is split only when it alone does not fit; the notes go in every batch); each part may answer `NOTHING`
   (`isNothing`) and is then left out; the combine gets the parts' answers and the notes, **never the records**, and
-  is told to keep the citations as given, so `[n]` stays global and `citedNumbers` on the combined answer marks the
+  is told to keep the citations as given (parts too long together are combined in groups first, `combineGroups`,
+  at least two a group, so each round halves them and the last call stays a batch's size), so `[n]` stays global and `citedNumbers` on the combined answer marks the
   facts as for any answer. Only the combine may propose a note. One batch runs the ordinary answer step. Tokens and
   time are summed over the calls. A re-answer of a Thorough exchange answers in parts too (`AskOptions.thorough`
   from the source's scope).
