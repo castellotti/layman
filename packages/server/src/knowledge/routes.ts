@@ -126,8 +126,7 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
    */
   const markNote = (id: string, state: 'saved' | 'dismissed'): KnowledgeQuery | null => {
     const q = deps.queries.get(id);
-    if (!q || q.proposedNote === null || running.has(q.id)) return q;
-    if (q.noteState) return q;
+    if (!q || q.proposedNote === null || q.noteState || running.has(q.id)) return q;
     const marked = { ...q, noteState: state };
     deps.queries.save(marked);
     deps.broadcast({ type: 'knowledge:query', query: marked });

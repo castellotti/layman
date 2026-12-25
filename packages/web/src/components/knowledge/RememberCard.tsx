@@ -5,33 +5,18 @@
  * without the click. Not printed: it is a question to the person, not part of the answer.
  */
 import { useState } from 'react';
-import type { KnowledgeQuery } from '../../lib/knowledge-types.js';
+import { NOTE_MAX, type KnowledgeQuery } from '../../lib/knowledge-types.js';
 import { addNote, dismissNote } from '../../hooks/useKnowledge.js';
 import { useKnowledgeStore } from '../../stores/knowledgeStore.js';
 import { tokenColor } from '../../lib/tokens.js';
 import { rad, sp } from '../../lib/density.js';
-import { linkButton } from './kui.js';
-
-/** A note's most characters (the server's `MAX_NOTE_CHARS`). */
-export const NOTE_MAX = 1_000;
+import { linkButton, useWrite } from './kui.js';
 
 export function RememberCard({ query }: { query: KnowledgeQuery }) {
   const [text, setText] = useState(query.proposedNote ?? '');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useWrite();
   const empty = text.trim() === '';
 
-  const run = async (act: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await act();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
   const remember = () => run(async () => {
     await addNote(text.trim(), query.id);
     // The server marks the exchange saved and sends it; closing here too keeps a slow frame from showing the card again.

@@ -5,14 +5,13 @@
  * which every `knowledge:notes` frame replaces, so nothing here applies a write's answer itself.
  */
 import React, { useEffect, useState } from 'react';
-import type { KnowledgeNote } from '../../../lib/knowledge-types.js';
+import { NOTE_MAX, type KnowledgeNote } from '../../../lib/knowledge-types.js';
 import { useKnowledgeNotes } from '../../../hooks/useKnowledgeNotes.js';
 import { addNote, deleteNote, editNote, listNotes, renewNote } from '../../../hooks/useKnowledge.js';
 import { dayOf } from '../../../lib/knowledge-format.js';
 import { buildPath } from '../../../lib/layman-url.js';
 import { useSessionStore } from '../../../stores/sessionStore.js';
-import { followHere, isPlainClick, linkButton } from '../../knowledge/kui.js';
-import { NOTE_MAX } from '../../knowledge/RememberCard.js';
+import { followHere, isPlainClick, linkButton, useWrite } from '../../knowledge/kui.js';
 import { CustomRow } from './primitives.js';
 import { rad, sp } from '../../../lib/density.js';
 
@@ -22,26 +21,6 @@ const field: React.CSSProperties = {
   borderRadius: rad(5), color: 'var(--text)', background: 'var(--bg)', border: 'var(--stroke) solid var(--border-strong)',
 };
 const small: React.CSSProperties = { ...linkButton, fontSize: 11 };
-
-/** A write's refusal in words, shown until the next write. */
-function useWrite(): { busy: boolean; error: string | null; run: (act: () => Promise<unknown>) => Promise<boolean> } {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const run = async (act: () => Promise<unknown>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await act();
-      return true;
-    } catch (err) {
-      setError((err as Error).message);
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, error, run };
-}
 
 function NoteRow({ note, now }: { note: KnowledgeNote; now: number }) {
   const [editing, setEditing] = useState<string | null>(null);

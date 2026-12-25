@@ -444,12 +444,13 @@ export async function runQuery(
       const carried = await carry(wanted.filter((f) => !again.has(f.key)), deps);
       let others = settings.facts - carried.facts.length - again.size;
       const kept = turnFacts.filter((f) => again.has(f.key as string) || others-- > 0);
-      // The notes first: a definition frames the records after it.
-      const merged = [...notes, ...kept, ...sessionFacts, ...carried.facts];
-      const verified = merged.filter((f) => !f.key?.startsWith('notes/') && f.verdict?.verified === true).length;
+      const records = [...kept, ...sessionFacts, ...carried.facts];
+      // The notes first: a definition frames the records after it. They are counted apart from the facts.
+      const merged = [...notes, ...records];
+      const verified = records.filter((f) => f.verdict?.verified === true).length;
       const updated = merged.filter((f) => f.storeUpdate).length;
       s.detail = [
-        plural(merged.length - notes.length, 'fact'),
+        plural(records.length, 'fact'),
         `${verified.toLocaleString('en-US')} verified`,
         notesNote,
         updated ? `${updated} updated` : '',

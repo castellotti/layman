@@ -108,6 +108,9 @@ export interface KnowledgeThreadSummary extends KnowledgeQuerySummary {
   lastStatus: KnowledgeQuery['status'];
 }
 
+/** A note's most characters (the server's `MAX_NOTE_CHARS`). */
+export const NOTE_MAX = 1_000;
+
 /** A note: what the person taught the tab (mirrors `KnowledgeNoteView` in packages/server/src/knowledge/notes.ts). */
 export interface KnowledgeNote {
   id: string;
