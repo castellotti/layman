@@ -71,7 +71,7 @@ interface Row {
   model_choice: string | null;
 }
 
-type Trace = Pick<KnowledgeQuery, 'steps' | 'facts' | 'queries' | 'coverage' | 'left' | 'missing' | 'proposedNote' | 'noteState'>;
+type Trace = Pick<KnowledgeQuery, 'steps' | 'facts' | 'queries' | 'coverage' | 'left' | 'missing' | 'proposedNote' | 'noteState' | 'lookupCalls'>;
 
 const SUMMARY_COLUMNS = 'id, asked_at, question, scope_json, status, answer, model, tokens_in, tokens_out, latency_ms, error, thread_id, parent_id, reanswer_of, model_choice';
 
@@ -105,6 +105,7 @@ function queryOf(r: Row): KnowledgeQuery {
     left: trace.left ?? 0,
     missing: trace.missing ?? 0,
     proposedNote: trace.proposedNote ?? null,
+    lookupCalls: trace.lookupCalls ?? 0,
     ...(trace.noteState ? { noteState: trace.noteState } : {}),
   };
 }
@@ -170,7 +171,7 @@ export class QueryStore {
   save(q: KnowledgeQuery): void {
     const trace: Trace = {
       steps: q.steps, facts: q.facts, queries: q.queries, coverage: q.coverage, left: q.left, missing: q.missing,
-      proposedNote: q.proposedNote, ...(q.noteState ? { noteState: q.noteState } : {}),
+      proposedNote: q.proposedNote, lookupCalls: q.lookupCalls, ...(q.noteState ? { noteState: q.noteState } : {}),
     };
     this.upsert.run({
       id: q.id,

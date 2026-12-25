@@ -4,6 +4,7 @@
  *   prepare  bring the scope's snapshots up to date, add new turns          (Layman)
  *   plan     up to 3 more search queries from the question                   (the model; only with one)
  *   lookup   silica_lookup per search query, confined to the scope           (Silica: rank, check each fact)
+ *            (one call per prefix group with all the searches, when the service takes `queries`)
  *   repair   write each corrected file Silica returned                       (Layman)
  *   answer   the answer, from the numbered facts only, citing [n]            (the model; only with one)
  *
@@ -28,7 +29,7 @@ import {
 } from './prompts.js';
 import { TOO_WIDE, withinFor, type KnowledgeScope } from './scope.js';
 import { MAX_OUTPUT } from './render.js';
-import { SilicaError, TOO_OLD, takesWithin, type SilicaTool } from './silica-client.js';
+import { MAX_QUERIES, SilicaError, TOO_OLD, takesQueries, takesWithin, type SilicaTool } from './silica-client.js';
 import type { SilicaFact, SilicaLookup, SilicaVerifyKeys } from './silica-types.js';
 import type { SessionSummary } from './source.js';
 import type { Manifest } from './store-files.js';
@@ -115,6 +116,8 @@ export interface QueryOutcome {
   proposedNote: string | null;
   /** What the person did with `proposedNote`; absent while it is open. */
   noteState?: 'saved' | 'dismissed';
+  /** `silica_lookup` calls made (the notes' included): kept in the trace, not shown. */
+  lookupCalls: number;
 }
 
 export interface PipelineDeps {
@@ -124,6 +127,8 @@ export interface PipelineDeps {
   };
   silica: {
     lookup: (args: { query: string; limit: number; within?: string[] }) => Promise<SilicaLookup>;
+    /** Several searches in one call; used only when `tools()` says the service takes `queries`. */
+    lookupMany: (args: { queries: string[]; limit: number; within?: string[] }) => Promise<SilicaLookup>;
     tools: () => Promise<SilicaTool[]>;
     verify: (keys: string[]) => Promise<SilicaVerifyKeys>;
   };
@@ -159,7 +164,7 @@ const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLoca
 export function emptyOutcome(): QueryOutcome {
   return {
     status: 'running', answer: null, model: null, tokens: null, latencyMs: null, steps: [], facts: [], queries: [],
-    coverage: null, left: 0, missing: 0, error: null, proposedNote: null,
+    coverage: null, left: 0, missing: 0, error: null, proposedNote: null, lookupCalls: 0,
   };
 }
 
@@ -358,13 +363,16 @@ export async function runQuery(
   out.missing = prefixes.missing;
   if (prefixes.tooWide) return fail(new Error(TOO_WIDE));
   const empty = prefixes.turns.length === 0;
+  let many = false;
 
   // Silica is asked whether it can answer before the model is asked anything: a plan made for a
   // service that is down, or too old to confine a lookup, is the model's time wasted. A failure here
   // is the lookup step's.
   if (!empty) {
     try {
-      if (!takesWithin(await deps.silica.tools())) throw new Error(TOO_OLD);
+      const tools = await deps.silica.tools();
+      if (!takesWithin(tools)) throw new Error(TOO_OLD);
+      many = takesQueries(tools);
     } catch (err) {
       await step('lookup', async () => { throw err; }).catch(() => undefined);
       return fail(err);
@@ -378,6 +386,7 @@ export async function runQuery(
   let notesNote = '';
   if (!empty && Object.keys(prepared.manifest.notes ?? {}).length > 0) {
     try {
+      out.lookupCalls++;
       notes = ((await deps.silica.lookup({ query: question, limit: NOTE_FACTS, within: NOTES_WITHIN })).facts ?? [])
         .filter((f) => typeof f.key === 'string' && f.key.startsWith('notes/'))
         .slice(0, NOTE_FACTS);
@@ -417,18 +426,29 @@ export async function runQuery(
         s.detail = 'No turns in this scope';
         return [];
       }
-      const turnLists: SilicaFact[][] = [];
-      const sessionLists: SilicaFact[][] = [];
-      let cut = 0;
-      for (const query of out.queries) {
-        // One at a time: Silica locks its state files.
-        const turns = await deps.silica.lookup({ query, limit: settings.facts, within: prefixes.turns });
-        const sessions = await deps.silica.lookup({ query, limit: SESSION_FACTS, within: prefixes.sessions });
-        out.coverage ??= turns.coverage ?? null;
-        turnLists.push(turns.facts ?? []);
-        sessionLists.push(sessions.facts ?? []);
-        cut += (turns.truncated?.omitted?.facts ?? 0) + (sessions.truncated?.omitted?.facts ?? 0);
+      // Turns and sessions are searched apart (`SESSION_FACTS`). With `queries`, each group is one call
+      // with every search; else one call per search, one at a time (Silica locks its state files). Both
+      // give the same facts in the same order: Silica merges a call's searches round-robin by rank, the
+      // first occurrence of a key winning, as `mergeFacts` does. It ranks facts without a value among
+      // them (and returns them as gaps), which Layman's store never holds: every fact it renders has one.
+      const groups = [{ limit: settings.facts, within: prefixes.turns }, { limit: SESSION_FACTS, within: prefixes.sessions }];
+      const results: SilicaLookup[][] = groups.map(() => []);
+      if (many && out.queries.length <= MAX_QUERIES) {
+        for (const [i, g] of groups.entries()) {
+          out.lookupCalls++;
+          results[i].push(await deps.silica.lookupMany({ queries: out.queries, ...g }));
+        }
+      } else {
+        for (const query of out.queries) {
+          for (const [i, g] of groups.entries()) {
+            out.lookupCalls++;
+            results[i].push(await deps.silica.lookup({ query, ...g }));
+          }
+        }
       }
+      out.coverage ??= results[0][0]?.coverage ?? null;
+      const [turnLists, sessionLists] = results.map((rs) => rs.map((r) => r.facts ?? []));
+      const cut = results.flat().reduce((n, r) => n + (r.truncated?.omitted?.facts ?? 0), 0);
       const turnFacts = mergeFacts(turnLists, settings.facts);
       const sessionFacts = mergeFacts(sessionLists, SESSION_FACTS);
       // A follow-up's carried facts: those of its scope, at most `MAX_CARRIED` and never more than the

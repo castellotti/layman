@@ -51,6 +51,18 @@ export function takesWithin(tools: SilicaTool[]): boolean {
   return Boolean(props && 'within' in props);
 }
 
+/**
+ * Whether the service's `silica_lookup` takes `queries` (several searches answered by one call, under
+ * one hold of Silica's state): then a question's searches are one call per prefix group, not one each.
+ */
+export function takesQueries(tools: SilicaTool[]): boolean {
+  const props = tools.find((t) => t.name === 'silica_lookup')?.inputSchema?.properties;
+  return Boolean(props && 'queries' in props);
+}
+
+/** Searches Silica takes in one `queries` lookup (`MAX_LOOKUP_QUERIES` in its `core/src/lookup.ts`). */
+export const MAX_QUERIES = 8;
+
 interface RpcReply {
   result?: { structuredContent?: unknown; content?: Array<{ type?: string; text?: string }>; isError?: boolean; tools?: unknown };
   error?: { code?: number; message?: string };
@@ -126,6 +138,14 @@ export class SilicaClient {
   }
 
   lookup(args: { query: string; limit: number; within?: string[] }, deadlineMs?: number): Promise<SilicaLookup> {
+    return this.call<SilicaLookup>('silica_lookup', { ...args, store: STORE_ID }, { deadlineMs });
+  }
+
+  /**
+   * Several searches in one lookup (`takesQueries`): Silica merges their facts round-robin by rank, the
+   * first occurrence of a key winning, at most `limit` with a value.
+   */
+  lookupMany(args: { queries: string[]; limit: number; within?: string[] }, deadlineMs?: number): Promise<SilicaLookup> {
     return this.call<SilicaLookup>('silica_lookup', { ...args, store: STORE_ID }, { deadlineMs });
   }
 

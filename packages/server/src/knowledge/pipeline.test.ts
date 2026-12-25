@@ -25,10 +25,32 @@ async function setup() {
   return { db, ...g };
 }
 
+/**
+ * Silica's merge of a `queries` lookup (its `core/src/lookup.ts`, `merge`), written out apart from
+ * Layman's `mergeFacts` so the test compares two rules: round-robin by rank, the first occurrence of a
+ * key winning, at most `limit` facts (those it returns all have a value; the others are its gaps).
+ */
+function silicaMerge(picks: SilicaFact[][], limit: number): SilicaFact[] {
+  const out: SilicaFact[] = [];
+  const seen = new Set<string>();
+  const depth = Math.max(0, ...picks.map((p) => p.length));
+  for (let rank = 0; rank < depth; rank++) {
+    for (const own of picks) {
+      const fact = own[rank];
+      if (fact === undefined || seen.has(fact.key as string) || out.length >= limit) continue;
+      seen.add(fact.key as string);
+      out.push(fact);
+    }
+  }
+  return out;
+}
+
 interface Fakes {
   /** Answers a lookup; by default by its `within`: turns get `turns`, sessions get `sessions`. */
   lookup?: (args: { query: string; limit: number; within?: string[] }) => SilicaLookup | Promise<SilicaLookup>;
   within?: boolean;
+  /** The service takes `queries`: `lookupMany` then answers by Silica's merge of `lookup`'s answers. */
+  queries?: boolean;
   model?: (system: string, user: string) => string | Promise<string>;
   expandQueries?: boolean;
   verify?: (keys: string[]) => SilicaVerifyKeys | Promise<SilicaVerifyKeys>;
@@ -36,6 +58,7 @@ interface Fakes {
 
 function deps(generator: Awaited<ReturnType<typeof setup>>['generator'], fakes: Fakes = {}) {
   const lookups: Array<{ query: string; limit: number; within?: string[] }> = [];
+  const manyLookups: Array<{ queries: string[]; limit: number; within?: string[] }> = [];
   const prompts: Array<{ system: string; user: string; maxTokens: number; model?: string }> = [];
   const verifies: string[][] = [];
   const d: PipelineDeps = {
@@ -45,7 +68,16 @@ function deps(generator: Awaited<ReturnType<typeof setup>>['generator'], fakes: 
         lookups.push(args);
         return fakes.lookup ? fakes.lookup(args) : { facts: [] };
       },
-      tools: async () => [{ name: 'silica_lookup', inputSchema: { properties: { query: {}, ...(fakes.within === false ? {} : { within: {} }) } } }],
+      lookupMany: async (args) => {
+        manyLookups.push(args);
+        const { queries, ...rest } = args;
+        const answers = await Promise.all(queries.map(async (query) => (fakes.lookup ? fakes.lookup({ query, ...rest }) : { facts: [] })));
+        return { ...answers[0], facts: silicaMerge(answers.map((a) => a.facts ?? []), args.limit) };
+      },
+      tools: async () => [{
+        name: 'silica_lookup',
+        inputSchema: { properties: { query: {}, ...(fakes.within === false ? {} : { within: {} }), ...(fakes.queries ? { queries: {} } : {}) } },
+      }],
       verify: async (keys) => {
         verifies.push(keys);
         return fakes.verify ? fakes.verify(keys) : { facts: [] };
@@ -64,7 +96,7 @@ function deps(generator: Awaited<ReturnType<typeof setup>>['generator'], fakes: 
     startCommand: () => 'silica mcp --http --config /data/silica/silica.config.yaml',
     now: () => T0,
   };
-  return { deps: d, lookups, prompts, verifies };
+  return { deps: d, lookups, manyLookups, prompts, verifies };
 }
 
 const steps = (o: QueryOutcome) => o.steps.map((s) => [s.kind, s.ok]);
@@ -134,6 +166,41 @@ describe('runQuery', () => {
       'turns/s-garden/s-garden-p0#turn', 'turns/s-garden/s-garden-p1#turn', 'turns/s-code/s-code-p0#turn',
       'sessions/s-garden#turns', 'sessions/s-code#turns', 'sessions/s-garden#started',
     ]);
+  });
+
+  it('with a service that takes queries, makes one call per group with every search, and finds the same facts in the same order', async () => {
+    const { generator } = await setup();
+    // Three searches that overlap and run past the limit, so the merge's order and cut both count.
+    const turns: Record<string, SilicaFact[]> = {
+      a: [turnFact('s-garden', 0), turnFact('s-garden', 1), turnFact('s-code', 0)],
+      b: [turnFact('s-garden', 1), turnFact('s-code', 0), turnFact('s-garden', 0)],
+      c: [turnFact('s-code', 0), ...Array.from({ length: 8 }, (_, i) => turnFact('s-garden', 10 + i))],
+    };
+    const fakes = (queries: boolean): Fakes => ({
+      queries,
+      model: (system) => (system.startsWith('You turn') ? '{"queries": ["b", "c"]}' : 'Answer [1].'),
+      lookup: (q) => ({
+        coverage: 'covered',
+        facts: q.within?.[0] === 'turns/' ? turns[q.query] : ['turns', 'started', 'harness', 'project'].map((f) => sessionFact(q.query === 'a' ? 's-garden' : 's-code', f)),
+      }),
+    });
+    const one = deps(generator, fakes(false));
+    const many = deps(generator, fakes(true));
+    const before = await runQuery('a', ALL, one.deps);
+    const after = await runQuery('a', ALL, many.deps);
+    expect(after.facts).toEqual(before.facts);
+    expect(after.facts).toHaveLength(8 + SESSION_FACTS);
+    expect(after.coverage).toBe(before.coverage);
+    expect(after.steps.find((s) => s.kind === 'lookup')!.detail).toBe(before.steps.find((s) => s.kind === 'lookup')!.detail);
+    expect(one.lookups).toHaveLength(6);
+    expect(one.manyLookups).toEqual([]);
+    expect(many.lookups).toEqual([]);
+    expect(many.manyLookups).toEqual([
+      { queries: ['a', 'b', 'c'], limit: 8, within: ['turns/'] },
+      { queries: ['a', 'b', 'c'], limit: SESSION_FACTS, within: ['sessions/'] },
+    ]);
+    // The call count is kept, not shown.
+    expect([before.lookupCalls, after.lookupCalls]).toEqual([6, 2]);
   });
 
   it('falls back to the question when the plan is not JSON, answers, and reads the citations', async () => {

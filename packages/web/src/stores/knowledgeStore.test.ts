@@ -7,7 +7,7 @@ const q = (over: Partial<KnowledgeQuery>): KnowledgeQuery => ({
   id: 'q', askedAt: 0, question: 'Q?', scope: { sessions: null, from: null, to: null, interim: false, tools: false },
   threadId: 'q', parentId: null, reanswerOf: null, modelChoice: '',
   status: 'running', answer: null, model: null, tokens: null, latencyMs: null, steps: [], facts: [], queries: [],
-  coverage: null, left: 0, missing: 0, error: null, proposedNote: null, ...over,
+  coverage: null, left: 0, missing: 0, error: null, proposedNote: null, lookupCalls: 0, ...over,
 });
 
 describe('knowledgeStore', () => {

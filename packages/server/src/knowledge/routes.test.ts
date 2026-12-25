@@ -81,6 +81,8 @@ function setup(enabled = true) {
           if (hold.until) await hold.until;
           return { facts: a.within?.[0]?.startsWith('turns') ? [{ key: 'turns/s-code/s-code-p0#turn', title: 'Fix it', value: 'Done.', verdict: { level: 're-derived', verified: true } }] : [] };
         },
+        // The service here does not take `queries`, so the pipeline never calls this.
+        lookupMany: async () => { throw new Error('lookupMany: not offered'); },
         tools: async () => {
           state.calls.tools++;
           return [{ name: 'silica_lookup', inputSchema: { properties: { within: {} } } }];

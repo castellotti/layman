@@ -345,7 +345,13 @@ the turns' interim messages and tool names as well as the turns. It goes through
    model that reasons before it answers spends most of a smaller allowance thinking and returns nothing. A
    reply that is not the expected JSON falls back to the question as asked.
 3. **Lookup** (Silica). Each search is a `silica_lookup` confined to the scope with `within` (the turn
-   folders, or single turns when a time range cuts a session), one search at a time. Silica ranks the
+   folders, or single turns when a time range cuts a session), one search at a time. A Silica whose
+   `silica_lookup` takes `queries` (several searches in one call; its tool list says so, and Layman
+   reads that from the same `tools/list` it already asks) gets every search in **one call for the
+   turns and one for the sessions**, under one hold of Silica's state, instead of two calls per search.
+   That is faster and finds the same facts in the same order: Silica merges the searches round-robin
+   by rank, the first occurrence of a fact winning, as Layman merges separate calls. An older Silica
+   gets one call per search, as before; nothing needs setting either way. Silica ranks the
    facts and checks each against its source before returning it. The session concepts are searched
    **separately**, at most 3 facts per question, listed after the turns: they hold small fields (harness,
    project, turn count, dates) and a session whose name matches the question would otherwise fill every
