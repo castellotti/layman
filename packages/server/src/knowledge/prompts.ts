@@ -270,9 +270,10 @@ export function batchRecords(question: string, records: RecordForModel[]): Recor
     const whole = group.reduce((n, r) => n + size(r), 0);
     if (length + whole > MAX_RECORDS_CHARS) close();
     for (const r of group) {
-      if (length + size(r) > MAX_RECORDS_CHARS) close();
+      const n = size(r);
+      if (length + n > MAX_RECORDS_CHARS) close();
       batch.push(r);
-      length += size(r);
+      length += n;
     }
   }
   close();
@@ -292,6 +293,7 @@ export function combineGroups(parts: string[]): string[][] {
   const groups: string[][] = [];
   let length = 0;
   for (const p of parts) {
+    // The part and the `Part n:` line and blank lines combineMessage puts around it.
     const size = p.length + 12;
     const last = groups[groups.length - 1];
     if (last && (last.length < 2 || length + size <= MAX_RECORDS_CHARS)) {

@@ -269,8 +269,7 @@ const modelOptions = (maxTokens: number, temperature: number, model?: string) =>
 /**
  * The answer step, on `out.facts`: writes the answer, the model and its use into `out` and marks
  * the facts it cites. A failure is the step's (it says why); the facts stand. With `options.thorough`
- * and more records than one prompt holds, each batch is answered alone (`PARTIAL_SYSTEM`) and the
- * parts' answers combined (`COMBINE_SYSTEM`); the tokens and time are the calls' sums.
+ * and more records than one prompt holds, it is answered in parts (`answerInParts`).
  */
 async function answerStep(
   question: string,
@@ -296,49 +295,12 @@ async function answerStep(
         value: f.value,
       }));
       const batches = options.thorough ? batchRecords(question, records) : [records];
-      let reply: Completion;
-      if (batches.length === 1) {
-        reply = await model.complete(ANSWER_SYSTEM, answerMessage(question, records, history).text, opts);
-      } else {
-        const parts: string[] = [];
-        const used = { input: 0, output: 0, ms: 0 };
-        const add = (r: Completion) => {
-          used.input += r.tokens.input;
-          used.output += r.tokens.output;
-          used.ms += r.latencyMs;
-        };
-        for (const [i, batch] of batches.entries()) {
-          s.detail = `Part ${i + 1} of ${batches.length}`;
-          changed();
-          const r = await model.complete(PARTIAL_SYSTEM, answerMessage(question, batch, history).text, opts);
-          add(r);
-          // A part proposes no note; only the combined answer may.
-          const part = parseNote(r.text).answer;
-          if (!isNothing(part)) parts.push(part);
-        }
-        s.detail = `Combining ${batches.length} parts`;
-        changed();
-        const notes = records.filter((r) => r.note);
-        // Parts too long for one combine are combined in groups first, as often as needed: the last
-        // call is held to the same size as a batch of records.
-        let layer = parts;
-        for (let groups = combineGroups(layer); groups.length > 1; groups = combineGroups(layer)) {
-          const next: string[] = [];
-          for (const group of groups) {
-            if (group.length === 1) {
-              next.push(group[0]);
-              continue;
-            }
-            const r = await model.complete(COMBINE_SYSTEM, combineMessage(question, group, notes, history), opts);
-            add(r);
-            next.push(parseNote(r.text).answer);
-          }
-          layer = next;
-        }
-        const combined = await model.complete(COMBINE_SYSTEM, combineMessage(question, layer, notes, history), opts);
-        add(combined);
-        reply = { ...combined, tokens: { input: used.input, output: used.output }, latencyMs: used.ms };
-      }
+      const reply = batches.length === 1
+        ? await model.complete(ANSWER_SYSTEM, answerMessage(question, records, history).text, opts)
+        : await answerInParts(question, batches, records.filter((r) => r.note), history, model, opts, (detail) => {
+            s.detail = detail;
+            changed();
+          });
       // A proposed note is kept beside the answer, never in it, and never saved here.
       const { answer, note } = parseNote(reply.text);
       out.answer = answer;
@@ -356,6 +318,50 @@ async function answerStep(
   } catch {
     // The step says why; the facts stand.
   }
+}
+
+/**
+ * A Thorough answer in parts: each batch answered alone (`PARTIAL_SYSTEM`), the parts that found
+ * something combined (`COMBINE_SYSTEM`) into one reply, whose tokens and time are the calls' sums.
+ * `progress` is told before each part and before combining.
+ */
+async function answerInParts(
+  question: string,
+  batches: RecordForModel[][],
+  notes: RecordForModel[],
+  history: Exchange[],
+  model: NonNullable<ReturnType<PipelineDeps['model']>>,
+  opts: ReturnType<typeof modelOptions>,
+  progress: (detail: string) => void,
+): Promise<Completion> {
+  const used = { input: 0, output: 0, ms: 0 };
+  const call = async (system: string, text: string): Promise<Completion> => {
+    const r = await model.complete(system, text, opts);
+    used.input += r.tokens.input;
+    used.output += r.tokens.output;
+    used.ms += r.latencyMs;
+    return r;
+  };
+  // A part proposes no note; only the combined answer may.
+  const answerOf = (r: Completion) => parseNote(r.text).answer;
+  const parts: string[] = [];
+  for (const [i, batch] of batches.entries()) {
+    progress(`Part ${i + 1} of ${batches.length}`);
+    const part = answerOf(await call(PARTIAL_SYSTEM, answerMessage(question, batch, history).text));
+    if (!isNothing(part)) parts.push(part);
+  }
+  progress(`Combining ${batches.length} parts`);
+  // Parts too long for one combine are combined in groups first, as often as needed: the last
+  // call is held to the same size as a batch of records.
+  let layer = parts;
+  for (let groups = combineGroups(layer); groups.length > 1; groups = combineGroups(layer)) {
+    layer = [];
+    for (const group of groups) {
+      layer.push(group.length === 1 ? group[0] : answerOf(await call(COMBINE_SYSTEM, combineMessage(question, group, notes, history))));
+    }
+  }
+  const combined = await call(COMBINE_SYSTEM, combineMessage(question, layer, notes, history));
+  return { ...combined, tokens: { input: used.input, output: used.output }, latencyMs: used.ms };
 }
 
 /** A note fact's record from Layman's notes (the end date and conversation it shows), when it has one. */
@@ -474,9 +480,8 @@ async function quickRecords(
  * through `withinFor`): its best `THOROUGH_PER_SESSION` turn facts, then its session fact only when
  * those found any (a session with none is left out). It stops at `budget` facts (`MAX_THOROUGH_FACTS`
  * less the notes), less the places a follow-up's carried facts keep, and says how many sessions it did
- * not read. A follow-up's
- * carried facts that no session brought again are checked again and placed last. `progress` is told
- * after each session.
+ * not read. A follow-up's carried facts that no session brought again are checked again and placed
+ * last. `progress` is told after each session.
  */
 async function thoroughRecords(
   order: string[],
