@@ -132,7 +132,7 @@ describe.skipIf(!present)('the pipeline, against Silica', () => {
       }),
     });
     // The same service with `queries` hidden from its tool list: the one-call-per-search path.
-    const older = Object.assign(Object.create(Object.getPrototypeOf(client)) as SilicaClient, client, {
+    const older = Object.assign(Object.create(client) as SilicaClient, {
       tools: async () => (await client.tools()).map((t) => (t.name === 'silica_lookup'
         ? { ...t, inputSchema: { properties: Object.fromEntries(Object.entries(t.inputSchema?.properties ?? {}).filter(([k]) => k !== 'queries')) } }
         : t)),

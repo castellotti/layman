@@ -47,8 +47,7 @@ export interface SilicaTool {
 
 /** Whether the service's `silica_lookup` takes `within` (Silica after the scoped-search change). */
 export function takesWithin(tools: SilicaTool[]): boolean {
-  const props = tools.find((t) => t.name === 'silica_lookup')?.inputSchema?.properties;
-  return Boolean(props && 'within' in props);
+  return lookupTakes(tools, 'within');
 }
 
 /**
@@ -56,8 +55,12 @@ export function takesWithin(tools: SilicaTool[]): boolean {
  * one hold of Silica's state): then a question's searches are one call per prefix group, not one each.
  */
 export function takesQueries(tools: SilicaTool[]): boolean {
+  return lookupTakes(tools, 'queries');
+}
+
+function lookupTakes(tools: SilicaTool[], arg: string): boolean {
   const props = tools.find((t) => t.name === 'silica_lookup')?.inputSchema?.properties;
-  return Boolean(props && 'queries' in props);
+  return Boolean(props && arg in props);
 }
 
 /** Searches Silica takes in one `queries` lookup (`MAX_LOOKUP_QUERIES` in its `core/src/lookup.ts`). */
