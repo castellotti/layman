@@ -190,7 +190,6 @@ describe('runQuery', () => {
     const after = await runQuery('a', ALL, many.deps);
     expect(after.facts).toEqual(before.facts);
     expect(after.facts).toHaveLength(8 + SESSION_FACTS);
-    expect(after.coverage).toBe(before.coverage);
     expect(after.steps.find((s) => s.kind === 'lookup')!.detail).toBe(before.steps.find((s) => s.kind === 'lookup')!.detail);
     expect(one.lookups).toHaveLength(6);
     expect(one.manyLookups).toEqual([]);

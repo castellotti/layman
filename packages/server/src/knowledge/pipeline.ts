@@ -446,6 +446,7 @@ export async function runQuery(
           }
         }
       }
+      // The question's own coverage with one call per search; with `queries`, Silica's over all of them.
       out.coverage ??= results[0][0]?.coverage ?? null;
       const [turnLists, sessionLists] = results.map((rs) => rs.map((r) => r.facts ?? []));
       const cut = results.flat().reduce((n, r) => n + (r.truncated?.omitted?.facts ?? 0), 0);

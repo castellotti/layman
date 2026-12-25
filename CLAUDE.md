@@ -785,7 +785,10 @@ Rules that must not be relaxed casually:
   `mergeFacts`'s rule, and ranks facts without a value among them (returned as gaps), which Layman's store
   never holds: every fact it renders has a value. `pipeline.test.ts` holds the two paths to each other
   with a fake that merges by Silica's rule, and `pipeline.silica.test.ts` against the real service when
-  its checkout takes `queries`. `lookupCalls` in the trace counts the calls (not shown).
+  its checkout takes `queries`. `lookupCalls` in the trace counts the calls (not shown). Two things do
+  change with `queries`, by design: the searches share one call's deadline (Silica's 20 s, set in the
+  deployment file), so on a slow store a fact may come back unverified for time where its own call would
+  have checked it; and the kept `coverage` (not shown) is Silica's over every search, not the question's alone.
 - **The service must run with `--max-output`** (`MAX_OUTPUT`, in the start command and the deployment
   file's comment): Silica's default 32,000 characters dropped every fact of a lookup whose first turn was
   long. A cut (`truncated.omitted.facts`) is reported in the lookup step.
