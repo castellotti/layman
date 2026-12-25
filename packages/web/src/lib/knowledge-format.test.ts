@@ -9,7 +9,7 @@ const GEN = Date.UTC(2026, 11, 12, 14, 2);
 const base: StoreStatus = {
   dir: '~/.local/share/layman/silica/store', exists: true, foreign: false,
   sessions: 1259, turns: 8484, files: 25000, bytes: 96_000_000,
-  generatedAt: GEN, updatedAt: GEN, behind: 3, outdated: false, running: null,
+  generatedAt: GEN, updatedAt: GEN, behind: 3, outdated: false, notes: 0, notesBehind: 0, running: null,
 };
 
 describe('the store line', () => {
@@ -31,6 +31,13 @@ describe('the store line', () => {
     expect(storeLine({ ...base, behind: 1259, outdated: true }, 'UTC'))
       .toBe('1,259 sessions · 8,484 turns · 96 MB · generated 12 Dec 14:02 · written by an earlier Layman: Update rewrites it');
     expect(storeLine({ ...base, exists: false })).toBe('No store yet.');
+    // Notes are counted, and those not written yet named apart: the next question writes them.
+    expect(storeLine({ ...base, behind: 0, notes: 2 }, 'UTC'))
+      .toBe('1,259 sessions · 8,484 turns · 2 notes · 96 MB · generated 12 Dec 14:02 · in step with the records');
+    expect(storeLine({ ...base, behind: 0, notes: 2, notesBehind: 1 }, 'UTC'))
+      .toBe('1,259 sessions · 8,484 turns · 2 notes · 96 MB · generated 12 Dec 14:02 · 1 note to write at the next question');
+    expect(storeLine({ ...base, notesBehind: 1 }, 'UTC'))
+      .toBe('1,259 sessions · 8,484 turns · 96 MB · generated 12 Dec 14:02 · 3 sessions behind · 1 note to write at the next question');
     expect(storeLine({ ...base, exists: false, foreign: true })).toMatch(/^This folder holds something else/);
   });
 });
@@ -84,7 +91,12 @@ describe('the legend', () => {
     expect(verdictState({ verdict: v('terms-present', 'drifted'), repaired: false })).toBe('terms');
     expect(verdictState({ verdict: v('unverified', 'source-unreachable'), repaired: false })).toBe('unverified');
     expect(verdictState({ verdict: v('unverified', 'not-covered'), repaired: false })).toBe('gap');
-    expect(verdictState({ verdict: v('attested'), repaired: false })).toBe('unverified');
+    // A note: Silica's attested is the person's word; a note no longer attested has expired.
+    expect(verdictState({ verdict: v('attested'), repaired: false })).toBe('note');
+    expect(verdictState({ kind: 'note', verdict: v('unverified', 'expired'), repaired: false })).toBe('noteExpired');
+    expect(verdictState({ kind: 'turn', verdict: v('unverified', 'expired'), repaired: false })).toBe('unverified');
+    // A note's other problems are said as such: renewing would not mend them.
+    expect(verdictState({ kind: 'note', verdict: v('unverified', 'no-source'), repaired: false })).toBe('unverified');
     expect(verdictState({ verdict: v('something-new'), repaired: false })).toBe('unverified');
   });
   it('says what each means, the problem in words, and an unknown level as Silica said it', () => {
@@ -93,6 +105,10 @@ describe('the legend', () => {
     expect(stateSentence({ verdict: v('unverified', 'new-problem'), repaired: false })).toBe('Silica said: new-problem.');
     expect(stateSentence({ verdict: v('something-new'), repaired: false })).toContain('“something-new”');
     expect(stateSentence({ verdict: v('unverified'), repaired: false })).toBe(KNOWLEDGE_LEGEND.unverified.sentence);
+    const until = Date.UTC(2027, 11, 1, 12);
+    expect(stateSentence({ kind: 'note', verdict: v('attested'), repaired: false, note: { id: 'n', expiresAt: until, queryId: null } }, 'UTC'))
+      .toBe('Something you told Layman, valid until 1 Dec 2027; not checked against a record.');
+    expect(stateSentence({ kind: 'note', verdict: v('attested'), repaired: false })).toBe(KNOWLEDGE_LEGEND.note.sentence);
   });
   it('gives every state a word and a glyph of its own', () => {
     const glyphs = KNOWLEDGE_STATES.map((k) => KNOWLEDGE_LEGEND[k].glyph);

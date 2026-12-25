@@ -67,6 +67,29 @@ export function Centered({ children }: { children: React.ReactNode }) {
   );
 }
 
+/**
+ * A write started by a click: `busy` while it runs, its refusal in words until the next one. `run`
+ * resolves whether it succeeded, so a caller can close a field only then.
+ */
+export function useWrite(): { busy: boolean; error: string | null; run: (act: () => Promise<unknown>) => Promise<boolean> } {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (act: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await act();
+      return true;
+    } catch (err) {
+      setError((err as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, error, run };
+}
+
 /** A text button that reads as a link. */
 export const linkButton: React.CSSProperties = {
   background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--accent)', fontSize: 'inherit', fontFamily: 'inherit',

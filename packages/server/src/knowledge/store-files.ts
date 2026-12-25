@@ -5,8 +5,8 @@
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
-import { randomBytes } from 'crypto';
-import { RENDER_FORMAT, STORE_CONFIG, renderIndexes, type RenderedEntry } from './render.js';
+import { createHash, randomBytes } from 'crypto';
+import { RENDER_FORMAT, STORE_CONFIG, renderIndexes, renderNote, renderNotes, type RenderedEntry, type StoreNote } from './render.js';
 import type { StoreSettings } from './source.js';
 
 /** Layman's bookkeeping: a dot-folder Silica never reads. Its presence is what makes a folder a Layman store. */
@@ -40,6 +40,12 @@ export interface Manifest {
   files: number;
   bytes: number;
   sessions: Record<string, ManifestSession>;
+  /**
+   * Each note in the store → a hash of the file written for it; absent is none. The file, not the note's
+   * save time, because more than its text moves it: `noteDays`, the address base, and its conversation
+   * being deleted (the link is dropped without a save).
+   */
+  notes?: Record<string, string>;
 }
 
 export class StoreError extends Error {}
@@ -117,17 +123,18 @@ export function writeIfChanged(root: string, rel: string, text: string): boolean
   return writeIfDiffers(ensureInside(root, rel), text);
 }
 
-/** Deletes a store file, then its folders up to the root while they are empty. True when it deleted. */
-export function removeStoreFile(root: string, rel: string): boolean {
+/** Deletes a store file, then its folders up to the root while they are empty. The bytes it held, or null when absent. */
+export function removeStoreFile(root: string, rel: string): number | null {
   const path = ensureInside(root, rel);
-  if (!existsSync(path)) return false;
+  if (!existsSync(path)) return null;
+  const size = statSync(path).size;
   unlinkSync(path);
   const base = resolve(root);
   for (let dir = dirname(path); within(dir, base); dir = dirname(dir)) {
     if (readdirSync(dir).length > 0) break;
     rmdirSync(dir);
   }
-  return true;
+  return size;
 }
 
 /** The store-relative paths of everything a session put in the store, from its manifest entry. */
@@ -144,11 +151,40 @@ export function entryFiles(e: RenderedEntry): string[] {
   return files;
 }
 
-/** The root index, the folder indexes and Silica's store policy, from the manifest's entries. */
-export function storeRoot(entries: RenderedEntry[]): Map<string, string> {
-  const files = renderIndexes(entries);
+/** What the store's notes are rendered from: the notes, the address base and `silica.noteDays`. */
+export interface NotesInput {
+  notes: StoreNote[];
+  baseUrl: string;
+  noteDays: number;
+}
+
+/**
+ * The root index, the folder indexes and Silica's store policy, from the manifest's entries, and
+ * every note's concept with the notes folder's index. Notes are few and small, and always canonical
+ * (nothing else writes them), so they are rendered whole whenever the root is.
+ */
+export function storeRoot(entries: RenderedEntry[], notes: NotesInput): Map<string, string> {
+  const files = renderIndexes(entries, notes.notes.length > 0);
+  for (const [rel, text] of renderNotes(notes.notes, notes.baseUrl, notes.noteDays)) files.set(rel, text);
   files.set('.silica/config.yaml', STORE_CONFIG);
   return files;
+}
+
+/** A note file's hash, as the manifest records it. */
+const noteHash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
+
+/** The manifest's record of the notes written: each note's file hash (absent without notes). */
+export function notesRecord(input: NotesInput): Pick<Manifest, 'notes'> {
+  if (input.notes.length === 0) return {};
+  return { notes: Object.fromEntries(input.notes.map((n) => [n.id, noteHash(renderNote(n, input.baseUrl, input.noteDays))])) };
+}
+
+/** Notes the store does not match: added, deleted, or whose file would now differ from the one written. */
+export function notesBehind(m: Manifest, input: NotesInput): number {
+  const kept = m.notes ?? {};
+  const now = notesRecord(input).notes ?? {};
+  const changed = Object.entries(now).filter(([id, hash]) => kept[id] !== hash).length;
+  return changed + Object.keys(kept).filter((id) => !(id in now)).length;
 }
 
 /** The store was written by another `renderSession` than this one's: Update rewrites every session. */

@@ -6,7 +6,7 @@ import { MANIFEST, StoreError, ensureInside, readManifest } from './store-files.
 import { RENDER_FORMAT } from './render.js';
 import * as fs from 'fs';
 import { StoreBusyError, swapInto } from './generator.js';
-import { REMOTE, addTurn, makeDb, makeGenerator, seed, storeTree as tree } from './testing.js';
+import { REMOTE, T0, addTurn, makeDb, makeGenerator, seed, storeTree as tree } from './testing.js';
 
 function garden() {
   const db = makeDb();
@@ -377,5 +377,79 @@ describe('ensureInside', () => {
     const outside = mkdtempSync(join(tmpdir(), 'layman-outside-'));
     symlinkSync(outside, join(root, 'out'));
     expect(() => ensureInside(root, 'out/x.md')).toThrow(StoreError);
+  });
+});
+
+describe('notes in the store', () => {
+  const beta = { id: 'n-beta', text: 'Beta was retired in March.', updatedAt: T0, queryId: 'q-1' };
+  const alpha = { id: 'n-alpha', text: 'Alpha runs the build.', updatedAt: T0, queryId: null };
+  const notesIn = (dir: string) => Object.keys(tree(dir)).filter((p) => p.startsWith('notes/'));
+
+  it('Generate writes every note, and Generate twice gives the same bytes', async () => {
+    const db = garden();
+    const a = makeGenerator(db);
+    const b = makeGenerator(db);
+    a.where.notes = b.where.notes = [beta, alpha];
+    await a.generator.generate();
+    await b.generator.generate();
+    expect(tree(a.dir)).toEqual(tree(b.dir));
+    expect(notesIn(a.dir)).toEqual(['notes/index.md', 'notes/n-alpha.md', 'notes/n-beta.md']);
+    expect(tree(a.dir)['index.md']).toContain('* [Notes](notes/)');
+    expect(Object.keys(readManifest(a.dir)!.notes!).sort()).toEqual(['n-alpha', 'n-beta']);
+    expect(a.generator.status()).toMatchObject({ notes: 2, notesBehind: 0 });
+  });
+
+  it('a store without notes is what it was before notes existed', async () => {
+    const g = makeGenerator(garden());
+    await g.generator.generate();
+    expect(notesIn(g.dir)).toEqual([]);
+    expect(tree(g.dir)['index.md']).not.toContain('Notes');
+    expect(readManifest(g.dir)).not.toHaveProperty('notes');
+  });
+
+  it('counts notes added, changed, deleted or given a new length as behind, and Update writes them', async () => {
+    const g = makeGenerator(garden());
+    g.where.notes = [beta];
+    await g.generator.generate();
+    g.where.notes = [{ ...beta, text: 'Beta was retired in April.', updatedAt: T0 + 1000 }, alpha];
+    expect(g.generator.status()).toMatchObject({ notesBehind: 2, behind: 0 });
+    let r = await g.generator.update();
+    expect(r.written).toBe(3);
+    expect(tree(g.dir)['notes/n-beta.md']).toContain('Beta was retired in April.');
+    expect(g.generator.status().notesBehind).toBe(0);
+    g.where.noteDays = 30;
+    expect(g.generator.status().notesBehind).toBe(2);
+    await g.generator.update();
+    g.where.notes = [];
+    expect(g.generator.status().notesBehind).toBe(2);
+    r = await g.generator.update();
+    expect(r.removed).toBe(3);
+    expect(notesIn(g.dir)).toEqual([]);
+    expect(tree(g.dir)['index.md']).not.toContain('Notes');
+    expect(readManifest(g.dir)).not.toHaveProperty('notes');
+  });
+
+  it('counts a note whose file would change without a save as behind: a new address base, its conversation deleted', async () => {
+    const g = makeGenerator(garden());
+    g.where.notes = [beta];
+    await g.generator.generate();
+    g.where.baseUrl = 'http://layman.example:9999';
+    expect(g.generator.status().notesBehind).toBe(1);
+    await g.generator.update();
+    expect(g.generator.status().notesBehind).toBe(0);
+    // Deleting its question unlinks the note without moving its save time.
+    g.where.notes = [{ ...beta, queryId: null }];
+    expect(g.generator.status().notesBehind).toBe(1);
+  });
+
+  it('Remove then Generate writes the notes again: the database holds them', async () => {
+    const g = makeGenerator(garden());
+    g.where.notes = [beta];
+    await g.generator.generate();
+    const before = tree(g.dir);
+    await g.generator.remove();
+    expect(existsSync(g.dir)).toBe(false);
+    await g.generator.generate();
+    expect(tree(g.dir)).toEqual(before);
   });
 });

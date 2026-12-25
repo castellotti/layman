@@ -34,6 +34,10 @@ export interface StoreStatus {
   behind: number;
   /** Written by an older Layman (the server's `RENDER_FORMAT`): every session is behind until Update. */
   outdated: boolean;
+  /** Notes in the store. */
+  notes: number;
+  /** Notes the store does not match yet: the next question or Update writes them. */
+  notesBehind: number;
   running: StoreProgress | null;
 }
 
@@ -170,8 +174,9 @@ export function factLabel(fact: Pick<KnowledgeFact, 'kind' | 'key' | 'title' | '
 }
 
 /**
- * The store's one state line: "906 sessions · 5,902 turns · 88 MB · generated 12 Dec 14:02 ·
- * 3 sessions behind", or what to do when there is none.
+ * The store's one state line: "906 sessions · 5,902 turns · 2 notes · 88 MB · generated 12 Dec 14:02 ·
+ * 3 sessions behind", or what to do when there is none. Notes behind are named apart: the next
+ * question writes them, so they are no reason on their own to run Update.
  */
 export function storeLine(s: StoreStatus, zone?: string): string {
   if (s.foreign) return 'This folder holds something else. Choose an empty folder, or one that holds a Layman store.';
@@ -182,10 +187,12 @@ export function storeLine(s: StoreStatus, zone?: string): string {
   return [
     count(s.sessions, 'session'),
     count(s.turns, 'turn'),
+    s.notes > 0 ? count(s.notes, 'note') : '',
     formatBytes(s.bytes),
     when,
     s.outdated ? 'written by an earlier Layman: Update rewrites it'
-      : s.behind > 0 ? `${count(s.behind, 'session')} behind` : 'in step with the records',
+      : s.behind > 0 ? `${count(s.behind, 'session')} behind` : s.notesBehind > 0 ? '' : 'in step with the records',
+    s.notesBehind > 0 ? `${count(s.notesBehind, 'note')} to write at the next question` : '',
   ].filter(Boolean).join(' · ');
 }
 
@@ -211,7 +218,7 @@ export function silicaLine(s: SilicaState): { ok: boolean; text: string } {
 // ─── A question's checks ─────────────────────────────────────────────────────
 
 /** A fact's state as the tab shows it: one key per row of the legend. */
-export type KnowledgeStateKey = 'verified' | 'updated' | 'unchanged' | 'terms' | 'unverified' | 'gap';
+export type KnowledgeStateKey = 'verified' | 'updated' | 'unchanged' | 'terms' | 'unverified' | 'gap' | 'note' | 'noteExpired';
 
 export interface KnowledgeLegendEntry {
   /** The chip's word, shown as text everywhere (colour is never the only signal). */
@@ -219,7 +226,7 @@ export interface KnowledgeLegendEntry {
   /** A glyph of its own per state. */
   glyph: string;
   /** The theme token the chip is drawn in. */
-  token: 'ok' | 'info' | 'warn' | 'text-faint';
+  token: 'ok' | 'info' | 'warn' | 'accent' | 'text-faint';
   /** What the state means, in one sentence. */
   sentence: string;
 }
@@ -236,10 +243,12 @@ export const KNOWLEDGE_LEGEND: Record<KnowledgeStateKey, KnowledgeLegendEntry> =
   terms: { word: 'Not verified', glyph: '≈', token: 'warn', sentence: 'The record changed; only its words were found.' },
   unverified: { word: 'Not verified', glyph: '!', token: 'warn', sentence: 'Silica could not check it against the record.' },
   gap: { word: 'Not in the store', glyph: '–', token: 'text-faint', sentence: 'The store does not cover it.' },
+  note: { word: 'Your note', glyph: '✎', token: 'accent', sentence: 'Something you told Layman; not checked against a record.' },
+  noteExpired: { word: 'Note expired', glyph: '⌛', token: 'warn', sentence: 'Something you told Layman, past its date: renew it in Settings to have it taken as your word again.' },
 };
 
 /** The legend's rows in the order the user doc's table lists them. */
-export const KNOWLEDGE_STATES: readonly KnowledgeStateKey[] = ['verified', 'updated', 'unchanged', 'terms', 'unverified', 'gap'];
+export const KNOWLEDGE_STATES: readonly KnowledgeStateKey[] = ['verified', 'updated', 'unchanged', 'terms', 'unverified', 'gap', 'note', 'noteExpired'];
 
 /** Silica's `problem` values (its `PROBLEMS`), in words. */
 const PROBLEM_WORDS: Record<string, string> = {
@@ -254,9 +263,16 @@ const PROBLEM_WORDS: Record<string, string> = {
   deadline: 'The check ran out of time.',
 };
 
-/** A fact's state: a key of the legend. A correction Layman wrote makes a re-derived fact Updated. */
-export function verdictState(fact: { verdict: Pick<KnowledgeFact['verdict'], 'level' | 'problem'>; repaired: boolean }): KnowledgeStateKey {
+/**
+ * A fact's state: a key of the legend. A correction Layman wrote makes a re-derived fact Updated.
+ * Silica's `attested` is a note (the person's word); a note whose attestation lapsed (`expired`) is
+ * expired. Any other problem with a note (no source, a store problem) is said as Silica said it, since
+ * renewing would not help.
+ */
+export function verdictState(fact: { kind?: KnowledgeFact['kind']; verdict: Pick<KnowledgeFact['verdict'], 'level' | 'problem'>; repaired: boolean }): KnowledgeStateKey {
   const { level, problem } = fact.verdict;
+  if (level === 'attested') return 'note';
+  if (fact.kind === 'note' && (problem === 'expired' || !problem)) return 'noteExpired';
   if (level === 're-derived') return fact.repaired ? 'updated' : 'verified';
   if (level === 'unchanged') return 'unchanged';
   if (level === 'terms-present') return 'terms';
@@ -264,9 +280,17 @@ export function verdictState(fact: { verdict: Pick<KnowledgeFact['verdict'], 'le
   return 'unverified';
 }
 
+/** A date in words ("1 Dec 2027"), in the zone given or the browser's. */
+export function dayOf(ms: number, zone?: string): string {
+  return new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', ...(zone ? { timeZone: zone } : {}) });
+}
+
 /** What a fact's state means for this fact: the legend's sentence, Silica's problem, or the level Layman does not know. */
-export function stateSentence(fact: Pick<KnowledgeFact, 'verdict' | 'repaired'>): string {
+export function stateSentence(fact: Pick<KnowledgeFact, 'verdict' | 'repaired'> & Partial<Pick<KnowledgeFact, 'kind' | 'note'>>, zone?: string): string {
   const key = verdictState(fact);
+  if (key === 'note' && fact.note) {
+    return `Something you told Layman, valid until ${dayOf(fact.note.expiresAt, zone)}; not checked against a record.`;
+  }
   if (key !== 'unverified') return KNOWLEDGE_LEGEND[key].sentence;
   const { level, problem } = fact.verdict;
   if (problem) return PROBLEM_WORDS[problem] ?? `Silica said: ${problem}.`;

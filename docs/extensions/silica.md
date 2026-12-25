@@ -34,6 +34,7 @@ Go to **Settings → Extensions → Silica**. The settings are the `silica` bloc
 | `silica.facts` | `8` | Facts asked of Silica per search (1–20) |
 | `silica.maxAnswerTokens` | `1200` | The answer's length (100–8000) |
 | `silica.expandQueries` | `true` | Let the model turn a question into searches |
+| `silica.noteDays` | `365` | How long a note stays your word, in days from its last save (1–366) |
 
 `LAYMAN_SILICA_URL` and `LAYMAN_SILICA_TOKEN` set the URL and token at the lowest layer, for a Layman
 container started beside a Silica service. Settings overrides them. A value that came from these variables
@@ -149,7 +150,40 @@ one that both the container and a Silica on the host can see.
     interim/<sid>/<pid>.md  type: Turn messages  the agent's other messages in that turn
     tools/<sid>/<pid>.md    type: Turn tools     the tools the turn called, names only
     snapshots/<sid>.json    the source every fact of the session is checked against
+    notes/<id>.md           type: Note           a note you taught the tab (only when you have notes)
 ```
+
+### A note in the store
+
+Each note (see "Notes") is one concept, `notes/<id>.md`:
+
+```yaml
+---
+type: Note
+title: "The machines on the network are the sessions under ~/infra/."
+tags: ["note", "machines", "network", "sessions", "infra"]
+layman: { note: "<note id>", query: "<question id>" }
+sources:
+  - { id: said, resource: "http://localhost:8880/k/<question id>", title: "Said in this conversation" }
+x-silica:
+  v: 1
+  sources:
+    said: { kind: attested }
+  facts:
+    - { id: note, at: { body: true }, source: said, mode: attested, attest: { by: "human:layman-user", at: "2026-12-01T09:30:15Z", expires: "2027-12-01T09:30:15Z" } }
+---
+
+The machines on the network are the sessions under ~/infra/.
+```
+
+- The title is the note's first line, cut at 80 characters. The tags are `note` and the title's words
+  that are not common words, at most 8 in all, in Silica's tag form.
+- Its one fact is **attested**: Silica reports it as a person's word until `expires` (`at` plus
+  `silica.noteDays`) and as unverified once it has lapsed, and never checks it against a source. That
+  needs a source of kind `attested`; the store's policy allows no other source, and needs no change for it.
+- The source's resource is where it was said: the conversation (`/k/<id>`), or Layman's address for a note
+  written in Settings. It is provenance; Silica never fetches it.
+- `by` is always `human:layman-user`, never a name or an address.
 
 ### Names in the store
 
@@ -259,13 +293,20 @@ again to the same bytes, and nothing is ever read from it back into Layman's rec
 
   With nothing changed it writes nothing.
 - **Remove** deletes the store folder, and only one that holds `.layman/manifest.json`. Your records and
-  Silica's state are untouched.
+  Silica's state are untouched, and so are your notes: they are in the database, and the next Generate
+  writes them again.
+
+Generate and Update write every note; Update also removes the files of notes deleted since. A question
+does too, before it searches (see "How a question is answered"), so a note saved a moment ago is used at
+once. Saving a note never writes the store itself.
 
 The settings never let these touch Silica's own files. A store folder that is Layman's `silica` folder,
 holds it, or lies inside Silica's `state/` is refused.
 
 Only one operation runs at a time. Settings shows its progress ("412 of 1,259 sessions"), then a state line
-such as "906 sessions · 5,902 turns · 88 MB · generated 12 Dec 14:02 · 3 sessions behind".
+such as "906 sessions · 5,902 turns · 2 notes · 88 MB · generated 12 Dec 14:02 · 3 sessions behind". Notes
+added, changed or deleted since the store was written are named apart ("1 note to write at the next
+question"), as are all of them when `silica.noteDays` or the public URL changed.
 
 A session is **behind** when its records no longer match what the store was made from. That happens when:
 
@@ -290,12 +331,17 @@ the turns' interim messages and tool names as well as the turns. It goes through
    Settings catches them up). The settings used are those the store was made with: a change of
    harnesses or hosts takes effect at the next Update. **An existing concept file is never rewritten here.** Finding that one no
    longer matches its source is Silica's work, and the point of asking it. Settings counts a session
-   refreshed this way as behind until the next Update, which makes every file canonical again. With no
+   refreshed this way as behind until the next Update, which makes every file canonical again. The
+   notes are brought up to date too, whatever the scope: a changed note's file is written again and a
+   deleted note's removed (notes are always Layman's own text, so this is no correction to hide). With no
    store the question is refused: generate the store first.
 2. **Plan** (the model, only when one is set and `silica.expandQueries` is on). Before it, Layman asks
    Silica for its tools (`tools/list`, milliseconds): a service that is down, or too old to take `within`,
-   fails the question here, before the model is asked anything. The model then turns the question into up
-   to three keyword searches; the question itself is always the first. It may use 1,000 tokens, because a
+   fails the question here, before the model is asked anything. Then, with or without a model, it looks
+   up **your notes** with the question (at most 3, from `notes/` only, whatever sessions the scope names:
+   a note is your standing word; a scope with no turns searches nothing, notes included), so a note that
+   says what a name means can shape the searches. The model then turns the question into up
+   to three keyword searches, given the notes found; the question itself is always the first. It may use 1,000 tokens, because a
    model that reasons before it answers spends most of a smaller allowance thinking and returns nothing. A
    reply that is not the expected JSON falls back to the question as asked.
 3. **Lookup** (Silica). Each search is a `silica_lookup` confined to the scope with `within` (the turn
@@ -311,7 +357,11 @@ the turns' interim messages and tool names as well as the turns. It goes through
    refused and reported.
 5. **Answer** (the model, only when one is set and a fact was found). The model is given the question and
    the numbered facts, each cut at 6,000 characters and all at 60,000, and told to use only them and to
-   cite them as `[n]`. Facts Silica could not verify are marked so.
+   cite them as `[n]`. Facts Silica could not verify are marked so. Your notes come first, marked as your
+   own word, not checked against a record: the model follows a note that defines or corrects something
+   and says where an answer rests on one. When your latest message states such a thing, the model may end
+   its answer with one proposed note (see **Remember this?** below); it is taken off the answer, and never
+   saved without your click.
 
 Without a model the result is the checked facts themselves. A failed plan or answer leaves the facts
 standing; a failed prepare or lookup fails the question, with the reason (for an unreachable service, its
@@ -354,6 +404,8 @@ in a colour of the theme, so the colour is never the only sign.
 | `terms-present` | ≈ **Not verified** (amber) | The record changed; only the fact's words were found in it |
 | `unverified`, or a level Layman does not know | ! **Not verified** (amber) | Silica could not check it; the row says why in words (for example "The record says something else now") |
 | `unverified` with the problem `not-covered` | – **Not in the store** (grey) | The store does not cover it |
+| `attested` | ✎ **Your note** (accent) | Something you told Layman, valid until its date; not checked against a record |
+| a note no longer `attested` | ⌛ **Note expired** (amber) | Your note's time has passed; renew it in Settings |
 
 A correction Silica proposed but Layman refused (see Repair above) leaves the fact **Verified**: Silica
 still answered from the record, and the Repair step says what was refused.
@@ -372,13 +424,49 @@ of a deleted one then starts its conversation's history), or with its whole conv
 another host, as they say what one person asked. Each has an address, `/k/<id>`, which opens it in the Knowledge tab and which `/api/resolve` knows, and can be deleted. A
 question that was running when Layman stopped is marked failed at the next start.
 
+### Notes
+
+A **note** is something you taught the tab that should hold for later questions: a definition ("the
+machines on the network are the sessions under `~/infra/`"), a correction ("beta was retired in March"),
+or a fact. It is your word, not a record, and it is labelled so.
+
+Notes are kept in Layman's database (the `knowledge_notes` table), at most 500 of at most 1,000 characters
+each, through the PII filter as a question is. A note made in a conversation names the exchange it was
+made in (`queryId`), so it links back to it; once that exchange is deleted (alone, with its conversation,
+or as one of the oldest past 500), the note stays and its `queryId` becomes null. They are **local**: never synced to another host, as they say
+what one person believes. Each lasts `silica.noteDays` (default 365, at most 366) from its last save: an
+edit, or **Renew**, starts that time again.
+
+Why the database and not the store: the store is a function of Layman's records and settings. Generate
+replaces its folder, Remove deletes it, and Update rewrites every file Layman writes that differs. A fact
+that lived only in the store would be lost by Generate or Remove and could never be made again, and one
+written into a session's concept would be overwritten by Update. So a note is a record (with the
+conversation it came from), and the store holds a rendering of it, which Silica reports as a person's word
+with an end date, never as checked against a source.
+
+Every question is given the notes that match it (at most 3), whatever sessions it asks about (a scope with
+no turns searches nothing), and the Checks pane lists
+them first as **Your note** (✎, with its end date and a link to the conversation it was said in), or **Note
+expired** (⌛) once its time has passed: renew it in Settings to have it taken as your word again. A follow-up
+does not carry the notes its parent cited (it looks them up again), and an answer asked again proposes no
+note: the proposal belongs to the exchange that first answered the question. The lookup
+step says how many notes it found ("2 notes of yours"); they are not counted among the facts.
+
+**Remember this?** When an answer proposes a note, a card under it shows the note, which you can edit, with
+**Remember** (saved as a note linked to that exchange) and **Dismiss**. Either is kept with the exchange, so
+the card does not come back, in this tab or another. It is not printed.
+
+**Settings → Extensions → Silica → Notes** lists every note with when it was saved and until when it holds,
+a link to its conversation, and **Edit**, **Renew** and **Delete**, then a field to add one, and **Notes last
+(days)** (`silica.noteDays`).
+
 ### What is sent where
 
 - To the **Silica service** (`silica.url`): the search queries, the scope as folder names, and nothing
   else. Silica reads the store from disk.
 - To the **model** (Settings → Models, or the one chosen for the question), when one is set: the question
   (to plan searches), and the question with the facts found (to answer); for a follow-up, the conversation's
-  earlier questions and answers too. The facts are recorded text, already through the PII filter
+  earlier questions and answers too; and the notes found for the question, to both. The facts are recorded text, already through the PII filter
   when they were recorded; the question goes through the same filter before it is kept or sent.
 
 ## The Knowledge tab
@@ -595,11 +683,18 @@ All under `/api/knowledge/`, all 404 while the extension is off.
 | `GET /queries/:id` | One exchange, whole; an unambiguous id prefix of 8 or more characters works |
 | `GET /threads/:id` | A conversation by its `threadId`, or by any of its exchanges' ids or a prefix: `{ threadId, exchanges }`, oldest first, without steps and facts. The `threadId` still works once its first exchange is gone |
 | `DELETE /queries/:id`, `DELETE /threads/:id`, `DELETE /queries` | Delete one exchange, its whole conversation (409 while one of it runs), or all that are not running |
+| `GET /notes` | Every note, oldest first: `{ notes }`, each `{ id, text, createdAt, updatedAt, queryId, expiresAt }` (`expiresAt` is `updatedAt` plus `silica.noteDays`) |
+| `POST /notes` | Body: `{ text, queryId? }`. `201` with the note; 400 for an empty text, one over 1,000 characters, a `queryId` that is not a kept question's id, or a 501st note (one is never dropped to make room) |
+| `PUT /notes/:id` | Body: `{ text }` (a new text) or `{ renew: true }` (not both); either starts the note's time again. 404 for an unknown id |
+| `DELETE /notes/:id` | Deletes a note |
+| `PUT /queries/:id/note` | Body: `{ state: "dismissed" }`. Dismisses the exchange's proposed note (`proposedNote`); the exchange is sent again with `noteState`. A note posted with the exchange's `queryId` marks it `saved`. Either happens once. 400 when the answer proposed none, 409 while it runs |
 | `GET /activity?sessions=<id,id>&from=&to=&limit=`, or `POST /activity` with `{ sessions, from, to, limit }` (for a long list of sessions) | Activity, newest first (at most 500, default 100): `{ rows }`, each a `question` (`id, at, question, status, error, facts` with each fact's verdict) or a `call` (`id` of the event, `at, sessionId, harness, action, via, subject, result`). No `sessions`: all |
 
 A scope is `{ sessions: string[] | null, from: ms | null, to: ms | null, interim: boolean, tools: boolean }`;
 `to` is exclusive (a day ends at the next midnight, as the Calendar writes it), and null runs until now.
-A question's progress arrives as `knowledge:query` frames (at most every 100 ms, and once when it ends).
+A question's progress arrives as `knowledge:query` frames (at most every 100 ms, and once when it ends);
+after any note changes (and after a Settings change to `silica.noteDays`), every note arrives as one
+`knowledge:notes` frame.
 `GET /api/resolve?id=` finds a kept question as the kind `knowledge` while the extension is on.
 
 ```sh
@@ -623,7 +718,7 @@ The store is a folder of plain files. It holds your prompts and answers as Layma
 PII filter, and the names of the tools each turn used. It never holds command lines, queries or paths
 beyond their last two parts.
 
-The store is local and is never synced to another host. Kept questions are local too. Layman's only outbound calls for this feature are
+The store is local and is never synced to another host. Kept questions and notes are local too. Layman's only outbound calls for this feature are
 to the configured Silica service and, through Layman's analysis engine, the model you set. A test fails on
 any other network call in this code, on the server and in the browser.
 

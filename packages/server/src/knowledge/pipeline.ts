@@ -14,11 +14,18 @@
  * cited facts into lookup (checked again with `silica_verify`, kept after the new ones). A re-answer
  * (`runReanswer`) runs the answer step alone on an earlier exchange's facts as they were checked: the
  * answers are comparable, and nothing is looked up or checked twice.
+ *
+ * Every question also searches the person's notes (`notes/`, at most `NOTE_FACTS`), whatever its scope:
+ * they are the person's standing word. The notes found go to the plan (to choose search words) and to
+ * the answer, numbered first and marked as the person's word. The answer may end with a `<note>` block
+ * proposing a new note (`parseNote`): it is kept as `proposedNote`, never saved here.
  */
 import type { Completion } from '../analysis/engine.js';
 import type { ApplyResult } from './apply.js';
 import type { PrepareResult } from './prepare.js';
-import { ANSWER_SYSTEM, PLAN_MAX_TOKENS, PLAN_SYSTEM, answerMessage, citedNumbers, parsePlan, planMessage, searchQueries, type Exchange } from './prompts.js';
+import {
+  ANSWER_SYSTEM, PLAN_MAX_TOKENS, PLAN_SYSTEM, answerMessage, citedNumbers, parseNote, parsePlan, planMessage, searchQueries, type Exchange,
+} from './prompts.js';
 import { TOO_WIDE, withinFor, type KnowledgeScope } from './scope.js';
 import { MAX_OUTPUT } from './render.js';
 import { SilicaError, TOO_OLD, takesWithin, type SilicaTool } from './silica-client.js';
@@ -30,8 +37,21 @@ import type { Manifest } from './store-files.js';
 export const SESSION_FACTS = 3;
 /** An earlier answer's cited facts a follow-up carries, at most. */
 export const MAX_CARRIED = 4;
+/** Notes a question is given, at most: searched apart from the scope, and not counted in `silica.facts`. */
+export const NOTE_FACTS = 3;
+/** Where the notes are in the store. */
+export const NOTES_WITHIN = ['notes/'];
 
-export type FactKind = 'turn' | 'interim' | 'tools' | 'session' | 'unknown';
+export type FactKind = 'turn' | 'interim' | 'tools' | 'session' | 'note' | 'unknown';
+
+/** What Layman's own record says of a note a fact is from (its database is the source of truth). */
+export interface FactNote {
+  id: string;
+  /** When it stops being the person's word. */
+  expiresAt: number;
+  /** The exchange it was said in, else null. */
+  queryId: string | null;
+}
 export type StepKind = 'prepare' | 'plan' | 'lookup' | 'repair' | 'answer';
 
 /** Silica's verdict on a fact, as kept (mirrored in the web's knowledge-types.ts). */
@@ -61,6 +81,8 @@ export interface KnowledgeFact {
   /** Silica found the store out of date and Layman wrote its correction. */
   repaired: boolean;
   cited: boolean;
+  /** A note's record, for a fact from `notes/`; absent otherwise (or for a note deleted since). */
+  note?: FactNote;
 }
 
 export interface KnowledgeStep {
@@ -89,6 +111,10 @@ export interface QueryOutcome {
   /** Chosen sessions the store does not hold. */
   missing: number;
   error: string | null;
+  /** A note the answer proposed (`<note>…</note>`), for the person to Remember or Dismiss; else null. */
+  proposedNote: string | null;
+  /** What the person did with `proposedNote`; absent while it is open. */
+  noteState?: 'saved' | 'dismissed';
 }
 
 export interface PipelineDeps {
@@ -106,8 +132,17 @@ export interface PipelineDeps {
   settings: () => { facts: number; maxAnswerTokens: number; expandQueries: boolean };
   /** The command that starts the service, for the reason when it cannot be reached. */
   startCommand: () => string;
+  /** A note's record by its concept (`notes/<file>`), or null: the end date and conversation a fact shows. */
+  noteOf?: (concept: string) => FactNote | null;
   now?: () => number;
 }
+
+/**
+ * The parent's facts a follow-up carries: those its answer cited, but never a note (the follow-up
+ * looks the notes up again, and one counted here took a turn's place in `MAX_CARRIED`).
+ */
+export const carriable = (facts: readonly KnowledgeFact[]): KnowledgeFact[] =>
+  facts.filter((f) => f.cited && f.kind !== 'note').slice(0, MAX_CARRIED);
 
 /** What a question is asked with besides its scope. */
 export interface AskOptions {
@@ -124,7 +159,7 @@ const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLoca
 export function emptyOutcome(): QueryOutcome {
   return {
     status: 'running', answer: null, model: null, tokens: null, latencyMs: null, steps: [], facts: [], queries: [],
-    coverage: null, left: 0, missing: 0, error: null,
+    coverage: null, left: 0, missing: 0, error: null, proposedNote: null,
   };
 }
 
@@ -162,6 +197,7 @@ export function locate(
 ): Pick<KnowledgeFact, 'kind' | 'sessionId' | 'promptEventId' | 'at' | 'harness' | 'sessionName'> {
   const unknown = { kind: 'unknown' as const, sessionId: null, promptEventId: null, at: null, harness: '', sessionName: '' };
   const parts = key.split('#')[0].split('/');
+  if (parts[0] === 'notes' && parts.length === 2) return { ...unknown, kind: 'note' };
   const sessionId = byDir.get(parts[1] ?? '');
   const entry = sessionId ? manifest.sessions[sessionId] : undefined;
   if (!sessionId || !entry) return unknown;
@@ -174,7 +210,7 @@ export function locate(
   return { ...base, kind, promptEventId: turn.id, at: turn.at };
 }
 
-const KIND_WORDS: Record<FactKind, string> = { turn: 'turn', interim: 'messages', tools: 'tools', session: 'session field', unknown: 'record' };
+const KIND_WORDS: Record<FactKind, string> = { turn: 'turn', interim: 'messages', tools: 'tools', session: 'session field', note: 'note', unknown: 'record' };
 
 /** A run's outcome and its step machinery: each step is reported as it starts and as it ends. */
 function tracker(deps: PipelineDeps, onChange: (outcome: QueryOutcome) => void) {
@@ -234,20 +270,31 @@ async function answerStep(
         date: f.at !== null ? new Date(f.at).toISOString().slice(0, 10) : '',
         sessionName: f.sessionName,
         verified: f.verdict.verified,
+        note: f.kind === 'note',
         value: f.value,
       })), options.history ?? []);
       const reply = await model.complete(ANSWER_SYSTEM, text, modelOptions(maxTokens, 0.2, options.model));
-      out.answer = reply.text;
+      // A proposed note is kept beside the answer, never in it, and never saved here.
+      const { answer, note } = parseNote(reply.text);
+      out.answer = answer;
+      out.proposedNote = note;
       out.model = reply.model;
       out.tokens = reply.tokens;
       out.latencyMs = reply.latencyMs;
-      const cited = citedNumbers(reply.text);
+      const cited = citedNumbers(answer);
       for (const f of out.facts) f.cited = cited.has(f.n);
       s.detail = `${reply.model} · ${reply.tokens.input.toLocaleString('en-US')} in / ${reply.tokens.output.toLocaleString('en-US')} out`;
     });
   } catch {
     // The step says why; the facts stand.
   }
+}
+
+/** A note fact's record from Layman's notes (the end date and conversation it shows), when it has one. */
+function noteField(key: string, deps: PipelineDeps): { note?: FactNote } {
+  if (!key.startsWith('notes/')) return {};
+  const note = deps.noteOf?.(key.split('#')[0]);
+  return note ? { note } : {};
 }
 
 /** Whether a fact key lies in the scope: under one of its `within` prefixes. */
@@ -324,13 +371,30 @@ export async function runQuery(
     }
   }
 
+  // The person's notes, before the plan: they may say what the question's words mean. Not confined
+  // to the scope, and not a step of their own: what came back is said in the lookup step. A failure
+  // leaves the question without them.
+  let notes: SilicaFact[] = [];
+  let notesNote = '';
+  if (!empty && Object.keys(prepared.manifest.notes ?? {}).length > 0) {
+    try {
+      notes = ((await deps.silica.lookup({ query: question, limit: NOTE_FACTS, within: NOTES_WITHIN })).facts ?? [])
+        .filter((f) => typeof f.key === 'string' && f.key.startsWith('notes/'))
+        .slice(0, NOTE_FACTS);
+      notesNote = notes.length ? `${plural(notes.length, 'note')} of yours` : '';
+    } catch (err) {
+      notesNote = `your notes could not be searched (${reason(err, deps)})`;
+    }
+  }
+
   // 2. plan
   const model = deps.model();
   let planned: string[] = [];
   if (model && settings.expandQueries && !empty) {
     await step('plan', async (s) => {
       try {
-        const reply = await model.complete(PLAN_SYSTEM, planMessage(question, options.history ?? []), modelOptions(PLAN_MAX_TOKENS, 0, options.model));
+        const noteTexts = notes.map((f) => f.value ?? '').filter((v) => v.trim() !== '');
+        const reply = await model.complete(PLAN_SYSTEM, planMessage(question, options.history ?? [], noteTexts), modelOptions(PLAN_MAX_TOKENS, 0, options.model));
         const queries = parsePlan(reply.text);
         if (queries) {
           planned = queries;
@@ -380,12 +444,15 @@ export async function runQuery(
       const carried = await carry(wanted.filter((f) => !again.has(f.key)), deps);
       let others = settings.facts - carried.facts.length - again.size;
       const kept = turnFacts.filter((f) => again.has(f.key as string) || others-- > 0);
-      const merged = [...kept, ...sessionFacts, ...carried.facts];
-      const verified = merged.filter((f) => f.verdict?.verified === true).length;
+      const records = [...kept, ...sessionFacts, ...carried.facts];
+      // The notes first: a definition frames the records after it. They are counted apart from the facts.
+      const merged = [...notes, ...records];
+      const verified = records.filter((f) => f.verdict?.verified === true).length;
       const updated = merged.filter((f) => f.storeUpdate).length;
       s.detail = [
-        plural(merged.length, 'fact'),
+        plural(records.length, 'fact'),
         `${verified.toLocaleString('en-US')} verified`,
+        notesNote,
         updated ? `${updated} updated` : '',
         carried.note,
         cut ? `Silica left out ${plural(cut, 'fact')}: its answer limit is too small (start it with --max-output ${MAX_OUTPUT})` : '',
@@ -438,6 +505,7 @@ export async function runQuery(
       },
       repaired: written.has(`${key.split('#')[0]}.md`),
       cited: false,
+      ...noteField(key, deps),
     };
   });
   changed();
@@ -477,6 +545,9 @@ export async function runReanswer(
   if (!model) return fail(new Error('No model is set (Settings → Models).'));
   if (out.facts.length === 0) return fail(new Error('The earlier answer has no facts to answer from.'));
   await answerStep(question, options, model, deps.settings().maxAnswerTokens, t);
+  // The question is the source's, so its proposal is the source's to settle: proposing it again here
+  // would bring back a card already remembered or dismissed, and Remember would save it twice.
+  out.proposedNote = null;
   out.status = out.answer === null ? 'failed' : 'done';
   if (out.answer === null) out.error = out.steps.at(-1)?.detail || 'The model did not answer.';
   changed();

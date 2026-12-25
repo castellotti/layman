@@ -24,7 +24,14 @@ export interface KnowledgeVerdict {
   sourceRev?: string;
 }
 
-export type KnowledgeFactKind = 'turn' | 'interim' | 'tools' | 'session' | 'unknown';
+export type KnowledgeFactKind = 'turn' | 'interim' | 'tools' | 'session' | 'note' | 'unknown';
+
+/** Layman's record of the note a fact is from (mirror of the server's `FactNote`). */
+export interface KnowledgeFactNote {
+  id: string;
+  expiresAt: number;
+  queryId: string | null;
+}
 
 export interface KnowledgeFact {
   n: number;
@@ -40,6 +47,8 @@ export interface KnowledgeFact {
   verdict: KnowledgeVerdict;
   repaired: boolean;
   cited: boolean;
+  /** A note's record, for a fact from `notes/` (absent for a note deleted since). */
+  note?: KnowledgeFactNote;
 }
 
 export type KnowledgeStepKind = 'prepare' | 'plan' | 'lookup' | 'repair' | 'answer';
@@ -77,6 +86,10 @@ export interface KnowledgeQuery {
   left: number;
   missing: number;
   error: string | null;
+  /** A note the answer proposed, for Remember or Dismiss; else null. */
+  proposedNote: string | null;
+  /** What the person did with it; absent while it is open. */
+  noteState?: 'saved' | 'dismissed';
 }
 
 /** A kept question without its trace (`GET /api/knowledge/threads/:id` lists a thread's). */
@@ -93,6 +106,22 @@ export interface KnowledgeThreadSummary extends KnowledgeQuerySummary {
   lastAt: number;
   /** How the latest exchange stands (`status` is the first's). */
   lastStatus: KnowledgeQuery['status'];
+}
+
+/** A note's most characters (the server's `MAX_NOTE_CHARS`). */
+export const NOTE_MAX = 1_000;
+
+/** A note: what the person taught the tab (mirrors `KnowledgeNoteView` in packages/server/src/knowledge/notes.ts). */
+export interface KnowledgeNote {
+  id: string;
+  text: string;
+  createdAt: number;
+  /** Its last save (an edit or a Renew): its attestation runs `silica.noteDays` from here. */
+  updatedAt: number;
+  /** The exchange it was made in; null when written in Settings. */
+  queryId: string | null;
+  /** When it stops being the person's word (`updatedAt` + `silica.noteDays`). */
+  expiresAt: number;
 }
 
 /** `POST /api/knowledge/scope`. */
@@ -118,7 +147,7 @@ export interface ActivityQuestion {
   question: string;
   status: KnowledgeQuery['status'];
   error: string | null;
-  facts: Array<{ verdict: Pick<KnowledgeVerdict, 'level' | 'problem'>; repaired: boolean }>;
+  facts: Array<{ kind?: KnowledgeFactKind; verdict: Pick<KnowledgeVerdict, 'level' | 'problem'>; repaired: boolean }>;
 }
 
 /** …or a Silica call recorded in a session (actor that session), as `extensionOf` read it. */

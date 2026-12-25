@@ -3,7 +3,8 @@
  * question, and the questions themselves, asked and kept (docs/extensions/silica.md → "The API").
  * Every route answers 404 while `silica.enabled` is off, checked per request because the setting
  * changes at runtime. Store progress goes out as `knowledge:store` frames, at most every 250 ms and
- * once at the end; a question's as `knowledge:query` frames, at most every 100 ms and once at the end.
+ * once at the end; a question's as `knowledge:query` frames, at most every 100 ms and once at the end;
+ * the notes, whole, as a `knowledge:notes` frame after any of them changed.
  */
 import { randomUUID } from 'crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -11,8 +12,9 @@ import type { AnalysisConfigType } from '../config/schema.js';
 import { modelState } from '../analysis/engine.js';
 import { NoStoreError, StoreBusyError, type KnowledgeGenerator, type StoreOp, type StoreProgress, type StoreResult } from './generator.js';
 import { ACTIVITY_LIMIT, MAX_ACTIVITY_LIMIT, type ActivityReader } from './activity.js';
-import { MAX_CARRIED, emptyOutcome, runQuery, runReanswer, type AskOptions, type PipelineDeps, type QueryOutcome } from './pipeline.js';
+import { carriable, emptyOutcome, runQuery, runReanswer, type AskOptions, type PipelineDeps, type QueryOutcome } from './pipeline.js';
 import { MAX_EXCHANGES, type KnowledgeQuery, type QueryBase, type QueryStore } from './queries.js';
+import { MAX_NOTES, MAX_NOTE_CHARS, noteExpires, type KnowledgeNote, type KnowledgeNoteView, type NoteStore } from './notes.js';
 import { MAX_HISTORY } from './prompts.js';
 import { TOO_WIDE, type KnowledgeScope } from './scope.js';
 import { startCommand, type SilicaContainer, type SilicaProbe } from './silica-client.js';
@@ -33,7 +35,13 @@ export interface KnowledgeQueryMessage {
   query: KnowledgeQuery;
 }
 
-export type KnowledgeMessage = KnowledgeStoreMessage | KnowledgeQueryMessage;
+/** The `knowledge:notes` frame (mirrored in the web's ws-protocol.ts): every note, after any of them changed. */
+export interface KnowledgeNotesMessage {
+  type: 'knowledge:notes';
+  notes: KnowledgeNoteView[];
+}
+
+export type KnowledgeMessage = KnowledgeStoreMessage | KnowledgeQueryMessage | KnowledgeNotesMessage;
 
 export interface KnowledgeDeps {
   /** `getConfig().silica.enabled`, read per request. */
@@ -45,6 +53,10 @@ export interface KnowledgeDeps {
   /** The Silica service: its URL as requests go to it, the probe, and the compose overlay's Silica. */
   silica: { url: () => string; probe: () => Promise<SilicaProbe>; container?: () => SilicaContainer | null };
   queries: QueryStore;
+  /** What the person taught the tab. */
+  notes: NoteStore;
+  /** `getConfig().silica.noteDays`: how long a note's attestation lasts from its last save. */
+  noteDays: () => number;
   /** Every Silica action Layman knows of: its own questions and the sessions' Silica calls. */
   activity: ActivityReader;
   /** What a question runs with (the service, the model, the settings), read when it is asked. */
@@ -94,9 +106,36 @@ export function parseScope(value: unknown): KnowledgeScope | string {
   };
 }
 
-export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: KnowledgeDeps): void {
+/**
+ * Registers the routes; returns what to call after a Settings change (it sends the notes again when
+ * `silica.noteDays`, and so every note's end, changed).
+ */
+export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: KnowledgeDeps): () => void {
   const now = deps.now ?? Date.now;
   const off = (reply: FastifyReply) => reply.code(404).send({ error: 'Silica is not enabled' });
+  /** The `noteDays` every note's `expiresAt` was last sent with. */
+  let sentDays = deps.noteDays();
+  const view = (n: KnowledgeNote, days = deps.noteDays()): KnowledgeNoteView => ({ ...n, expiresAt: noteExpires(n.updatedAt, days) });
+  const notesChanged = () => {
+    sentDays = deps.noteDays();
+    deps.broadcast({ type: 'knowledge:notes', notes: deps.notes.list().map((n) => view(n, sentDays)) });
+  };
+  /**
+   * Records what the person did with an exchange's proposed note (once: a note dismissed and then
+   * remembered from Settings stays as it was) and sends the exchange again. Its record, or null.
+   */
+  const markNote = (id: string, state: 'saved' | 'dismissed'): KnowledgeQuery | null => {
+    const q = deps.queries.get(id);
+    if (!q || q.proposedNote === null || q.noteState || running.has(q.id)) return q;
+    const marked = { ...q, noteState: state };
+    deps.queries.save(marked);
+    deps.broadcast({ type: 'knowledge:query', query: marked });
+    return marked;
+  };
+  /** After questions went: a note naming one no longer links to it (and every view hears so). */
+  const unlinkNotes = () => {
+    if (deps.notes.unlinkGone() > 0) notesChanged();
+  };
   /** A refusal in words: 409 while busy, 400 for the folder; anything else is not a refusal. */
   const refuse = (reply: FastifyReply, err: unknown) => {
     if (err instanceof StoreBusyError) return reply.code(409).send({ error: err.message });
@@ -249,6 +288,8 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
   const launch = (reply: FastifyReply, base: QueryBase, run: (onChange: (o: QueryOutcome) => void) => Promise<QueryOutcome>) => {
     const record: KnowledgeQuery = { ...base, ...emptyOutcome() };
     deps.queries.create(record);
+    // Keeping it may have trimmed the oldest question, which a note may name.
+    unlinkNotes();
     running.add(record.id);
     send(record, false);
     // A failed save (a busy or full disk) must neither crash the server from this detached chain nor
@@ -332,7 +373,7 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
       threadId: parent?.threadId ?? id, parentId: parent?.id ?? null, reanswerOf: null, modelChoice: model,
     };
     const options: AskOptions = parent
-      ? { history: historyOf(parent.id), carried: parent.facts.filter((f) => f.cited).slice(0, MAX_CARRIED), model }
+      ? { history: historyOf(parent.id), carried: carriable(parent.facts), model }
       : { model };
     return launch(reply, base, (onChange) => runQuery(question, scope, deps.pipeline(), onChange, options));
   });
@@ -379,6 +420,7 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     if (!found) return reply;
     if (running.has(found.id)) return reply.code(409).send({ error: 'The question is still running.' });
     if (!deps.queries.delete(found.id)) return reply.code(404).send({ error: 'No such question.' });
+    unlinkNotes();
     return { deleted: 1 };
   });
 
@@ -407,7 +449,9 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     if (deps.queries.thread(threadId).some((q) => running.has(q.id))) {
       return reply.code(409).send({ error: 'A question of this conversation is still running.' });
     }
-    return { deleted: deps.queries.deleteThread(threadId) };
+    const deleted = deps.queries.deleteThread(threadId);
+    unlinkNotes();
+    return { deleted };
   });
 
   const activity = (reply: FastifyReply, body: unknown, rawLimit: unknown) => {
@@ -437,6 +481,82 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
   fastify.delete('/api/knowledge/queries', async (_request, reply) => {
     if (!deps.enabled()) return off(reply);
     // Running questions stay: they would be written again by their next step.
-    return { deleted: deps.queries.clear(running) };
+    const deleted = deps.queries.clear(running);
+    unlinkNotes();
+    return { deleted };
   });
+
+  // ── Notes ────────────────────────────────────────────────────────────────────
+  // A note is kept here only; the store gets it at the next question or Update, so saving one is
+  // never a store operation (one at a time) of its own.
+  /** A note's text from a request, filtered as a question is, or why it is not one. The limit is the kept text's. */
+  const noteText = (value: unknown): string | { error: string } => {
+    const text = deps.filterText(typeof value === 'string' ? value.trim() : '').trim();
+    if (!text) return { error: 'A note needs some text.' };
+    if (text.length > MAX_NOTE_CHARS) return { error: `A note is at most ${MAX_NOTE_CHARS.toLocaleString('en-US')} characters.` };
+    return text;
+  };
+
+  fastify.get('/api/knowledge/notes', async (_request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    return { notes: deps.notes.list().map((n) => view(n)) };
+  });
+
+  fastify.post<{ Body: { text?: unknown; queryId?: unknown } | undefined }>('/api/knowledge/notes', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    const text = noteText(request.body?.text);
+    if (typeof text !== 'string') return reply.code(400).send(text);
+    const queryArg = request.body?.queryId;
+    let queryId: string | null = null;
+    if (queryArg !== undefined && queryArg !== null) {
+      // The exchange it was said in, by its whole id: a note links back to it.
+      if (typeof queryArg !== 'string' || !deps.queries.get(queryArg)) return reply.code(400).send({ error: 'queryId must be the id of a kept question.' });
+      queryId = queryArg;
+    }
+    // A note is the person's word: one beyond the limit is refused, never an old one dropped to make room.
+    if (deps.notes.count() >= MAX_NOTES) return reply.code(400).send({ error: `At most ${MAX_NOTES} notes are kept. Delete one first.` });
+    const note = deps.notes.create(text, queryId);
+    notesChanged();
+    // Remembered from the exchange's proposal: its card says so from now on, in every tab.
+    if (queryId !== null) markNote(queryId, 'saved');
+    return reply.code(201).send(view(note));
+  });
+
+  // Dismiss an exchange's proposed note: its card stays hidden, kept in its trace.
+  fastify.put<{ Params: { id: string }; Body: { state?: unknown } | undefined }>('/api/knowledge/queries/:id/note', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    if (request.body?.state !== 'dismissed') return reply.code(400).send({ error: "state must be 'dismissed'." });
+    const found = findQuery(request.params.id, reply);
+    if (!found) return reply;
+    if (stillRunning(found)) return reply.code(409).send({ error: 'The question is still running.' });
+    if (found.proposedNote === null) return reply.code(400).send({ error: 'This answer proposed no note.' });
+    return markNote(found.id, 'dismissed');
+  });
+
+  // `{ text }` saves a new text, `{ renew: true }` the same one again: either starts the attestation anew.
+  fastify.put<{ Params: { id: string }; Body: { text?: unknown; renew?: unknown } | undefined }>('/api/knowledge/notes/:id', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    if (request.body?.renew === true && request.body.text !== undefined) return reply.code(400).send({ error: 'Send a text or renew, not both.' });
+    let text: string | undefined;
+    if (request.body?.renew !== true) {
+      const t = noteText(request.body?.text);
+      if (typeof t !== 'string') return reply.code(400).send(t);
+      text = t;
+    }
+    const note = deps.notes.update(request.params.id, text);
+    if (!note) return reply.code(404).send({ error: 'No such note.' });
+    notesChanged();
+    return view(note);
+  });
+
+  fastify.delete<{ Params: { id: string } }>('/api/knowledge/notes/:id', async (request, reply) => {
+    if (!deps.enabled()) return off(reply);
+    if (!deps.notes.delete(request.params.id)) return reply.code(404).send({ error: 'No such note.' });
+    notesChanged();
+    return { deleted: 1 };
+  });
+
+  return () => {
+    if (deps.noteDays() !== sentDays && deps.notes.count() > 0) notesChanged();
+  };
 }

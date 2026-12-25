@@ -10,6 +10,17 @@ export const PLAN_SYSTEM =
   'each two to six plain words likely to occur in the records; include a synonym or the singular/plural ' +
   'form where it helps. No operators.';
 
+/**
+ * How the model proposes a note. A proposal is only shown to the person, who saves it with a click
+ * (Remember); nothing is saved from the model's word.
+ */
+export const NOTE_RULE =
+  "When the person's latest message states a definition, a correction or a fact about their records that " +
+  'should hold for later questions (for example "treat the sessions under ~/infra/ as the machines on the ' +
+  'network", or "beta was retired in March"), end the answer with one block <note>…</note> holding one or two ' +
+  'sentences that restate it in general terms, as the person would say it. Otherwise add no such block. Never ' +
+  'propose a note for something only the records say.';
+
 export const ANSWER_SYSTEM =
   'Answer the question using only the numbered records below, which are excerpts of earlier conversations ' +
   'between a person and AI assistants. Cite the records you use as [n] after the sentence they support. ' +
@@ -17,7 +28,10 @@ export const ANSWER_SYSTEM =
   'When the records answer only part of the question, answer that part in the requested format, then say ' +
   'what the records do not cover. Only when they hold nothing relevant, say so plainly and say what they do ' +
   'contain. Records marked NOT VERIFIED could not be checked against the original and must be reported as ' +
-  'unverified if you use them. Do not use knowledge from outside the records. Be concise.';
+  'unverified if you use them. Records marked NOTE are what the person told you earlier: their own word, not ' +
+  'checked against a record. Follow a NOTE that defines or corrects something, cite it like a record, and say ' +
+  'that it is their note where the answer rests on it. Do not use knowledge from outside the records. Be concise.\n\n' +
+  NOTE_RULE;
 
 /**
  * The plan reply's token limit. The reply is a line of JSON, but a reasoning model thinks first and
@@ -99,12 +113,36 @@ export function historyBlock(history: Exchange[]): string {
  * The plan step's user message: the question alone, or for a follow-up the conversation so far and
  * the latest question, with the instruction to search for the latest one only.
  */
-export function planMessage(question: string, history: Exchange[] = []): string {
+export function planMessage(question: string, history: Exchange[] = [], notes: string[] = []): string {
   const block = historyBlock(history);
-  if (!block) return question;
-  return `${block}\n\nLatest question: ${question}\n\n` +
+  const given = notes.length === 0 ? '' : [
+    'Notes the person gave earlier; use them to choose the search words (a note that says what a name means ' +
+      'turns into searches for what it names):',
+    ...notes.map((n) => `- ${oneLine(n)}`),
+  ].join('\n') + '\n\n';
+  if (!block) return given ? `${given}Question: ${question}` : question;
+  return `${given}${block}\n\nLatest question: ${question}\n\n` +
     'Turn the latest question into search queries. Use the earlier questions and answers only to resolve ' +
     'what the latest question refers to (a name, "it", "those"), never to search for them again.';
+}
+
+/** A note on one line, for a list in a prompt. */
+const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
+
+/** Most characters of a proposed note kept: a note holds 1,000 at most. */
+export const MAX_PROPOSED_NOTE = 1_000;
+
+/**
+ * Takes the `<note>…</note>` block off an answer, read leniently (any case, the last block if the
+ * model wrote several, an unclosed one at the very end): the answer without it, and the proposed
+ * note's text (one line, at most `MAX_PROPOSED_NOTE` characters), or null when there is none.
+ */
+export function parseNote(text: string): { answer: string; note: string | null } {
+  const blocks = [...text.matchAll(/<note>([\s\S]*?)(?:<\/note>|$)/gi)];
+  if (blocks.length === 0) return { answer: text, note: null };
+  const answer = text.replace(/<note>[\s\S]*?(?:<\/note>|$)/gi, '').replace(/\n{3,}/g, '\n\n').trim();
+  const note = oneLine(blocks[blocks.length - 1][1]).slice(0, MAX_PROPOSED_NOTE);
+  return { answer, note: note === '' ? null : note };
 }
 
 /** Said to the answer step with the conversation so far: what the earlier answers are and are not. */
@@ -121,6 +159,8 @@ export interface RecordForModel {
   date: string;
   sessionName: string;
   verified: boolean;
+  /** A note: the person's own word, marked so instead of verified or not. */
+  note?: boolean;
   value: string;
 }
 
@@ -141,8 +181,10 @@ export function answerMessage(question: string, records: RecordForModel[], histo
     const value = r.value.length > MAX_RECORD_CHARS
       ? `${r.value.slice(0, MAX_RECORD_CHARS)}\n[… the rest of this record, ${r.value.length - MAX_RECORD_CHARS} characters, was left out]`
       : r.value;
-    const where = [r.kind, r.harness, r.date, `session "${r.sessionName}"`].filter(Boolean).join(', ');
-    const block = `\n[${r.n}] (${where}${r.verified ? '' : ', NOT VERIFIED'})\n${value}`;
+    const where = r.note
+      ? "NOTE (the person's own word, not checked against a record)"
+      : [r.kind, r.harness, r.date, `session "${r.sessionName}"`].filter(Boolean).join(', ') + (r.verified ? '' : ', NOT VERIFIED');
+    const block = `\n[${r.n}] (${where})\n${value}`;
     if (length + block.length > MAX_RECORDS_CHARS) break;
     parts.push(block);
     length += block.length + 1;

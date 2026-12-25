@@ -145,12 +145,16 @@ const linkText = (s: string): string => s.replace(/[\\[\]]/g, (c) => '\\' + c);
 
 const TITLE_MAX = 80;
 
-/** A turn's title: its prompt's first line that says something, cut at 80 characters. */
-export function turnTitle(prompt: string): string {
-  const line = prompt.split('\n').map((l) => l.trim()).find((l) => l !== '') ?? '';
-  if (line === '') return '(empty prompt)';
+/** A text's first line that says something, cut at 80 characters; empty when it has none. */
+function firstLine(text: string): string {
+  const line = text.split('\n').map((l) => l.trim()).find((l) => l !== '') ?? '';
   const chars = Array.from(line);
   return chars.length > TITLE_MAX ? chars.slice(0, TITLE_MAX - 1).join('') + '…' : line;
+}
+
+/** A turn's title: its prompt's first line that says something, cut at 80 characters. */
+export function turnTitle(prompt: string): string {
+  return firstLine(prompt) || '(empty prompt)';
 }
 
 export function sessionTitle(s: Pick<StoreSession, 'id' | 'name' | 'harness'>): string {
@@ -355,18 +359,104 @@ export function renderSession(s: StoreSession, baseUrl: string): RenderedSession
   return { files, entry };
 }
 
+// ── Notes ──────────────────────────────────────────────────────────────────────
+
+/** A note as the store renders it (`knowledge/notes.ts`'s, without its creation time). */
+export interface StoreNote {
+  id: string;
+  text: string;
+  /** Its last save: the attestation's `at`. */
+  updatedAt: number;
+  /** The exchange it was said in, else null. */
+  queryId: string | null;
+}
+
+/** Who vouches for every note: a fixed label, never a name or an address. */
+export const NOTE_BY = 'human:layman-user';
+export const NOTE_SOURCE_TITLE = 'Said in this conversation';
+/** A note written in Settings was said in Layman itself, which has no address of its own for it. */
+export const NOTE_SETTINGS_TITLE = "Written in Layman's Settings";
+/** Silica's own limit on a note's tags (`MAX_NOTE_TAGS`), `note` included. */
+const NOTE_TAGS = 8;
+/** Silica's tag form (`NOTE_TAG` in its `core/src/submit.ts`): one word of letters, digits, `-`, `_` or `/`. */
+const TAG = /^[A-Za-z0-9][A-Za-z0-9_/-]{0,39}$/;
+/** Words that say nothing about a note's subject, left out of its tags. */
+const STOP_WORDS = new Set(`a an and are as at be been but by can do does for from had has have he her his i if in into is it its
+me my no not of on or our she so that the their them then there these they this those to under up us was we were what when where
+which who will with you your all any each every one only also than too very just about over after before`.split(/\s+/));
+
+/** An ISO time in whole seconds, as Silica's attestations are written. */
+const isoSeconds = (ms: number): string => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace('.000Z', 'Z');
+
+/** A note's title: its text's first line, cut at 80 characters. */
+export const noteTitle = (text: string): string => firstLine(text) || '(empty note)';
+
+/** A note's tags: `note`, then the words of its title that are not common words, lower case, at most 8 in all. */
+export function noteTags(title: string): string[] {
+  const words = title.toLowerCase().split(/[^\p{L}\p{N}_-]+/u).filter((w) => w.length > 1 && !STOP_WORDS.has(w) && TAG.test(w));
+  return [...new Set(['note', ...words])].slice(0, NOTE_TAGS);
+}
+
+/** The store path of a note's concept. */
+export const notePath = (id: string): string => `notes/${safeName(id)}.md`;
+
+/**
+ * A note's concept: its text as the body and one fact, `note`, **attested** (a person's word until
+ * `expires`, never checked against a source; Silica needs an `attested` source recipe for that). Where
+ * it was said (the conversation's address, or Layman's for a note written in Settings) is its OKF
+ * source: provenance, which Silica never fetches.
+ */
+export function renderNote(n: StoreNote, baseUrl: string, noteDays: number): string {
+  const title = noteTitle(n.text);
+  const at = isoSeconds(n.updatedAt);
+  const expires = isoSeconds(n.updatedAt + noteDays * 86_400_000);
+  // Silica wants every recipe's source listed with a resource: the conversation, or Layman for a Settings note.
+  const [resource, said] = n.queryId === null
+    ? [buildUrl(baseUrl, { kind: 'dashboard' }), NOTE_SETTINGS_TITLE]
+    : [buildUrl(baseUrl, { kind: 'knowledge', queryId: n.queryId }), NOTE_SOURCE_TITLE];
+  return `---
+type: Note
+title: ${q(title)}
+tags: ${flow(noteTags(title))}
+layman: { note: ${q(n.id)}, query: ${n.queryId === null ? 'null' : q(n.queryId)} }
+sources:
+  - { id: said, resource: ${q(resource)}, title: ${q(said)} }
+x-silica:
+  v: 1
+  sources:
+    said: { kind: attested }
+  facts:
+    - { id: note, at: { body: true }, source: said, mode: attested, attest: { by: ${q(NOTE_BY)}, at: ${q(at)}, expires: ${q(expires)} } }
+---
+
+${n.text.trim()}
+`;
+}
+
+/** Every note's concept and the notes folder's index (none without notes), oldest first as given. */
+export function renderNotes(notes: StoreNote[], baseUrl: string, noteDays: number): Map<string, string> {
+  const files = new Map<string, string>();
+  for (const n of notes) files.set(notePath(n.id), renderNote(n, baseUrl, noteDays));
+  if (notes.length) {
+    files.set('notes/index.md', folderIndex('Concepts', notes.map((n) => `* [${linkText(noteTitle(n.text))}](${safeName(n.id)}.md)\n`)));
+  }
+  return files;
+}
+
 export const ROOT_FOLDERS = [
   { folder: 'sessions', name: 'Sessions', about: 'One concept per recorded session' },
   { folder: 'turns', name: 'Turns', about: "Each turn's prompt and final answer" },
   { folder: 'interim', name: 'Messages', about: "The agent's interim messages, per turn" },
   { folder: 'tools', name: 'Tools', about: 'The tools each turn used, names only' },
+  { folder: 'notes', name: 'Notes', about: "What the person taught Layman: their word, not a record" },
 ] as const;
 
 /**
- * The store's root and top-level indexes, from what the sessions put in it. A function of the
- * manifest's entries alone, so Update can rewrite them without reading any session.
+ * The store's root and top-level indexes, from what the sessions put in it and whether it holds
+ * notes (their folder's own index is `renderNotes`'). A function of the manifest's entries alone, so
+ * Update can rewrite them without reading any session.
  */
-export function renderIndexes(entries: RenderedEntry[]): Map<string, string> {
+export function renderIndexes(entries: RenderedEntry[], notes = false): Map<string, string> {
   const kept = entries.filter((e) => e.turns.length > 0).sort((a, b) => (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
   const files = new Map<string, string>();
   const line = (e: RenderedEntry, target: string): string => `* [${linkText(e.title)}](${target}) - ${e.description}\n`;
@@ -375,7 +465,8 @@ export function renderIndexes(entries: RenderedEntry[]): Map<string, string> {
     interim: kept.filter((e) => e.turns.some((t) => t.interim)).map((e) => line(e, `${e.dir}/`)),
     tools: kept.filter((e) => e.turns.some((t) => t.tools)).map((e) => line(e, `${e.dir}/`)),
   };
-  const present = ROOT_FOLDERS.filter(({ folder }) => (folder === 'sessions' ? kept.length : sub[folder].length) > 0);
+  const present = ROOT_FOLDERS.filter(({ folder }) =>
+    folder === 'notes' ? notes : (folder === 'sessions' ? kept.length : sub[folder].length) > 0);
   files.set(
     'index.md',
     `---\nokf_version: "0.2"\n---\n\n${folderIndex('Subdirectories', present.map((f) => `* [${f.name}](${f.folder}/) - ${f.about}\n`))}`,

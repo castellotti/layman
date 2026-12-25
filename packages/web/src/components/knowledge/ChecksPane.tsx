@@ -4,7 +4,7 @@
  */
 import React, { useEffect, useRef } from 'react';
 import type { KnowledgeFact, KnowledgeQuery } from '../../lib/knowledge-types.js';
-import { factLabel, harnessLabel, sessionField, KNOWLEDGE_LEGEND, orderedFacts, seconds, shortTime, stateSentence, stepRows, verdictState, type StepState } from '../../lib/knowledge-format.js';
+import { dayOf, factLabel, harnessLabel, sessionField, KNOWLEDGE_LEGEND, orderedFacts, seconds, shortTime, stateSentence, stepRows, verdictState, type StepState } from '../../lib/knowledge-format.js';
 import { factRoute } from '../../lib/knowledge-cite.js';
 import { buildPath } from '../../lib/layman-url.js';
 import { usePrinting } from '../../hooks/usePrinting.js';
@@ -40,7 +40,7 @@ function OpenFact({ fact }: { fact: KnowledgeFact }) {
         alignSelf: 'flex-start', padding: sp('3px 9px'), borderRadius: rad(5), fontSize: 11, textDecoration: 'none',
         color: 'var(--text)', background: 'var(--bg-pill)', border: 'var(--stroke) solid var(--border-strong)',
       }}>
-      {route.kind === 'turn' ? 'Open turn' : 'Open session'}
+      {route.kind === 'turn' ? 'Open turn' : route.kind === 'knowledge' ? 'Open the conversation' : 'Open session'}
     </a>
   );
 }
@@ -50,6 +50,10 @@ function SourceRow({ fact, open, lit, dim, onToggle }: { fact: KnowledgeFact; op
   const label = factLabel(fact);
   const sid = fact.sessionId ?? '';
   const when = fact.at !== null ? shortTime(fact.at) : '';
+  // A note's second line: whose word it is and until when, in place of a session.
+  const where = fact.kind === 'note'
+    ? ['Your note', fact.note ? `until ${dayOf(fact.note.expiresAt)}` : 'deleted since'].join(' · ')
+    : [harnessLabel(fact.harness), fact.sessionName, when].filter(Boolean).join(' · ');
   const checked = fact.verdict.checkedAt ? shortTime(Date.parse(fact.verdict.checkedAt)) : '';
   return (
     <li id={`knowledge-source-${fact.n}`} style={{
@@ -68,7 +72,7 @@ function SourceRow({ fact, open, lit, dim, onToggle }: { fact: KnowledgeFact; op
           <span style={{ flex: 1, minWidth: 0, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
         </span>
         <span style={{ paddingLeft: sp(22), fontSize: 10.5, color: 'var(--text-faint)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {[harnessLabel(fact.harness), fact.sessionName, when].filter(Boolean).join(' · ')}
+          {where}
         </span>
       </div>
       {open && (
@@ -78,9 +82,10 @@ function SourceRow({ fact, open, lit, dim, onToggle }: { fact: KnowledgeFact; op
           )}
           {/* A session fact's value is already in its label ("Turns: 39") when the field is known. */}
           {!sessionField(fact) && <PlainBlock text={fact.value.trim()} tone="prose" maxLines={12} />}
-          <div>{stateSentence(fact)}{fact.verdict.detail ? ` ${fact.verdict.detail}` : ''}</div>
+          {/* A note's sentence already says whose word it is and until when; Silica's own ("A person attested…") would repeat it. */}
+          <div>{stateSentence(fact)}{fact.verdict.detail && fact.kind !== 'note' ? ` ${fact.verdict.detail}` : ''}</div>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--text-faint)', overflowWrap: 'anywhere' }}>
-            {[sid ? `snapshots/${sid}.json` : '', fact.verdict.sourceRev ? `rev ${fact.verdict.sourceRev.slice(0, 12)}` : '', checked ? `checked ${checked}` : '', fact.verdict.cached ? 'from Silica’s cache' : '']
+            {[sid ? `snapshots/${sid}.json` : fact.kind === 'note' ? `${fact.key.split('#')[0]}.md` : '', fact.verdict.sourceRev ? `rev ${fact.verdict.sourceRev.slice(0, 12)}` : '', checked ? `checked ${checked}` : '', fact.verdict.cached ? 'from Silica’s cache' : '']
               .filter(Boolean).join(' · ')}
           </div>
           <OpenFact fact={fact} />

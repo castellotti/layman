@@ -43,6 +43,9 @@ describe('a fact’s address and the Copy text', () => {
     expect(factPath({ sessionId: 's', promptEventId: 'p' })).toBe('/s/s/t/p');
     expect(factPath({ sessionId: 's', promptEventId: null })).toBe('/s/s');
     expect(factPath({ sessionId: null, promptEventId: null })).toBeNull();
+    // A note opens the conversation it was said in; one written in Settings has no place.
+    expect(factPath({ sessionId: null, promptEventId: null, note: { id: 'n', expiresAt: 0, queryId: 'q-1' } })).toBe('/k/q-1');
+    expect(factPath({ sessionId: null, promptEventId: null, note: { id: 'n', expiresAt: 0, queryId: null } })).toBeNull();
   });
   it('copies the question, the answer and the cited sources with their addresses', () => {
     const facts = [

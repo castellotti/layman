@@ -616,6 +616,7 @@ packages/server/src/knowledge/prompts.ts      pure: the plan and answer prompts,
 packages/server/src/knowledge/pipeline.ts     runQuery: prepare, plan, lookup, repair, answer, each step reported as it runs
 packages/server/src/knowledge/pipeline.silica.test.ts   the pipeline against the real service (a stale concept found and corrected)
 packages/server/src/knowledge/queries.ts      kept questions: the knowledge_queries table (migration 8), at most 500, local only
+packages/server/src/knowledge/notes.ts        notes: the knowledge_notes table (migration 10), at most 500, local only, noteExpires; rendered by render.ts
 packages/server/src/knowledge/activity.ts     Activity: the kept questions and the sessions' Silica calls (extensionOf), merged newest first
 packages/server/src/events/extension.ts       extensionOf: which extension a tool call is (Silica), byte-identical in packages/web/src/lib/
 packages/web/src/lib/knowledge-types.ts        the scope, facts, steps and kept question (mirror of the server's)
@@ -802,6 +803,49 @@ Rules that must not be relaxed casually:
   scope bar's scope at that moment, never its parent's; the top field always starts a new thread. `stepRows` says a
   re-answer's other steps were reused, never "not run". History is one row per thread; its mark and Delete read
   `lastStatus` (the latest exchange's), since a summary's `status` is the first's.
+- **Notes are records, not store files** (`knowledge_notes`, migration 10, `knowledge/notes.ts`): what the person
+  taught the tab, kept in the database because the store is derived (Generate replaces it, Remove deletes it,
+  Update overwrites what differs), so a fact living only there would be lost and one written into a session's
+  concept overwritten. Local only, like kept questions (no trigger, no `SYNC_ENTITIES` entry): a note says what
+  one person believes. Its text goes through `filterText`; at most 500, and a 501st is refused, never an old
+  one dropped. It lasts `silica.noteDays` from its last save (`noteExpires`; Renew is a save). Saving one never
+  writes the store (one store operation at a time stays simple). Every change sends every note as one
+  `knowledge:notes` frame (`useKnowledgeNotes` on the web), and so does a Settings change to `noteDays` (the
+  function `registerKnowledgeRoutes` returns), since `expiresAt` is computed when sent. The length limit is
+  the kept text's, after `filterText`. A deleted or trimmed question's notes keep their text and lose the link
+  (`unlinkGone`, after every path that deletes questions), never point at a missing `/k/<id>`.
+  **In the store** (`renderNote` / `renderNotes`, pure, in `render.ts`): `notes/<safeName(id)>.md`, type `Note`, one
+  fact `note` at `{ body: true }` in **attested** mode with an `{ kind: attested }` recipe (Silica serves an attested
+  fact with no source as unverified) and an OKF `sources` entry for it (Silica warns of a recipe without one: the
+  conversation's `/k/<id>`, or the base URL for a Settings note); `by` is the fixed `human:layman-user`, `at` and
+  `expires` whole-second ISO. The store's policy needs no change (`allowAttestedSubmissions` is for submissions).
+  Notes are rendered whole with the root (`storeRoot(entries, notes)`), so Generate and Update always write them,
+  Update removes deleted ones by the manifest's `notes` (id → a hash of the file written), and the
+  question's prepare step syncs them whatever the scope (a note file is always rewritten there, unlike a session
+  concept). A store without notes is byte for byte what it was before them, so `RENDER_FORMAT` did not move.
+  Notes behind (`notesBehind`: added, deleted, or whose file would now differ) are counted apart from sessions
+  in the status, since the next question writes them. Compare the rendered file, never the save time: `noteDays`,
+  the base URL and an unlinked conversation all change a note's file without a save, and the prepare step does
+  not move `manifest.baseUrl` (sessions leave that to Update), so comparing it left notes behind for good.
+  **In a question** (`pipeline.ts`): one `silica_lookup` with `within: ['notes/']` (`NOTES_WITHIN`, at most
+  `NOTE_FACTS`, 3) with the question, **before the plan and never confined to the scope's sessions** (a note is the
+  person's standing word), and only when the manifest holds notes and the scope has turns (no turns, no lookup); a failure leaves the question without them and the
+  lookup step says so. The notes go to the plan (`planMessage`'s third argument, to choose search words) and to the
+  answer **first**, numbered and citable, marked `NOTE (the person's own word, not checked against a record)`,
+  never `NOT VERIFIED`. They are not counted in `silica.facts` nor among the lookup step's facts or verified. A
+  note fact is `kind: 'note'` and carries `note` (`FactNote`: id, `expiresAt`, `queryId`), read from the notes
+  table by `PipelineDeps.noteOf`, never parsed from the store. On the web Silica's `attested` is **Your note** and
+  a note fact otherwise is **Note expired** (`verdictState`, the legend's two rows); a note's source row shows its
+  end date and opens its conversation (`factRoute`), and leaves out Silica's own sentence, which repeats it.
+  **A proposed note** is the answer's last `<note>…</note>` block (`NOTE_RULE` in `ANSWER_SYSTEM`; `parseNote`,
+  lenient: any case, the last of several, an unclosed one at the end, cut at 1,000), taken off the answer and kept
+  as `proposedNote` in the trace, **never saved by Layman**: only the person's click (Remember, which posts the
+  note with the exchange's id, or Dismiss, `PUT /queries/:id/note`) settles it, as `noteState`, once. A citation is
+  read from the answer without the block. `isNewer` counts a settled note as progress, or a read from before the
+  click brings the card back. A re-answer drops its proposal (the source's card settles it; another would save it
+  twice), and a follow-up never carries a note fact (it is looked up again, and counted in `MAX_CARRIED` it took a
+  turn's place). Note expired is only Silica's `expired` (or no problem); another problem says itself, since
+  renewing would not mend it. Activity keeps each fact's `kind` so its counts read a note as Checks does.
 - **Kept questions are local** (`knowledge_queries`, migration 8): no sync trigger and no
   `SYNC_ENTITIES` entry, like the network rollups, because a row says what one person asked. The
   question is passed through the PII string filter (`filterText`, honouring `piiFilter`) before it is

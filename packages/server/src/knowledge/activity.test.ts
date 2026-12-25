@@ -51,6 +51,7 @@ describe('ActivityReader', () => {
     // Delegated: its own completed event is listed instead.
     event('n4', 's-code', 'tool_call_delegated', 5_700, 'silica_status', {});
     ask('q1', 2_000, {}, [
+      { kind: 'note', verdict: { level: 'unverified', verified: false, problem: 'expired', detail: '', checkedAt: '', cached: false }, repaired: false },
       { verdict: { level: 're-derived', verified: true, detail: '', checkedAt: '', cached: false }, repaired: false },
       { verdict: { level: 'unverified', verified: false, problem: 'deadline', detail: '', checkedAt: '', cached: false }, repaired: false },
     ]);
@@ -60,7 +61,11 @@ describe('ActivityReader', () => {
     expect(rows[1]).toMatchObject({ action: 'submit', via: 'mcp', subject: 'turns/a/b#turn', result: 'failed' });
     expect(rows[2]).toEqual({
       kind: 'question', id: 'q1', at: 2_000, question: 'Question q1', status: 'done', error: null,
-      facts: [{ verdict: { level: 're-derived' }, repaired: false }, { verdict: { level: 'unverified', problem: 'deadline' }, repaired: false }],
+      // Each fact's kind is kept, so Activity counts a lapsed note as Checks does (Note expired).
+      facts: [
+        { kind: 'note', verdict: { level: 'unverified', problem: 'expired' }, repaired: false },
+        { verdict: { level: 're-derived' }, repaired: false }, { verdict: { level: 'unverified', problem: 'deadline' }, repaired: false },
+      ],
     });
     expect(rows[3]).toMatchObject({ action: 'lookup', via: 'tool', subject: 'water tomato', result: 'ok', harness: 'pi' });
   });

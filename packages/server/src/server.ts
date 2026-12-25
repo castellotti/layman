@@ -48,6 +48,9 @@ import { expandHome, laymanDataDir, settingDir, silicaDir, silicaStoreDir } from
 import { KnowledgeGenerator } from './knowledge/generator.js';
 import { registerKnowledgeRoutes } from './knowledge/routes.js';
 import { QueryStore } from './knowledge/queries.js';
+import { NoteStore, noteExpires } from './knowledge/notes.js';
+import { notePath } from './knowledge/render.js';
+import type { FactNote } from './knowledge/pipeline.js';
 import { ActivityReader } from './knowledge/activity.js';
 import { containerState, SILICA_TOKEN_ENV, SilicaClient, startCommand } from './knowledge/silica-client.js';
 import { resolveInstanceUrl } from './export/urls.js';
@@ -298,6 +301,9 @@ export function createServer(config: LaymanConfig): LaymanServer {
       })),
     };
   }
+
+  // Set by the Knowledge routes: a Settings change may change every note's end (`silica.noteDays`).
+  let knowledgeConfigChanged: () => void = () => {};
 
   // Injectable so tests can drive the pusher without a network; overridden in
   // reconcileSync() to a real HTTP client bound to the current config.
@@ -718,8 +724,11 @@ export function createServer(config: LaymanConfig): LaymanServer {
     });
 
     // Silica: the knowledge store made from Layman's records, and questions asked of it (docs/extensions/silica.md).
+    const knowledgeNotes = new NoteStore(db);
     const knowledgeGenerator = new KnowledgeGenerator({
       db,
+      notes: () => knowledgeNotes.list(),
+      noteDays: () => getConfig().silica.noteDays,
       eventsFor: (id) => turnStore.eventsFor(id),
       storeDir: () => silicaStoreDir(getConfig().silica.storeDir),
       silicaDir,
@@ -744,7 +753,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     const knowledgeQueries = new QueryStore(db);
     knowledgeQueries.failRunning('Layman restarted while this question was running.');
     turnStore.resolveKnowledge(() => getConfig().silica.enabled);
-    registerKnowledgeRoutes(fastify, {
+    knowledgeConfigChanged = registerKnowledgeRoutes(fastify, {
       enabled: () => getConfig().silica.enabled,
       generator: knowledgeGenerator,
       analysis: () => getConfig().analysis,
@@ -754,10 +763,13 @@ export function createServer(config: LaymanConfig): LaymanServer {
       recordedHarnesses: () => countRecordedSessionsByAgentType(db),
       silica: { url: () => silicaClient.url(), probe: () => silicaClient.probe(), container: silicaContainer },
       queries: knowledgeQueries,
+      notes: knowledgeNotes,
+      noteDays: () => getConfig().silica.noteDays,
       activity: new ActivityReader(db),
       filterText: (text) => (getConfig().piiFilter ? redactString(text) : text),
       pipeline: () => {
         const { facts, maxAnswerTokens, expandQueries } = getConfig().silica;
+        let notesByConcept: Map<string, FactNote> | undefined;
         return {
           store: { prepare: (scope) => knowledgeGenerator.prepare(scope), repair: (found) => knowledgeGenerator.repair(found) },
           silica: silicaClient,
@@ -767,6 +779,14 @@ export function createServer(config: LaymanConfig): LaymanServer {
             : null),
           settings: () => ({ facts, maxAnswerTokens, expandQueries }),
           startCommand: () => startCommand(tildeHostPath(knowledgeGenerator.deploymentPath()), silicaContainer() !== null),
+          noteOf: (concept) => {
+            // Read once per question, when its first note fact is located.
+            notesByConcept ??= new Map(knowledgeNotes.list().map((n) => [
+              notePath(n.id).replace(/\.md$/, ''),
+              { id: n.id, expiresAt: noteExpires(n.updatedAt, getConfig().silica.noteDays), queryId: n.queryId },
+            ]));
+            return notesByConcept.get(concept) ?? null;
+          },
         };
       },
     });
@@ -911,6 +931,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
       saveConfig(activeConfig);
       reconcileSync();
       broadcast({ type: 'session:config', config: activeConfig });
+      knowledgeConfigChanged();
       return activeConfig;
     });
 
@@ -2063,6 +2084,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
         // Start/stop the push loop when role, credentials or recording change.
         reconcileSync();
         broadcast({ type: 'session:config', config: activeConfig });
+        knowledgeConfigChanged();
         // Release drift blocks if drift blocking was effectively disabled
         const wasDriftBlocking = prevDriftEnabled && prevBlockOnRed;
         const isDriftBlocking = activeConfig.driftMonitoring.enabled && activeConfig.driftMonitoring.blockOnRed;

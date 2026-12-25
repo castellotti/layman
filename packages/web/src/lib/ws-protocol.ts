@@ -18,7 +18,7 @@ import type {
 } from './types.js';
 import type { NetRange, NetServerMessage, RulesOp } from './netobs-types.js';
 import type { StoreOp, StoreProgress, StoreResult } from './knowledge-format.js';
-import type { KnowledgeQuery } from './knowledge-types.js';
+import type { KnowledgeNote, KnowledgeQuery } from './knowledge-types.js';
 
 /** Mirrors `KnowledgeStoreMessage` in packages/server/src/knowledge/routes.ts. */
 export interface KnowledgeStoreMessage {
@@ -33,6 +33,12 @@ export interface KnowledgeStoreMessage {
 export interface KnowledgeQueryMessage {
   type: 'knowledge:query';
   query: KnowledgeQuery;
+}
+
+/** Mirrors `KnowledgeNotesMessage` in packages/server/src/knowledge/routes.ts: every note, after any changed. */
+export interface KnowledgeNotesMessage {
+  type: 'knowledge:notes';
+  notes: KnowledgeNote[];
 }
 
 export interface SessionInfo {
@@ -90,6 +96,8 @@ export type ServerMessage =
   | KnowledgeStoreMessage
   /** A question as it runs (at most every 100 ms) and when it ends. */
   | KnowledgeQueryMessage
+  /** Every note, after one was added, edited, renewed or deleted. */
+  | KnowledgeNotesMessage
   | { type: 'sync:status'; status: SyncStatus }
   | { type: 'sync:hosts'; hosts: HostStats[] }
   // Network views of glove sessions: list on connect, the rest per subscription.

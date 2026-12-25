@@ -180,6 +180,27 @@ export function applyMigrations(db: Database): void {
 
   applyKnowledgeThreadMigration(db);
   recordMigration(db, 9);
+
+  applyKnowledgeNotesMigration(db);
+  recordMigration(db, 10);
+}
+
+/**
+ * Migration 10 — Knowledge notes (`knowledge/notes.ts`): what the person taught the tab, the source of
+ * truth for the attested facts the store renders from them. `query_id` is the exchange a note was
+ * made in (null when written in Settings). **Deliberately not synced**, like the kept questions
+ * (migration 8): no triggers and no SYNC_ENTITIES entry, because a note says what one person believes.
+ */
+export function applyKnowledgeNotesMigration(db: Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS knowledge_notes (
+      id          TEXT PRIMARY KEY,
+      text        TEXT NOT NULL,
+      created_at  INTEGER NOT NULL,
+      updated_at  INTEGER NOT NULL,
+      query_id    TEXT
+    );
+  `);
 }
 
 /**

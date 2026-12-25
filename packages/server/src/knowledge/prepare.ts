@@ -14,12 +14,20 @@
  * would otherwise render up to 200 sessions again, which stay pending until Update). What this
  * step writes is in the current format; the concepts already there keep theirs, and the manifest
  * keeps its `format`, so the status still asks for Update.
+ *
+ * The notes are brought up to date too (changed ones written, deleted ones removed), whatever the
+ * scope: they are few and small, always Layman's canonical rendering, and a note saved a moment ago
+ * must be searched by the next question.
  */
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import type { TimelineEvent } from '../events/types.js';
 import { inStore, renderStored, type SessionSummary, type StoreSettings } from './source.js';
-import { MANIFEST, ensureInside, manifestText, storeRoot, writeAtomic, type Manifest, type ManifestSession } from './store-files.js';
+import {
+  MANIFEST, ensureInside, manifestText, notesBehind, notesRecord, removeStoreFile, storeRoot, writeAtomic,
+  type Manifest, type ManifestSession, type NotesInput,
+} from './store-files.js';
+import { notePath } from './render.js';
 import type { KnowledgeScope } from './scope.js';
 
 /** Most sessions one query refreshes; the rest are left for Update. */
@@ -49,6 +57,8 @@ export interface PrepareInput {
   settings: StoreSettings;
   eventsFor: (sessionId: string) => TimelineEvent[];
   baseUrl: string;
+  /** The notes as the database holds them now. */
+  notes: NotesInput;
   /** Yields to the event loop between sessions. */
   tick?: () => Promise<void>;
 }
@@ -88,8 +98,9 @@ export function behindInScope(
   return { behind, excluded };
 }
 
-/** Whether a store path names a concept (which this step adds but never rewrites). */
-const isConcept = (rel: string): boolean => rel.endsWith('.md') && rel !== 'index.md' && !rel.endsWith('/index.md');
+/** Whether a store path names a session's concept (which this step adds but never rewrites); a note is always rewritten. */
+const isConcept = (rel: string): boolean =>
+  rel.endsWith('.md') && rel !== 'index.md' && !rel.endsWith('/index.md') && !rel.startsWith('notes/');
 
 export async function prepareStore(input: PrepareInput, scope: Pick<KnowledgeScope, 'sessions' | 'from' | 'to'>): Promise<PrepareResult> {
   const { dir, settings, baseUrl } = input;
@@ -128,8 +139,19 @@ export async function prepareStore(input: PrepareInput, scope: Pick<KnowledgeSco
     manifest.sessions[s.id] = { ...entry, turns: [...entry.turns, ...kept].sort((a, b) => a.at - b.at), ...(old ? { pending: true as const } : {}) };
     await input.tick?.();
   }
-  if (todo.length > 0) {
-    for (const [rel, text] of storeRoot(Object.values(manifest.sessions))) put(rel, text);
+  const notesStale = notesBehind(input.manifest, input.notes) > 0;
+  if (todo.length > 0 || notesStale) {
+    const root = storeRoot(Object.values(manifest.sessions), input.notes);
+    for (const [rel, text] of root) put(rel, text);
+    // Notes deleted since, and the notes folder's index once none is left.
+    for (const rel of [...Object.keys(input.manifest.notes ?? {}).map(notePath), 'notes/index.md']) {
+      const size = root.has(rel) ? null : removeStoreFile(dir, rel);
+      if (size === null) continue;
+      bytes -= size;
+      files--;
+    }
+    delete manifest.notes;
+    Object.assign(manifest, notesRecord(input.notes));
     manifest.files = files;
     manifest.bytes = bytes;
     // `updatedAt` stays: it says when Update last made every file canonical, which this step does not.

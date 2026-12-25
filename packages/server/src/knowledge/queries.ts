@@ -71,7 +71,7 @@ interface Row {
   model_choice: string | null;
 }
 
-type Trace = Pick<KnowledgeQuery, 'steps' | 'facts' | 'queries' | 'coverage' | 'left' | 'missing'>;
+type Trace = Pick<KnowledgeQuery, 'steps' | 'facts' | 'queries' | 'coverage' | 'left' | 'missing' | 'proposedNote' | 'noteState'>;
 
 const SUMMARY_COLUMNS = 'id, asked_at, question, scope_json, status, answer, model, tokens_in, tokens_out, latency_ms, error, thread_id, parent_id, reanswer_of, model_choice';
 
@@ -104,6 +104,8 @@ function queryOf(r: Row): KnowledgeQuery {
     coverage: trace.coverage ?? null,
     left: trace.left ?? 0,
     missing: trace.missing ?? 0,
+    proposedNote: trace.proposedNote ?? null,
+    ...(trace.noteState ? { noteState: trace.noteState } : {}),
   };
 }
 
@@ -166,7 +168,10 @@ export class QueryStore {
 
   /** Writes a question again, as its steps change and when it ends. */
   save(q: KnowledgeQuery): void {
-    const trace: Trace = { steps: q.steps, facts: q.facts, queries: q.queries, coverage: q.coverage, left: q.left, missing: q.missing };
+    const trace: Trace = {
+      steps: q.steps, facts: q.facts, queries: q.queries, coverage: q.coverage, left: q.left, missing: q.missing,
+      proposedNote: q.proposedNote, ...(q.noteState ? { noteState: q.noteState } : {}),
+    };
     this.upsert.run({
       id: q.id,
       askedAt: q.askedAt,

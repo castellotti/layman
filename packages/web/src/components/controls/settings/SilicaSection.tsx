@@ -3,6 +3,7 @@ import type { ClientMessage } from '../../../lib/ws-protocol.js';
 import type { LaymanConfig, SilicaConfig } from '../../../lib/types.js';
 import { SectionTitle, SectionIntro, ToggleRow, FieldRow, ActionRow, CustomRow, SubRows, Code } from './primitives.js';
 import { PathRow } from './PathRow.js';
+import { NotesList } from './NotesList.js';
 import { ConfirmDialog, CopyButton } from '../../primitives/index.js';
 import { useKnowledgeStatus, storeAction } from '../../../hooks/useKnowledgeStatus.js';
 import { progressLine, recordedHarnesses, resultLine, silicaLine, storeLine } from '../../../lib/knowledge-format.js';
@@ -13,7 +14,7 @@ import { sp, rad } from '../../../lib/density.js';
 const DOC = 'https://github.com/castellotti/layman/blob/main/docs/extensions/silica.md';
 const DEFAULTS: SilicaConfig = {
   enabled: false, url: 'http://127.0.0.1:8787/mcp', token: '', storeDir: '', harnesses: {},
-  includeRemoteHosts: false, facts: 8, maxAnswerTokens: 1200, expandQueries: true,
+  includeRemoteHosts: false, facts: 8, maxAnswerTokens: 1200, expandQueries: true, noteDays: 365,
 };
 
 const help: React.CSSProperties = { fontSize: 10.5, color: 'var(--text-faint)', lineHeight: 1.5 };
@@ -248,6 +249,11 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
               </button>
             </div>
           </CustomRow>
+
+          <div style={subhead}>Notes</div>
+          <NotesList />
+          <IntRow label="Notes last (days)" value={silica.noteDays} min={1} max={366} onSave={(n) => update({ noteDays: n })} />
+          <CustomRow><span style={help}>How long a note is taken as your word after it is saved or renewed (1 to 366 days). Past it, a note is shown as expired until you renew it.</span></CustomRow>
 
           {status && (
             <>

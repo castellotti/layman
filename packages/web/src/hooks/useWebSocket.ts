@@ -3,6 +3,7 @@ import { useSessionStore } from '../stores/sessionStore.js';
 import { useNetStore } from '../stores/netStore.js';
 import { useKnowledgeFrames } from './useKnowledgeStatus.js';
 import { useKnowledgeStore } from '../stores/knowledgeStore.js';
+import { useKnowledgeNotes } from './useKnowledgeNotes.js';
 import type { ServerMessage, ClientMessage } from '../lib/ws-protocol.js';
 
 const WS_URL = `ws://${window.location.host}/ws`;
@@ -192,6 +193,10 @@ export function useWebSocket(): { send: (msg: ClientMessage) => void } {
         // A question's steps: its own store, so only the Knowledge tab re-renders.
         case 'knowledge:query':
           useKnowledgeStore.getState().put(message.query);
+          break;
+
+        case 'knowledge:notes':
+          useKnowledgeNotes.setState({ notes: message.notes });
           break;
 
         case 'sync:hosts':
