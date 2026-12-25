@@ -84,6 +84,9 @@ export function ScopeBar({ scope, name, recorded, gloveToken, info, stale, infoE
           <FilterChip label="Tool names" active={scope.tools} onClick={() => store.setKnowledgeSwitch('tools', !scope.tools)} />
         </span>
       </div>
+      <span title="Reads each session in the scope in turn, then answers in parts. Slower, and uses more tokens.">
+        <FilterChip label="Thorough" active={scope.thorough === true} onClick={() => store.setKnowledgeSwitch('thorough', !scope.thorough)} />
+      </span>
 
       <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: sp(10), fontSize: 11.5, color: 'var(--text-muted)' }}>
         <span aria-live="polite" style={{ fontFamily: 'var(--font-mono)' }}>

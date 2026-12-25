@@ -42,6 +42,8 @@ function setup(enabled = true) {
     prompts: [] as Array<{ user: string; model?: string }>,
     /** Silica tool calls, by tool. */
     calls: { lookup: 0, tools: 0, verify: 0 },
+    /** `silica.thoroughSessions`. */
+    thoroughSessions: 40,
   };
   /** Lookups wait on this when set, so a test can hold questions running. */
   const hold: { until: Promise<void> | null } = { until: null };
@@ -100,7 +102,7 @@ function setup(enabled = true) {
             },
           }
         : null),
-      settings: () => ({ facts: 8, maxAnswerTokens: 1200, expandQueries: true }),
+      settings: () => ({ facts: 8, maxAnswerTokens: 1200, expandQueries: true, thoroughSessions: state.thoroughSessions }),
       startCommand: () => 'silica mcp --http',
     }),
     now: () => state.now,
@@ -276,8 +278,8 @@ describe('scope', () => {
   });
 
   it('reads a scope strictly', () => {
-    expect(parseScope({})).toEqual({ sessions: null, from: null, to: null, interim: false, tools: false });
-    expect(parseScope({ sessions: ['a'], from: 1, to: 2, interim: true, tools: 'yes' })).toEqual({ sessions: ['a'], from: 1, to: 2, interim: true, tools: false });
+    expect(parseScope({})).toEqual({ sessions: null, from: null, to: null, interim: false, tools: false, thorough: false });
+    expect(parseScope({ sessions: ['a'], from: 1, to: 2, interim: true, tools: 'yes', thorough: true })).toEqual({ sessions: ['a'], from: 1, to: 2, interim: true, tools: false, thorough: true });
     for (const bad of [null, 'x', { sessions: [''] }, { sessions: [1] }, { from: -1 }, { from: 'today' }, { from: 5, to: 4 }]) {
       expect(typeof parseScope(bad)).toBe('string');
     }
@@ -291,6 +293,22 @@ describe('questions', () => {
     expect((await ask('q', { sessions: 7 })).statusCode).toBe(400);
     const none = await ask('Water?');
     expect([none.statusCode, none.json().error]).toEqual([409, 'Generate the store first (Settings → Extensions → Silica).']);
+  });
+
+  it('refuses a Thorough question whose scope reaches more sessions than the setting, before anything runs', async () => {
+    const { generated, ask, answered, state } = setup();
+    await generated();
+    state.thoroughSessions = 1;
+    const over = await ask('Water?', { sessions: null, from: null, to: null, thorough: true });
+    expect([over.statusCode, over.json().error]).toEqual([400, 'Thorough reads each session in turn: narrow the scope to 1 session or fewer.']);
+    expect(state.calls).toEqual({ lookup: 0, tools: 0, verify: 0 });
+    // The same scope without Thorough, and a Thorough one within the setting, are asked.
+    expect((await ask('Water?')).statusCode).toBe(202);
+    const one = await ask('Water?', { sessions: ['s-code'], from: null, to: null, thorough: true });
+    expect(one.statusCode).toBe(202);
+    const done = await answered(one.json().id);
+    expect(done.scope.thorough).toBe(true);
+    expect(done.steps.find((s) => s.kind === 'lookup')!.detail).toMatch(/^1 session read, 1 with facts · 1 fact/);
   });
 
   it('answers 202 with an id, reports the question as it runs, and keeps it, filtered', async () => {

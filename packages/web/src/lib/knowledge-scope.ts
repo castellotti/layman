@@ -13,6 +13,7 @@ export interface KnowledgeSelection {
   knowledgeRange: NetRange | null;
   knowledgeInterim: boolean;
   knowledgeTools: boolean;
+  knowledgeThorough: boolean;
 }
 
 export function scopeOf(sel: KnowledgeSelection): KnowledgeScope {
@@ -23,8 +24,17 @@ export function scopeOf(sel: KnowledgeSelection): KnowledgeScope {
     to: sel.knowledgeRange?.to ?? null,
     interim: sel.knowledgeInterim,
     tools: sel.knowledgeTools,
+    thorough: sel.knowledgeThorough,
   };
 }
+
+/**
+ * Why a Thorough question would be refused, or null: its scope reaches more sessions (with a turn in
+ * it) than `silica.thoroughSessions`. The server's rule and words (`thoroughRefusal` in its
+ * `knowledge/scope.ts`), so the ask box says before asking what the server would answer.
+ */
+export const thoroughRefusal = (sessions: number, cap: number): string | null =>
+  sessions > cap ? `Thorough reads each session in turn: narrow the scope to ${cap} ${cap === 1 ? 'session' : 'sessions'} or fewer.` : null;
 
 /** Equal for equal scopes: what the scope's counts are fetched again on. */
 export function scopeKey(scope: KnowledgeScope): string {
@@ -79,5 +89,6 @@ export function scopeWords(scope: KnowledgeScope, name: (id: string) => string, 
     sessionsWords(scope.sessions, name),
     rangeWords(range, zone, now),
     also.length ? `with ${also.join(' and ')}` : '',
+    scope.thorough ? 'Thorough' : '',
   ].filter(Boolean).join(' · ');
 }

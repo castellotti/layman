@@ -391,6 +391,8 @@ export interface SessionState {
   /** Also search the agent's interim messages / the names of the tools each turn used. */
   knowledgeInterim: boolean;
   knowledgeTools: boolean;
+  /** Thorough: read each session in the scope in turn and answer in parts. Not in the address. */
+  knowledgeThorough: boolean;
   /** The tab shows Activity (every Silica action, with who made it) instead of the question. Not in the address. */
   knowledgeActivity: boolean;
 
@@ -476,7 +478,7 @@ export interface SessionState {
   showKnowledgeQuery: (id: string | null) => void;
   setKnowledgeSessions: (ids: string[] | null) => void;
   setKnowledgeRange: (range: NetRange | null) => void;
-  setKnowledgeSwitch: (which: 'interim' | 'tools', on: boolean) => void;
+  setKnowledgeSwitch: (which: 'interim' | 'tools' | 'thorough', on: boolean) => void;
   setKnowledgeActivity: (on: boolean) => void;
   /** Choosing a glove session (the Network picker, the header's): every session tab follows it. */
   pickGlove: (token: string) => void;
@@ -660,6 +662,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   knowledgeRange: null,
   knowledgeInterim: false,
   knowledgeTools: false,
+  knowledgeThorough: false,
   knowledgeActivity: false,
 
   dashboardFocusedSession: null,
@@ -1079,7 +1082,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   showKnowledgeQuery: (knowledgeQueryId) => set({ viewMode: 'knowledge', ...viewModeFlags('knowledge'), knowledgeQueryId, knowledgeActivity: false }),
   setKnowledgeSessions: (ids) => set({ knowledgeSessions: ids && ids.length > 0 ? [...ids] : null }),
   setKnowledgeRange: (knowledgeRange) => set((s) => (sameRange(s.knowledgeRange, knowledgeRange) ? {} : { knowledgeRange })),
-  setKnowledgeSwitch: (which, on) => set(which === 'interim' ? { knowledgeInterim: on } : { knowledgeTools: on }),
+  setKnowledgeSwitch: (which, on) => set(which === 'interim' ? { knowledgeInterim: on } : which === 'tools' ? { knowledgeTools: on } : { knowledgeThorough: on }),
   setKnowledgeActivity: (knowledgeActivity) => set({ knowledgeActivity }),
 
   // An explicit user navigation to one turn — the URL becomes /s/<sid>/t/<pid>.

@@ -768,7 +768,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
       activity: new ActivityReader(db),
       filterText: (text) => (getConfig().piiFilter ? redactString(text) : text),
       pipeline: () => {
-        const { facts, maxAnswerTokens, expandQueries } = getConfig().silica;
+        const { facts, maxAnswerTokens, expandQueries, thoroughSessions } = getConfig().silica;
         let notesByConcept: Map<string, FactNote> | undefined;
         return {
           store: { prepare: (scope) => knowledgeGenerator.prepare(scope), repair: (found) => knowledgeGenerator.repair(found) },
@@ -777,7 +777,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
           model: () => (modelState(getConfig().analysis).configured
             ? { complete: (system, user, options) => analysisEngine.complete(system, user, options, 'high') }
             : null),
-          settings: () => ({ facts, maxAnswerTokens, expandQueries }),
+          settings: () => ({ facts, maxAnswerTokens, expandQueries, thoroughSessions }),
           startCommand: () => startCommand(tildeHostPath(knowledgeGenerator.deploymentPath()), silicaContainer() !== null),
           noteOf: (concept) => {
             // Read once per question, when its first note fact is located.

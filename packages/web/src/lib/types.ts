@@ -321,6 +321,8 @@ export interface SilicaConfig {
   expandQueries: boolean;
   /** How long a note stays the person's word, in days from its last save (1–366). */
   noteDays: number;
+  /** A Thorough question reads each session in its scope in turn: at most this many sessions (5–100). */
+  thoroughSessions: number;
 }
 
 export interface LaymanConfig {

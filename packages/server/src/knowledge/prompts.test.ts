@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   HISTORY_RULE, MAX_HISTORY, MAX_HISTORY_ANSWER, MAX_RECORDS_CHARS, MAX_RECORD_CHARS, answerMessage, citedNumbers, historyBlock, parsePlan,
   planMessage, searchQueries, ANSWER_SYSTEM, NOTE_RULE, parseNote, type Exchange, type RecordForModel,
+  COMBINE_SYSTEM, PARTIAL_SYSTEM, batchRecords, combineMessage, isNothing,
 } from './prompts.js';
 
 describe('parsePlan', () => {
@@ -126,5 +127,70 @@ describe('notes in the prompts', () => {
     expect(parseNote('A.\n\n<note>Cut off here')).toEqual({ answer: 'A.', note: 'Cut off here' });
     expect(parseNote('A.\n<note>  </note>')).toEqual({ answer: 'A.', note: null });
     expect(parseNote(`A.<note>${'x'.repeat(1200)}</note>`).note).toHaveLength(1000);
+  });
+});
+
+describe('a Thorough answer in parts', () => {
+  const rec = (n: number, group: string, size: number, extra: Partial<RecordForModel> = {}): RecordForModel =>
+    ({ n, kind: 'turn', harness: 'pi', date: '2026-12-01', sessionName: group, verified: true, group, value: 'x'.repeat(size), ...extra });
+  const note = (n: number): RecordForModel => ({ ...rec(n, `notes/${n}`, 200), note: true });
+
+  it('keeps the records in one batch when they fit, and then the ordinary answer runs', () => {
+    const records = [rec(1, 'a', 100), rec(2, 'b', 100)];
+    expect(batchRecords('Q?', records)).toEqual([records]);
+  });
+
+  it('cuts the records into batches answerMessage sends whole: no record split, order and numbers kept, a session kept together', () => {
+    const notes = [note(1), note(2)];
+    const records = [
+      ...notes,
+      // Sessions of 3 records of 5,000 characters: 4 sessions fit 60,000 only in part.
+      ...['a', 'b', 'c', 'd', 'e', 'f'].flatMap((g, i) => [0, 1, 2].map((k) => rec(3 + i * 3 + k, g, 5_000))),
+    ];
+    const batches = batchRecords('Which machines run what?', records);
+    expect(batches.length).toBeGreaterThan(1);
+    for (const b of batches) {
+      // The notes in every batch, first; every batch sent whole.
+      expect(b.slice(0, 2)).toEqual(notes);
+      expect(answerMessage('Which machines run what?', b).sent).toBe(b.length);
+      // No session split across batches here: each fits a batch alone.
+      const groups = b.slice(2).map((r) => r.group);
+      for (const g of new Set(groups)) expect(batches.filter((o) => o.some((r) => r.group === g))).toHaveLength(1);
+    }
+    // Every record once, in order, with its own number.
+    expect(batches.flatMap((b) => b.slice(2))).toEqual(records.slice(2));
+  });
+
+  it('splits a session at a record only when it does not fit a batch alone', () => {
+    const records = Array.from({ length: 14 }, (_, i) => rec(i + 1, 'big', 5_000));
+    const batches = batchRecords('Q?', records);
+    expect(batches).toHaveLength(2);
+    expect(batches.flat()).toEqual(records);
+    for (const b of batches) expect(answerMessage('Q?', b).sent).toBe(b.length);
+  });
+
+  it('reads a part that found nothing leniently', () => {
+    for (const yes of ['NOTHING', 'Nothing.', ' nothing\n', '**NOTHING**', '`NOTHING`']) expect(isNothing(yes)).toBe(true);
+    for (const no of ['Nothing relevant here except [1].', 'alpha runs nginx [3]', '']) expect(isNothing(no)).toBe(false);
+  });
+
+  it('tells a part to say only what its records say, and the combine to keep the citations', () => {
+    expect(PARTIAL_SYSTEM).toContain('exactly NOTHING');
+    expect(PARTIAL_SYSTEM).toContain('Say nothing about records you are not shown');
+    expect(PARTIAL_SYSTEM).not.toContain('<note>');
+    expect(COMBINE_SYSTEM).toContain('Keep every citation [n] exactly as the parts give it');
+    expect(COMBINE_SYSTEM).toContain(NOTE_RULE);
+  });
+
+  it('gives the combine the question, the notes, the conversation and the parts, never the records', () => {
+    const history: Exchange[] = [{ question: 'Which machines are there?', answer: 'alpha and beta [2].' }];
+    const text = combineMessage('And what runs on each?', ['alpha runs nginx [3].', 'beta runs postgres [7].'], [note(1)], history);
+    expect(text).toContain('Earlier question 1: Which machines are there?');
+    expect(text).toContain(HISTORY_RULE);
+    expect(text).toContain('Latest question: And what runs on each?');
+    expect(text).toContain("[1] (NOTE (the person's own word, not checked against a record))");
+    expect(text).toContain('Part 1:\nalpha runs nginx [3].');
+    expect(text).toContain('Part 2:\nbeta runs postgres [7].');
+    expect(combineMessage('Q?', [], [])).toContain('No part found anything');
   });
 });

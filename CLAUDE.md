@@ -612,8 +612,8 @@ packages/server/src/knowledge/silica-types.ts  what Layman reads of Silica's ans
 packages/server/src/knowledge/scope.ts        pure: a scope → `within` prefixes (turns and sessions apart), counts
 packages/server/src/knowledge/prepare.ts      a query's first step: snapshots of behind sessions, new turns added, no concept rewritten
 packages/server/src/knowledge/apply.ts        a query's repair step: Silica's corrected files, written only after strict checks
-packages/server/src/knowledge/prompts.ts      pure: the plan and answer prompts, lenient plan parsing, the 6,000/60,000 cut, citations
-packages/server/src/knowledge/pipeline.ts     runQuery: prepare, plan, lookup, repair, answer, each step reported as it runs
+packages/server/src/knowledge/prompts.ts      pure: the plan and answer prompts, lenient plan parsing, the 6,000/60,000 cut, citations, Thorough's batches
+packages/server/src/knowledge/pipeline.ts     runQuery: prepare, plan, lookup, repair, answer, each step reported as it runs (Thorough: per session, then parts)
 packages/server/src/knowledge/pipeline.silica.test.ts   the pipeline against the real service (a stale concept found and corrected)
 packages/server/src/knowledge/queries.ts      kept questions: the knowledge_queries table (migration 8), at most 500, local only
 packages/server/src/knowledge/notes.ts        notes: the knowledge_notes table (migration 10), at most 500, local only, noteExpires; rendered by render.ts
@@ -856,6 +856,24 @@ Rules that must not be relaxed casually:
   twice), and a follow-up never carries a note fact (it is looked up again, and counted in `MAX_CARRIED` it took a
   turn's place). Note expired is only Silica's `expired` (or no problem); another problem says itself, since
   renewing would not mend it. Activity keeps each fact's `kind` so its counts read a note as Checks does.
+- **Thorough** (`scope.thorough`, the scope bar's switch, `knowledgeThorough` in `sessionStore`, not in the address,
+  kept in the question's scope; absent is false) exists because an ordinary question is answered from the best ~11
+  facts across the whole scope, which cannot answer "every machine and what runs on it". It reads each session in
+  turn (`sessionsInScope`, newest first by its latest turn in scope; its count is `withinFor`'s `sessionCount`):
+  `THOROUGH_PER_SESSION` (3) turn facts `within` that session's own prefixes (`withinFor` with that one session),
+  then its session fact (limit 1) only when those found any, through the same `searcher` as the ordinary lookup (so
+  `queries` applies), at most `MAX_THOROUGH_FACTS` (200, the notes included). **The cap** is `silica.thoroughSessions`
+  (5–100, 40): `thoroughRefusal` is one rule in three places with the same words, the route (400 before anything
+  runs, from `scopeInfo`), the pipeline (after prepare, which may add sessions) and the web's ask box (its own copy in
+  `lib/knowledge-scope.ts`, from the scope's counts and the config); change all three. **The answer is batches then
+  a combine** (`batchRecords`, `PARTIAL_SYSTEM`, `combineMessage`, `COMBINE_SYSTEM`): records numbered once for the
+  whole question, grouped by session (`RecordForModel.group`), cut so `answerMessage` sends each batch whole (a
+  session is split only when it alone does not fit; the notes go in every batch); each part may answer `NOTHING`
+  (`isNothing`) and is then left out; the combine gets the parts' answers and the notes, **never the records**, and
+  is told to keep the citations as given, so `[n]` stays global and `citedNumbers` on the combined answer marks the
+  facts as for any answer. Only the combine may propose a note. One batch runs the ordinary answer step. Tokens and
+  time are summed over the calls. A re-answer of a Thorough exchange answers in parts too (`AskOptions.thorough`
+  from the source's scope).
 - **Kept questions are local** (`knowledge_queries`, migration 8): no sync trigger and no
   `SYNC_ENTITIES` entry, like the network rollups, because a row says what one person asked. The
   question is passed through the PII string filter (`filterText`, honouring `piiFilter`) before it is

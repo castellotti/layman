@@ -83,7 +83,7 @@ describe.skipIf(!present)('the pipeline, against Silica', () => {
     store: { prepare: generator.prepare.bind(generator), repair: generator.repair.bind(generator) },
     silica: new SilicaClient(() => ({ url, token: '' })),
     model: () => null,
-    settings: () => ({ facts: 8, maxAnswerTokens: 1200, expandQueries: true }),
+    settings: () => ({ facts: 8, maxAnswerTokens: 1200, expandQueries: true, thoroughSessions: 40 }),
     startCommand: () => startCommand('silica.config.yaml'),
   });
 

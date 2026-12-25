@@ -12,6 +12,8 @@ export interface KnowledgeScope {
   to: number | null;
   interim: boolean;
   tools: boolean;
+  /** Read each session in the scope in turn and answer in parts. Absent (kept before Thorough) is false. */
+  thorough?: boolean;
 }
 
 export interface KnowledgeVerdict {

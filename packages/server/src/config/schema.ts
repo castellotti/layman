@@ -150,6 +150,8 @@ export const SilicaConfigSchema = z.object({
   expandQueries: z.boolean().default(true),
   /** How long a note stays the person's word (its attestation in the store), in days from its last save. */
   noteDays: z.number().int().min(1).max(366).default(365),
+  /** A Thorough question reads each session in its scope in turn: at most this many sessions. */
+  thoroughSessions: z.number().int().min(5).max(100).default(40),
 });
 
 /**

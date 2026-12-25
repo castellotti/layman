@@ -18,6 +18,11 @@ export interface KnowledgeScope {
   interim: boolean;
   /** Also search the names of the tools the turns used. */
   tools: boolean;
+  /**
+   * Read each session in the scope in turn and answer in parts (`silica.thoroughSessions` at most).
+   * Absent (a question kept before Thorough) is false.
+   */
+  thorough?: boolean;
 }
 
 /** Silica refuses a lookup whose `within` holds more (`MAX_WITHIN` in its `core/src/lookup.ts`). */
@@ -94,3 +99,21 @@ export function withinFor(scope: KnowledgeScope, manifest: Manifest): ScopePrefi
   result.tooWide = result.turns.length > MAX_PREFIXES || result.sessions.length > MAX_PREFIXES;
   return result;
 }
+
+/**
+ * The sessions a scope reaches that have a turn in it, newest first (by their latest turn in it): the
+ * order a Thorough question reads them in. Their count is `withinFor`'s `sessionCount`.
+ */
+export function sessionsInScope(scope: KnowledgeScope, manifest: Manifest): string[] {
+  const ids = scope.sessions ?? Object.keys(manifest.sessions);
+  const found: Array<{ id: string; at: number }> = [];
+  for (const id of new Set(ids)) {
+    const turns = manifest.sessions[id]?.turns.filter((t) => inRange(t.at, scope)) ?? [];
+    if (turns.length > 0) found.push({ id, at: turns.reduce((m, t) => Math.max(m, t.at), 0) });
+  }
+  return found.sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1)).map((f) => f.id);
+}
+
+/** Why a Thorough question is refused, or null: its scope reaches more sessions than the setting allows. */
+export const thoroughRefusal = (sessions: number, cap: number): string | null =>
+  sessions > cap ? `Thorough reads each session in turn: narrow the scope to ${cap} ${cap === 1 ? 'session' : 'sessions'} or fewer.` : null;
