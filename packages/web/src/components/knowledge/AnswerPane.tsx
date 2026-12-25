@@ -9,7 +9,7 @@ import ReactMarkdown from 'react-markdown';
 import type { KnowledgeQuery, KnowledgeScope } from '../../lib/knowledge-types.js';
 import type { KnowledgeStatus } from '../../lib/knowledge-format.js';
 import { answerCopyText, citeExchange, citeOf, linkCitations } from '../../lib/knowledge-cite.js';
-import { scopeKey, scopeWords } from '../../lib/knowledge-scope.js';
+import { scopeWords } from '../../lib/knowledge-scope.js';
 import { reanswer, useAsk, useNewExchange } from '../../hooks/useKnowledge.js';
 import { MARKDOWN_PROSE, REMARK_PLUGINS } from '../../lib/markdown.js';
 import { scrollBehavior } from '../../lib/theme-runtime.js';
@@ -83,7 +83,7 @@ export function AnswerPane({ thread, selectedId, status, name, blocked, scope, s
         <Exchange key={q.id} query={q} status={status} name={name}
           selected={q.id === selectedId} selectable={thread.length > 1}
           // The scope in words for the first exchange, and again whenever a follow-up's differs.
-          showScope={i === 0 || scopeKey(q.scope) !== scopeKey(thread[i - 1].scope)}
+          showScope={i === 0 || scopeWords(q.scope, name) !== scopeWords(thread[i - 1].scope, name)}
           onSelect={onSelect} onHoverFact={q.id === selectedId ? onHoverFact : ignoreHover} onOpenFact={onOpenFact} />
       ))}
       {/* Keyed by the last exchange and whether it runs: its pickers' defaults (the model that wrote the
@@ -240,10 +240,11 @@ function ThreadTail({ thread, status, blocked, scope, scopeLine }: {
             </span>
           )}
           {last.scope.sessions !== null && (
-            <button type="button" onClick={() => { setLastAction('wider'); void wider.ask(last.question, { ...last.scope, sessions: null }); }} disabled={wider.asking || blocked !== null}
+            // Every session is past Thorough's limit on any real store, so across all sessions is asked the ordinary way.
+            <button type="button" onClick={() => { setLastAction('wider'); void wider.ask(last.question, { ...last.scope, sessions: null, thorough: false }); }} disabled={wider.asking || blocked !== null}
               style={{ ...linkButton, opacity: wider.asking || blocked ? 0.5 : 1, cursor: blocked ? 'not-allowed' : 'pointer' }}
-              title={blocked ?? 'Ask the same question of every session, as a new conversation, with the same time range and Also search'}>
-              Ask again across all sessions
+              title={blocked ?? `Ask the same question of every session, as a new conversation, with the same time range and Also search${last.scope.thorough ? ', not Thorough (it reads each session in turn, so it is limited in how many)' : ''}`}>
+              Ask again across all sessions{last.scope.thorough ? ', not Thorough' : ''}
             </button>
           )}
         </div>

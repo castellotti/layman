@@ -16,7 +16,7 @@ import { carriable, emptyOutcome, runQuery, runReanswer, type AskOptions, type P
 import { MAX_EXCHANGES, type KnowledgeQuery, type QueryBase, type QueryStore } from './queries.js';
 import { MAX_NOTES, MAX_NOTE_CHARS, noteExpires, type KnowledgeNote, type KnowledgeNoteView, type NoteStore } from './notes.js';
 import { MAX_HISTORY } from './prompts.js';
-import { TOO_WIDE, type KnowledgeScope } from './scope.js';
+import { TOO_WIDE, thoroughRefusal, type KnowledgeScope } from './scope.js';
 import { startCommand, type SilicaContainer, type SilicaProbe } from './silica-client.js';
 import { StoreError } from './store-files.js';
 
@@ -103,6 +103,7 @@ export function parseScope(value: unknown): KnowledgeScope | string {
     to,
     interim: v.interim === true,
     tools: v.tools === true,
+    thorough: v.thorough === true,
   };
 }
 
@@ -360,7 +361,11 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
     }
     if (tooMany(reply)) return reply;
     try {
-      if (deps.generator.scopeInfo(scope).tooWide) return reply.code(400).send({ error: TOO_WIDE });
+      const info = deps.generator.scopeInfo(scope);
+      if (info.tooWide) return reply.code(400).send({ error: TOO_WIDE });
+      // The pipeline counts again after prepare, which may add sessions; this refuses before anything runs.
+      const refused = scope.thorough ? thoroughRefusal(info.sessions, deps.pipeline().settings().thoroughSessions) : null;
+      if (refused) return reply.code(400).send({ error: refused });
     } catch (err) {
       return refuseQuery(reply, err);
     }
@@ -395,7 +400,8 @@ export function registerKnowledgeRoutes(fastify: FastifyInstance, deps: Knowledg
       id: randomUUID(), askedAt: now(), question: source.question, scope: source.scope,
       threadId: source.threadId, parentId: source.parentId, reanswerOf: source.id, modelChoice: model,
     };
-    const options: AskOptions = { history: historyOf(source.parentId), model };
+    // A Thorough exchange's facts may not fit one prompt: answered again in parts, as it was.
+    const options: AskOptions = { history: historyOf(source.parentId), model, thorough: source.scope.thorough === true };
     return launch(reply, base, (onChange) => runReanswer(source.question, source, deps.pipeline(), onChange, options));
   });
 

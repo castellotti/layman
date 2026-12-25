@@ -14,7 +14,7 @@ import { sp, rad } from '../../../lib/density.js';
 const DOC = 'https://github.com/castellotti/layman/blob/main/docs/extensions/silica.md';
 const DEFAULTS: SilicaConfig = {
   enabled: false, url: 'http://127.0.0.1:8787/mcp', token: '', storeDir: '', harnesses: {},
-  includeRemoteHosts: false, facts: 8, maxAnswerTokens: 1200, expandQueries: true, noteDays: 365,
+  includeRemoteHosts: false, facts: 8, maxAnswerTokens: 1200, expandQueries: true, noteDays: 365, thoroughSessions: 40,
 };
 
 const help: React.CSSProperties = { fontSize: 10.5, color: 'var(--text-faint)', lineHeight: 1.5 };
@@ -232,6 +232,8 @@ export function SilicaSection({ config, onSend }: { config: LaymanConfig; onSend
             checked={silica.expandQueries}
             onChange={() => update({ expandQueries: !silica.expandQueries })}
           />
+          <IntRow label="Thorough: sessions at most" value={silica.thoroughSessions} min={5} max={100} onSave={(n) => update({ thoroughSessions: n })} />
+          <CustomRow><span style={help}>A Thorough question (the switch in the tab&rsquo;s scope bar) reads each session in its scope in turn and answers in parts, then combines them. It is refused for a scope of more sessions than this (5 to 100): narrow it with In folder or the time range.</span></CustomRow>
           <CustomRow>
             <div style={{ display: 'flex', alignItems: 'center', gap: sp(12) }}>
               <span style={{ fontSize: 11.5, color: status?.model.configured === false ? 'var(--warn)' : 'var(--text-body)' }}>

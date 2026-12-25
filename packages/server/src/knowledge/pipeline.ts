@@ -4,6 +4,7 @@
  *   prepare  bring the scope's snapshots up to date, add new turns          (Layman)
  *   plan     up to 3 more search queries from the question                   (the model; only with one)
  *   lookup   silica_lookup per search query, confined to the scope           (Silica: rank, check each fact)
+ *            (one call per prefix group with all the searches, when the service takes `queries`)
  *   repair   write each corrected file Silica returned                       (Layman)
  *   answer   the answer, from the numbered facts only, citing [n]            (the model; only with one)
  *
@@ -15,6 +16,11 @@
  * (`runReanswer`) runs the answer step alone on an earlier exchange's facts as they were checked: the
  * answers are comparable, and nothing is looked up or checked twice.
  *
+ * A Thorough question (`scope.thorough`) reads each session in its scope in turn instead (at most
+ * `silica.thoroughSessions`): a lookup per session for its best `THOROUGH_PER_SESSION` turn facts, and
+ * its session fact when those found any. Its answer is written in parts, a batch of records each
+ * (`batchRecords`), then combined from the parts' answers; one batch is the ordinary answer step.
+ *
  * Every question also searches the person's notes (`notes/`, at most `NOTE_FACTS`), whatever its scope:
  * they are the person's standing word. The notes found go to the plan (to choose search words) and to
  * the answer, numbered first and marked as the person's word. The answer may end with a `<note>` block
@@ -24,11 +30,12 @@ import type { Completion } from '../analysis/engine.js';
 import type { ApplyResult } from './apply.js';
 import type { PrepareResult } from './prepare.js';
 import {
-  ANSWER_SYSTEM, PLAN_MAX_TOKENS, PLAN_SYSTEM, answerMessage, citedNumbers, parseNote, parsePlan, planMessage, searchQueries, type Exchange,
+  ANSWER_SYSTEM, COMBINE_SYSTEM, PARTIAL_SYSTEM, PLAN_MAX_TOKENS, PLAN_SYSTEM, answerMessage, batchRecords, citedNumbers, combineGroups, combineMessage, isNothing,
+  parseNote, parsePlan, planMessage, searchQueries, type Exchange, type RecordForModel,
 } from './prompts.js';
-import { TOO_WIDE, withinFor, type KnowledgeScope } from './scope.js';
+import { TOO_WIDE, sessionsInScope, thoroughRefusal, withinFor, type KnowledgeScope } from './scope.js';
 import { MAX_OUTPUT } from './render.js';
-import { SilicaError, TOO_OLD, takesWithin, type SilicaTool } from './silica-client.js';
+import { MAX_QUERIES, SilicaError, TOO_OLD, takesQueries, takesWithin, type SilicaTool } from './silica-client.js';
 import type { SilicaFact, SilicaLookup, SilicaVerifyKeys } from './silica-types.js';
 import type { SessionSummary } from './source.js';
 import type { Manifest } from './store-files.js';
@@ -41,6 +48,10 @@ export const MAX_CARRIED = 4;
 export const NOTE_FACTS = 3;
 /** Where the notes are in the store. */
 export const NOTES_WITHIN = ['notes/'];
+/** A Thorough question's turn facts per session. */
+export const THOROUGH_PER_SESSION = 3;
+/** A Thorough question's facts in all, at most (the notes and a follow-up's carried facts included). */
+export const MAX_THOROUGH_FACTS = 200;
 
 export type FactKind = 'turn' | 'interim' | 'tools' | 'session' | 'note' | 'unknown';
 
@@ -115,6 +126,8 @@ export interface QueryOutcome {
   proposedNote: string | null;
   /** What the person did with `proposedNote`; absent while it is open. */
   noteState?: 'saved' | 'dismissed';
+  /** `silica_lookup` calls made (the notes' included): kept in the trace, not shown. */
+  lookupCalls: number;
 }
 
 export interface PipelineDeps {
@@ -124,12 +137,14 @@ export interface PipelineDeps {
   };
   silica: {
     lookup: (args: { query: string; limit: number; within?: string[] }) => Promise<SilicaLookup>;
+    /** Several searches in one call; used only when `tools()` says the service takes `queries`. */
+    lookupMany: (args: { queries: string[]; limit: number; within?: string[] }) => Promise<SilicaLookup>;
     tools: () => Promise<SilicaTool[]>;
     verify: (keys: string[]) => Promise<SilicaVerifyKeys>;
   };
   /** The model that plans and answers, or null when none is configured. `model` overrides Settings'. */
   model: () => { complete: (system: string, user: string, options: { maxTokens: number; temperature?: number; model?: string }) => Promise<Completion> } | null;
-  settings: () => { facts: number; maxAnswerTokens: number; expandQueries: boolean };
+  settings: () => { facts: number; maxAnswerTokens: number; expandQueries: boolean; thoroughSessions: number };
   /** The command that starts the service, for the reason when it cannot be reached. */
   startCommand: () => string;
   /** A note's record by its concept (`notes/<file>`), or null: the end date and conversation a fact shows. */
@@ -152,6 +167,8 @@ export interface AskOptions {
   carried?: KnowledgeFact[];
   /** The model asked for; empty or absent is Settings' model. */
   model?: string;
+  /** Answer in parts when the facts do not fit one prompt (a Thorough question, or a re-answer of one). */
+  thorough?: boolean;
 }
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
@@ -159,7 +176,7 @@ const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLoca
 export function emptyOutcome(): QueryOutcome {
   return {
     status: 'running', answer: null, model: null, tokens: null, latencyMs: null, steps: [], facts: [], queries: [],
-    coverage: null, left: 0, missing: 0, error: null, proposedNote: null,
+    coverage: null, left: 0, missing: 0, error: null, proposedNote: null, lookupCalls: 0,
   };
 }
 
@@ -251,7 +268,8 @@ const modelOptions = (maxTokens: number, temperature: number, model?: string) =>
 
 /**
  * The answer step, on `out.facts`: writes the answer, the model and its use into `out` and marks
- * the facts it cites. A failure is the step's (it says why); the facts stand.
+ * the facts it cites. A failure is the step's (it says why); the facts stand. With `options.thorough`
+ * and more records than one prompt holds, it is answered in parts (`answerInParts`).
  */
 async function answerStep(
   question: string,
@@ -260,10 +278,12 @@ async function answerStep(
   maxTokens: number,
   t: ReturnType<typeof tracker>,
 ): Promise<void> {
-  const { out, step } = t;
+  const { out, step, changed } = t;
+  const history = options.history ?? [];
+  const opts = modelOptions(maxTokens, 0.2, options.model);
   try {
     await step('answer', async (s) => {
-      const { text } = answerMessage(question, out.facts.map((f) => ({
+      const records: RecordForModel[] = out.facts.map((f) => ({
         n: f.n,
         kind: KIND_WORDS[f.kind],
         harness: f.harness,
@@ -271,9 +291,16 @@ async function answerStep(
         sessionName: f.sessionName,
         verified: f.verdict.verified,
         note: f.kind === 'note',
+        group: f.sessionId ?? f.key,
         value: f.value,
-      })), options.history ?? []);
-      const reply = await model.complete(ANSWER_SYSTEM, text, modelOptions(maxTokens, 0.2, options.model));
+      }));
+      const batches = options.thorough ? batchRecords(question, records) : [records];
+      const reply = batches.length === 1
+        ? await model.complete(ANSWER_SYSTEM, answerMessage(question, records, history).text, opts)
+        : await answerInParts(question, batches, records.filter((r) => r.note), history, model, opts, (detail) => {
+            s.detail = detail;
+            changed();
+          });
       // A proposed note is kept beside the answer, never in it, and never saved here.
       const { answer, note } = parseNote(reply.text);
       out.answer = answer;
@@ -283,11 +310,58 @@ async function answerStep(
       out.latencyMs = reply.latencyMs;
       const cited = citedNumbers(answer);
       for (const f of out.facts) f.cited = cited.has(f.n);
-      s.detail = `${reply.model} · ${reply.tokens.input.toLocaleString('en-US')} in / ${reply.tokens.output.toLocaleString('en-US')} out`;
+      s.detail = [
+        `${reply.model} · ${reply.tokens.input.toLocaleString('en-US')} in / ${reply.tokens.output.toLocaleString('en-US')} out`,
+        batches.length > 1 ? `${batches.length} parts combined` : '',
+      ].filter(Boolean).join(' · ');
     });
   } catch {
     // The step says why; the facts stand.
   }
+}
+
+/**
+ * A Thorough answer in parts: each batch answered alone (`PARTIAL_SYSTEM`), the parts that found
+ * something combined (`COMBINE_SYSTEM`) into one reply, whose tokens and time are the calls' sums.
+ * `progress` is told before each part and before combining.
+ */
+async function answerInParts(
+  question: string,
+  batches: RecordForModel[][],
+  notes: RecordForModel[],
+  history: Exchange[],
+  model: NonNullable<ReturnType<PipelineDeps['model']>>,
+  opts: ReturnType<typeof modelOptions>,
+  progress: (detail: string) => void,
+): Promise<Completion> {
+  const used = { input: 0, output: 0, ms: 0 };
+  const call = async (system: string, text: string): Promise<Completion> => {
+    const r = await model.complete(system, text, opts);
+    used.input += r.tokens.input;
+    used.output += r.tokens.output;
+    used.ms += r.latencyMs;
+    return r;
+  };
+  // A part proposes no note; only the combined answer may.
+  const answerOf = (r: Completion) => parseNote(r.text).answer;
+  const parts: string[] = [];
+  for (const [i, batch] of batches.entries()) {
+    progress(`Part ${i + 1} of ${batches.length}`);
+    const part = answerOf(await call(PARTIAL_SYSTEM, answerMessage(question, batch, history).text));
+    if (!isNothing(part)) parts.push(part);
+  }
+  progress(`Combining ${batches.length} parts`);
+  // Parts too long for one combine are combined in groups first, as often as needed: the last
+  // call is held to the same size as a batch of records.
+  let layer = parts;
+  for (let groups = combineGroups(layer); groups.length > 1; groups = combineGroups(layer)) {
+    layer = [];
+    for (const group of groups) {
+      layer.push(group.length === 1 ? group[0] : answerOf(await call(COMBINE_SYSTEM, combineMessage(question, group, notes, history))));
+    }
+  }
+  const combined = await call(COMBINE_SYSTEM, combineMessage(question, layer, notes, history));
+  return { ...combined, tokens: { input: used.input, output: used.output }, latencyMs: used.ms };
 }
 
 /** A note fact's record from Layman's notes (the end date and conversation it shows), when it has one. */
@@ -327,6 +401,148 @@ async function carry(want: KnowledgeFact[], deps: PipelineDeps): Promise<{ facts
   }
 }
 
+/** One search group's lookups: the calls a group of prefixes takes for the question's searches. */
+type Search = (limit: number, within: string[]) => Promise<SilicaLookup[]>;
+
+/**
+ * Searches a group with every search: one `lookupMany` call when the service takes `queries`, else
+ * one call per search, one at a time (Silica locks its state files). Both give the same facts in the
+ * same order: Silica merges a call's searches round-robin by rank, the first occurrence of a key
+ * winning, as `mergeFacts` does. It ranks facts without a value among them (and returns them as gaps),
+ * which Layman's store never holds: every fact it renders has one.
+ */
+const searcher = (deps: PipelineDeps, out: QueryOutcome, many: boolean): Search => async (limit, within) => {
+  if (many && out.queries.length <= MAX_QUERIES) {
+    out.lookupCalls++;
+    return [await deps.silica.lookupMany({ queries: out.queries, limit, within })];
+  }
+  const results: SilicaLookup[] = [];
+  for (const query of out.queries) {
+    out.lookupCalls++;
+    results.push(await deps.silica.lookup({ query, limit, within }));
+  }
+  return results;
+};
+
+/** What a lookup step found besides the notes, and what to say of it. */
+interface Found {
+  records: SilicaFact[];
+  /** Facts Silica left out for its answer limit. */
+  cut: number;
+  /** The question's own coverage with one call per search; with `queries`, Silica's over all of them. */
+  coverage: string | null;
+  carried: { facts: SilicaFact[]; note: string };
+  /** A Thorough question's sessions read, in words; else empty. */
+  read: string;
+}
+
+const factsOf = (results: SilicaLookup[]) => results.map((r) => r.facts ?? []);
+const cutOf = (results: SilicaLookup[]) => results.reduce((n, r) => n + (r.truncated?.omitted?.facts ?? 0), 0);
+
+/**
+ * The ordinary lookup: the turns and the sessions searched apart (`SESSION_FACTS`), and a follow-up's
+ * carried facts of its scope, at most `MAX_CARRIED` and never more than the turn slots. One the new
+ * lookups found again keeps its place there and is not checked twice; the rest are checked again and
+ * take the last turn slots, so the limit holds.
+ */
+async function quickRecords(
+  prefixes: { turns: string[]; sessions: string[] },
+  search: Search,
+  carriedFacts: KnowledgeFact[],
+  scopePrefixes: string[],
+  limit: number,
+  deps: PipelineDeps,
+): Promise<Found> {
+  const turns = await search(limit, prefixes.turns);
+  const sessions = await search(SESSION_FACTS, prefixes.sessions);
+  const turnFacts = mergeFacts(factsOf(turns), limit);
+  const sessionFacts = mergeFacts(factsOf(sessions), SESSION_FACTS);
+  const sessionKeys = new Set(sessionFacts.map((f) => f.key));
+  const turnKeys = new Set(turnFacts.map((f) => f.key));
+  const wanted = carriedFacts
+    .filter((f) => inScope(f.key, scopePrefixes) && !sessionKeys.has(f.key))
+    .slice(0, Math.min(MAX_CARRIED, limit));
+  const again = new Set(wanted.filter((f) => turnKeys.has(f.key)).map((f) => f.key));
+  const carried = await carry(wanted.filter((f) => !again.has(f.key)), deps);
+  let others = limit - carried.facts.length - again.size;
+  const kept = turnFacts.filter((f) => again.has(f.key as string) || others-- > 0);
+  return {
+    records: [...kept, ...sessionFacts, ...carried.facts],
+    cut: cutOf([...turns, ...sessions]),
+    coverage: turns[0]?.coverage ?? null,
+    carried,
+    read: '',
+  };
+}
+
+/**
+ * A Thorough lookup: each session in turn, newest first, confined to its own turns (the scope's,
+ * through `withinFor`): its best `THOROUGH_PER_SESSION` turn facts, then its session fact only when
+ * those found any (a session with none is left out). It stops at `budget` facts (`MAX_THOROUGH_FACTS`
+ * less the notes), less the places a follow-up's carried facts keep, and says how many sessions it did
+ * not read. A follow-up's carried facts that no session brought again are checked again and placed
+ * last. `progress` is told after each session.
+ */
+async function thoroughRecords(
+  order: string[],
+  scope: KnowledgeScope,
+  manifest: Manifest,
+  search: Search,
+  carriedFacts: KnowledgeFact[],
+  scopePrefixes: string[],
+  budget: number,
+  deps: PipelineDeps,
+  progress: (detail: string) => void,
+): Promise<Found> {
+  const records: SilicaFact[] = [];
+  const seen = new Set<string>();
+  let cut = 0;
+  let coverage: string | null = null;
+  let read = 0;
+  let withFacts = 0;
+  // The carried facts' places are kept first, so none is checked again only to be cut.
+  const inScopeCarried = carriedFacts.filter((f) => inScope(f.key, scopePrefixes)).slice(0, MAX_CARRIED);
+  const room = budget - inScopeCarried.length;
+  for (const id of order) {
+    if (records.length >= room) break;
+    const p = withinFor({ ...scope, sessions: [id] }, manifest);
+    const turns = await search(THOROUGH_PER_SESSION, p.turns);
+    coverage ??= turns[0]?.coverage ?? null;
+    cut += cutOf(turns);
+    const turnFacts = mergeFacts(factsOf(turns), THOROUGH_PER_SESSION)
+      .filter((f) => !seen.has(f.key as string))
+      .slice(0, room - records.length);
+    let sessionFacts: SilicaFact[] = [];
+    if (turnFacts.length > 0) {
+      withFacts++;
+      if (records.length + turnFacts.length < room) {
+        const sessions = await search(1, p.sessions);
+        cut += cutOf(sessions);
+        sessionFacts = mergeFacts(factsOf(sessions), 1).filter((f) => !seen.has(f.key as string));
+      }
+    }
+    for (const f of [...turnFacts, ...sessionFacts]) {
+      seen.add(f.key as string);
+      records.push(f);
+    }
+    read++;
+    progress(`${read.toLocaleString('en-US')} of ${plural(order.length, 'session')} read`);
+  }
+  const carried = await carry(inScopeCarried.filter((f) => !seen.has(f.key)), deps);
+  const unread = order.length - read;
+  return {
+    records: [...records, ...carried.facts],
+    cut,
+    coverage,
+    carried,
+    read: [
+      `${plural(read, 'session')} read, ${withFacts.toLocaleString('en-US')} with facts`,
+      // Said, never silent: the answer is written from the sessions read.
+      unread ? `stopped at ${MAX_THOROUGH_FACTS} facts: ${plural(unread, 'session')} not read` : '',
+    ].filter(Boolean).join(' · '),
+  };
+}
+
 export async function runQuery(
   question: string,
   scope: KnowledgeScope,
@@ -358,13 +574,21 @@ export async function runQuery(
   out.missing = prefixes.missing;
   if (prefixes.tooWide) return fail(new Error(TOO_WIDE));
   const empty = prefixes.turns.length === 0;
+  const thorough = scope.thorough === true;
+  // Counted again after prepare, which may have added sessions the scope reaches.
+  const order = thorough ? sessionsInScope(scope, prepared.manifest) : [];
+  const refused = thorough ? thoroughRefusal(order.length, settings.thoroughSessions) : null;
+  if (refused) return fail(new Error(refused));
+  let many = false;
 
   // Silica is asked whether it can answer before the model is asked anything: a plan made for a
   // service that is down, or too old to confine a lookup, is the model's time wasted. A failure here
   // is the lookup step's.
   if (!empty) {
     try {
-      if (!takesWithin(await deps.silica.tools())) throw new Error(TOO_OLD);
+      const tools = await deps.silica.tools();
+      if (!takesWithin(tools)) throw new Error(TOO_OLD);
+      many = takesQueries(tools);
     } catch (err) {
       await step('lookup', async () => { throw err; }).catch(() => undefined);
       return fail(err);
@@ -378,6 +602,7 @@ export async function runQuery(
   let notesNote = '';
   if (!empty && Object.keys(prepared.manifest.notes ?? {}).length > 0) {
     try {
+      out.lookupCalls++;
       notes = ((await deps.silica.lookup({ query: question, limit: NOTE_FACTS, within: NOTES_WITHIN })).facts ?? [])
         .filter((f) => typeof f.key === 'string' && f.key.startsWith('notes/'))
         .slice(0, NOTE_FACTS);
@@ -417,39 +642,22 @@ export async function runQuery(
         s.detail = 'No turns in this scope';
         return [];
       }
-      const turnLists: SilicaFact[][] = [];
-      const sessionLists: SilicaFact[][] = [];
-      let cut = 0;
-      for (const query of out.queries) {
-        // One at a time: Silica locks its state files.
-        const turns = await deps.silica.lookup({ query, limit: settings.facts, within: prefixes.turns });
-        const sessions = await deps.silica.lookup({ query, limit: SESSION_FACTS, within: prefixes.sessions });
-        out.coverage ??= turns.coverage ?? null;
-        turnLists.push(turns.facts ?? []);
-        sessionLists.push(sessions.facts ?? []);
-        cut += (turns.truncated?.omitted?.facts ?? 0) + (sessions.truncated?.omitted?.facts ?? 0);
-      }
-      const turnFacts = mergeFacts(turnLists, settings.facts);
-      const sessionFacts = mergeFacts(sessionLists, SESSION_FACTS);
-      // A follow-up's carried facts: those of its scope, at most `MAX_CARRIED` and never more than the
-      // turn slots. One the new lookups found again keeps its place there and is not checked twice; the
-      // rest are checked again and take the last turn slots, so the limit holds.
+      const search = searcher(deps, out, many);
       const scopePrefixes = [...prefixes.turns, ...prefixes.sessions];
-      const sessionKeys = new Set(sessionFacts.map((f) => f.key));
-      const turnKeys = new Set(turnFacts.map((f) => f.key));
-      const wanted = (options.carried ?? [])
-        .filter((f) => inScope(f.key, scopePrefixes) && !sessionKeys.has(f.key))
-        .slice(0, Math.min(MAX_CARRIED, settings.facts));
-      const again = new Set(wanted.filter((f) => turnKeys.has(f.key)).map((f) => f.key));
-      const carried = await carry(wanted.filter((f) => !again.has(f.key)), deps);
-      let others = settings.facts - carried.facts.length - again.size;
-      const kept = turnFacts.filter((f) => again.has(f.key as string) || others-- > 0);
-      const records = [...kept, ...sessionFacts, ...carried.facts];
+      const found = thorough
+        ? await thoroughRecords(order, scope, prepared.manifest, search, options.carried ?? [], scopePrefixes, MAX_THOROUGH_FACTS - notes.length, deps, (detail) => {
+            s.detail = detail;
+            changed();
+          })
+        : await quickRecords(prefixes, search, options.carried ?? [], scopePrefixes, settings.facts, deps);
+      out.coverage ??= found.coverage;
+      const { records, cut, carried } = found;
       // The notes first: a definition frames the records after it. They are counted apart from the facts.
       const merged = [...notes, ...records];
       const verified = records.filter((f) => f.verdict?.verified === true).length;
       const updated = merged.filter((f) => f.storeUpdate).length;
       s.detail = [
+        found.read,
         plural(records.length, 'fact'),
         `${verified.toLocaleString('en-US')} verified`,
         notesNote,
@@ -511,7 +719,7 @@ export async function runQuery(
   changed();
 
   // 5. answer
-  if (model && out.facts.length > 0) await answerStep(question, options, model, settings.maxAnswerTokens, t);
+  if (model && out.facts.length > 0) await answerStep(question, { ...options, thorough }, model, settings.maxAnswerTokens, t);
 
   out.status = 'done';
   changed();

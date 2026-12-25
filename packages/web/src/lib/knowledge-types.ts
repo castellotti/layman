@@ -12,6 +12,8 @@ export interface KnowledgeScope {
   to: number | null;
   interim: boolean;
   tools: boolean;
+  /** Read each session in the scope in turn and answer in parts. Absent (kept before Thorough) is false. */
+  thorough?: boolean;
 }
 
 export interface KnowledgeVerdict {
@@ -90,6 +92,8 @@ export interface KnowledgeQuery {
   proposedNote: string | null;
   /** What the person did with it; absent while it is open. */
   noteState?: 'saved' | 'dismissed';
+  /** `silica_lookup` calls made: kept in the trace, not shown (0 for an exchange kept before it was counted). */
+  lookupCalls: number;
 }
 
 /** A kept question without its trace (`GET /api/knowledge/threads/:id` lists a thread's). */

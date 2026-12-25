@@ -34,6 +34,38 @@ export const ANSWER_SYSTEM =
   NOTE_RULE;
 
 /**
+ * A Thorough question's part: one batch of the records, answered alone. Other batches are answered
+ * apart and combined (`COMBINE_SYSTEM`), so a part says nothing about what it is not shown, and one
+ * with nothing relevant says `NOTHING` (`isNothing`) so the combine is not told "the records do not
+ * cover…" by every part that happened not to hold the answer. It proposes no note: the combine does.
+ */
+export const PARTIAL_SYSTEM =
+  'You are given one part of the records for a question; the other parts are answered separately and the ' +
+  'answers combined afterwards. The records are numbered excerpts of earlier conversations between a person ' +
+  'and AI assistants. State what these records say that bears on the question, citing each record you use as ' +
+  '[n] after the sentence it supports, in the format the question asks for (a list with one item per thing ' +
+  'asked about, a table, steps). Say nothing about records you are not shown or about what may be missing. ' +
+  'If none of these records bears on the question, reply with exactly NOTHING. Records marked NOT VERIFIED ' +
+  'could not be checked against the original and must be reported as unverified if you use them. Records ' +
+  "marked NOTE are what the person told you earlier: their own word, not checked against a record; follow a " +
+  'NOTE that defines or corrects something and cite it like a record. Do not use knowledge from outside the ' +
+  'records. Be concise.';
+
+/** A Thorough question's last call: the parts' answers, not the records, into one answer. */
+export const COMBINE_SYSTEM =
+  'You are given a question and partial answers to it, each written from a different part of the records ' +
+  '(numbered excerpts of earlier conversations between a person and AI assistants, which you are not shown). ' +
+  'Combine them into one answer in the format the question asks for (a list with one item per thing asked ' +
+  'about, a table, steps). Keep every citation [n] exactly as the parts give it, after the sentence it ' +
+  'supports: never renumber, drop or invent one. Merge what the parts say about the same thing, keep what ' +
+  'each part says, and add nothing they do not say. When the parts answer only part of the question, answer ' +
+  'that part, then say what they do not cover; only when no part found anything relevant, say so plainly. ' +
+  'Keep "unverified" where a part says it. Records marked NOTE below are what the person told you earlier: ' +
+  'follow a NOTE that defines or corrects something, cite it like a record, and say that it is their note ' +
+  'where the answer rests on it. Be concise.\n\n' +
+  NOTE_RULE;
+
+/**
  * The plan reply's token limit. The reply is a line of JSON, but a reasoning model thinks first and
  * its thinking counts: at 200 a local thinking model ran out before writing any JSON. It stops by
  * itself once it has answered (about 270 tokens there), so a roomy limit costs nothing.
@@ -161,6 +193,8 @@ export interface RecordForModel {
   verified: boolean;
   /** A note: the person's own word, marked so instead of verified or not. */
   note?: boolean;
+  /** What batches keep together (a Thorough question's session); absent is a group of its own. */
+  group?: string;
   value: string;
 }
 
@@ -172,19 +206,12 @@ export interface RecordForModel {
  * for the whole.
  */
 export function answerMessage(question: string, records: RecordForModel[], history: Exchange[] = []): { text: string; sent: number } {
-  const block = historyBlock(history);
-  const head = block ? [block, '', HISTORY_RULE, '', `Latest question: ${question}`] : [`Question: ${question}`];
+  const head = headLines(question, history);
   const parts = ['', 'Records:'];
   let length = [head[head.length - 1], ...parts].join('\n').length;
   let sent = 0;
   for (const r of records) {
-    const value = r.value.length > MAX_RECORD_CHARS
-      ? `${r.value.slice(0, MAX_RECORD_CHARS)}\n[… the rest of this record, ${r.value.length - MAX_RECORD_CHARS} characters, was left out]`
-      : r.value;
-    const where = r.note
-      ? "NOTE (the person's own word, not checked against a record)"
-      : [r.kind, r.harness, r.date, `session "${r.sessionName}"`].filter(Boolean).join(', ') + (r.verified ? '' : ', NOT VERIFIED');
-    const block = `\n[${r.n}] (${where})\n${value}`;
+    const block = recordBlock(r);
     if (length + block.length > MAX_RECORDS_CHARS) break;
     parts.push(block);
     length += block.length + 1;
@@ -192,6 +219,105 @@ export function answerMessage(question: string, records: RecordForModel[], histo
   }
   if (sent < records.length) parts.push(`\n[${records.length - sent} more records were left out for length.]`);
   return { text: [...head, ...parts].join('\n'), sent };
+}
+
+/** The lines before the records: the conversation so far and `HISTORY_RULE` for a follow-up, then the question. */
+function headLines(question: string, history: Exchange[]): string[] {
+  const block = historyBlock(history);
+  return block ? [block, '', HISTORY_RULE, '', `Latest question: ${question}`] : [`Question: ${question}`];
+}
+
+/** One record as the model is shown it: its number, where it is from, and its text cut at `MAX_RECORD_CHARS`. */
+export function recordBlock(r: RecordForModel): string {
+  const value = r.value.length > MAX_RECORD_CHARS
+    ? `${r.value.slice(0, MAX_RECORD_CHARS)}\n[… the rest of this record, ${r.value.length - MAX_RECORD_CHARS} characters, was left out]`
+    : r.value;
+  const where = r.note
+    ? "NOTE (the person's own word, not checked against a record)"
+    : [r.kind, r.harness, r.date, `session "${r.sessionName}"`].filter(Boolean).join(', ') + (r.verified ? '' : ', NOT VERIFIED');
+  return `\n[${r.n}] (${where})\n${value}`;
+}
+
+/**
+ * A Thorough question's records cut into batches that `answerMessage` sends whole: each batch is the
+ * notes (in every batch, since they say what the question's words mean) and then whole groups (a
+ * group is one session's records, `group`) in order, a group split at a record only when it alone
+ * does not fit. No record is split, the order is kept, and the numbers are the records' own, so the
+ * citations of every part are the question's. One batch means the ordinary answer step.
+ */
+export function batchRecords(question: string, records: RecordForModel[]): RecordForModel[][] {
+  const notes = records.filter((r) => r.note);
+  const others = records.filter((r) => !r.note);
+  const size = (r: RecordForModel) => recordBlock(r).length + 1;
+  // What answerMessage counts before the records: the question line and the "Records:" heading.
+  const start = [`Latest question: ${question}`, '', 'Records:'].join('\n').length + notes.reduce((n, r) => n + size(r), 0);
+  const groups: RecordForModel[][] = [];
+  const groupOf = (r: RecordForModel) => r.group ?? `#${r.n}`;
+  for (const r of others) {
+    const last = groups[groups.length - 1];
+    if (last && groupOf(last[0]) === groupOf(r)) last.push(r);
+    else groups.push([r]);
+  }
+  const batches: RecordForModel[][] = [];
+  let batch: RecordForModel[] = [];
+  let length = start;
+  const close = () => {
+    if (batch.length > 0) batches.push([...notes, ...batch]);
+    batch = [];
+    length = start;
+  };
+  for (const group of groups) {
+    const whole = group.reduce((n, r) => n + size(r), 0);
+    if (length + whole > MAX_RECORDS_CHARS) close();
+    for (const r of group) {
+      const n = size(r);
+      if (length + n > MAX_RECORDS_CHARS) close();
+      batch.push(r);
+      length += n;
+    }
+  }
+  close();
+  return batches.length > 0 ? batches : [notes];
+}
+
+/** Whether a part found nothing (`PARTIAL_SYSTEM`'s `NOTHING`, read leniently: any case, a full stop, a fence). */
+export const isNothing = (reply: string): boolean => /^[`*\s]*nothing[.!\s`*]*$/i.test(reply);
+
+/**
+ * Parts' answers in groups, in order, each of at least two parts (but perhaps the last) and else as
+ * many as fit `MAX_RECORDS_CHARS` together (the size a batch of records is held to). So every round
+ * of combining at least halves the parts, and a group is over that size only when two parts are. One
+ * group: they go to one combine.
+ */
+export function combineGroups(parts: string[]): string[][] {
+  const groups: string[][] = [];
+  let length = 0;
+  for (const p of parts) {
+    // The part and the `Part n:` line and blank lines combineMessage puts around it.
+    const size = p.length + 12;
+    const last = groups[groups.length - 1];
+    if (last && (last.length < 2 || length + size <= MAX_RECORDS_CHARS)) {
+      last.push(p);
+      length += size;
+    } else {
+      groups.push([p]);
+      length = size;
+    }
+  }
+  return groups;
+}
+
+/**
+ * A Thorough question's combine message: the conversation so far for a follow-up, the question, the
+ * person's notes as numbered records, and the parts' answers (never the records themselves).
+ */
+export function combineMessage(question: string, parts: string[], notes: RecordForModel[], history: Exchange[] = []): string {
+  const lines = [...headLines(question, history)];
+  if (notes.length > 0) lines.push('', 'Notes:', ...notes.map(recordBlock));
+  lines.push('', `Partial answers (${parts.length}), each from a different part of the records:`);
+  if (parts.length === 0) lines.push('', '(No part found anything that bears on the question.)');
+  parts.forEach((p, i) => lines.push('', `Part ${i + 1}:`, p.trim()));
+  return lines.join('\n');
 }
 
 /** The record numbers an answer cites: `[3]`, `[1, 4]`, `[2][5]`. */

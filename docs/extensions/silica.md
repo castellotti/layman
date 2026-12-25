@@ -35,6 +35,7 @@ Go to **Settings → Extensions → Silica**. The settings are the `silica` bloc
 | `silica.maxAnswerTokens` | `1200` | The answer's length (100–8000) |
 | `silica.expandQueries` | `true` | Let the model turn a question into searches |
 | `silica.noteDays` | `365` | How long a note stays your word, in days from its last save (1–366) |
+| `silica.thoroughSessions` | `40` | The most sessions a Thorough question may read (5–100) |
 
 `LAYMAN_SILICA_URL` and `LAYMAN_SILICA_TOKEN` set the URL and token at the lowest layer, for a Layman
 container started beside a Silica service. Settings overrides them. A value that came from these variables
@@ -345,7 +346,13 @@ the turns' interim messages and tool names as well as the turns. It goes through
    model that reasons before it answers spends most of a smaller allowance thinking and returns nothing. A
    reply that is not the expected JSON falls back to the question as asked.
 3. **Lookup** (Silica). Each search is a `silica_lookup` confined to the scope with `within` (the turn
-   folders, or single turns when a time range cuts a session), one search at a time. Silica ranks the
+   folders, or single turns when a time range cuts a session), one search at a time. A Silica whose
+   `silica_lookup` takes `queries` (several searches in one call; its tool list says so, and Layman
+   reads that from the same `tools/list` it already asks) gets every search in **one call for the
+   turns and one for the sessions**, under one hold of Silica's state, instead of two calls per search.
+   That is faster and finds the same facts in the same order: Silica merges the searches round-robin
+   by rank, the first occurrence of a fact winning, as Layman merges separate calls. An older Silica
+   gets one call per search, as before; nothing needs setting either way. Silica ranks the
    facts and checks each against its source before returning it. The session concepts are searched
    **separately**, at most 3 facts per question, listed after the turns: they hold small fields (harness,
    project, turn count, dates) and a session whose name matches the question would otherwise fill every
@@ -390,6 +397,42 @@ two answers are then comparable (the same records, another writer), and nothing 
 new exchange in the same conversation, and needs a model and at least one fact.
 
 A question, a follow-up or an answer asked again can name a model (`model`); empty is Settings → Models'.
+
+### Thorough
+
+An ordinary question is answered from the best facts across every session in its scope: at most
+`silica.facts` turn facts (8 by default) and 3 session facts, however many sessions the scope holds.
+That is right for "how did we fix the build?" and too little for "list every machine and what runs on
+it", whose answer is spread over every session. **Thorough** (the switch in the scope bar) reads each
+session in the scope in turn instead:
+
+1. Prepare, your notes and the plan run as usual.
+2. **Lookup**, one session at a time, newest first: the session's 3 best turn facts for the searches,
+   confined to that session's turns, and its best session fact only when its turns found any. A session
+   with nothing relevant is left out. The lookup line says how far it has got (`12 of 40 sessions read`)
+   and then `40 sessions read, 23 with facts · 92 facts · 90 verified`. At most 200 facts in all: a
+   scope past about 50 sessions with relevant turns can reach that first, and the line then says how
+   many sessions were not read (`stopped at 200 facts: 12 sessions not read`).
+3. Repair, as usual.
+4. **Answer in parts.** The records, grouped by session and numbered once for the whole question, are
+   cut into batches that fit one prompt (60,000 characters; a session is split only when it alone does
+   not fit). Each batch is answered alone: what those records say about the question, in the format it
+   asks for, citing them, and nothing about records it was not shown (a part with nothing relevant
+   says so and is left out). A last call is given the parts' answers, not the records (parts too long
+   for one call together are combined in twos or more first, so that call stays the size of a batch), and writes the
+   answer in the format asked for, keeping the citations as the parts gave them, so `[17]` in the
+   answer is fact 17 in the Checks pane whichever part found it. Your notes and, in a follow-up, the
+   conversation so far go to every part and to the last call. When the records fit one prompt, the
+   ordinary answer step runs instead. The answer line says `4 parts combined`; tokens and time are the
+   calls' sums.
+
+It costs a lookup (or two) per session and a model call per batch, plus one: on a local model, minutes
+rather than seconds. A Thorough question whose scope reaches more sessions with turns than
+`silica.thoroughSessions` (40 by default, 5 to 100) is refused, and the question box says so before you
+ask: narrow the scope with **In folder** or the time range. Thorough is kept with the question's
+scope, so a follow-up asked with it on is Thorough too, and **Ask again with** a model answers a
+Thorough exchange in parts again, from the same facts. **Ask again across all sessions** under a Thorough answer asks
+the ordinary way, and says so: every session is past Thorough's limit on any real store.
 
 ### What the checks mean
 
@@ -495,7 +538,9 @@ It is one screen in three bands:
   so a session started in that folder later is not added. Ticking every recorded session is All sessions. *Time*: the network tabs' range picker. For one session that glove sandboxed it
   offers that session's runs, bursts and agent sessions as well as the calendar; otherwise the calendar
   alone. *Also search*: **Messages** (what the agent wrote between tool calls) and **Tool names** (the
-  names of the tools each turn used), both off by default. On the right: what the scope holds
+  names of the tools each turn used), both off by default. **Thorough** reads each session in the scope in
+  turn and answers in parts (see Thorough above), off by default; the question box says when the scope
+  is too large for it. On the right: what the scope holds
   (`214 turns in 12 sessions`), whether the store is in step with the records (`3 sessions behind` is a
   button to Settings; a question brings the sessions it asks about up to date first), whether Silica
   answers, and a button that asks it again.
@@ -677,7 +722,7 @@ All under `/api/knowledge/`, all 404 while the extension is off.
 | `GET /status` | The store, the Silica service (`silica: { url, reachable, within, layman, error, start }`, reused for 10 s and while the store is being written; `?probe=1` asks again), the model, the harnesses |
 | `POST /store/generate`, `/store/update`, `/store/remove` | The store's operations; progress as `knowledge:store` frames |
 | `POST /scope` | Body: a scope. Answers `{ sessions, turns, behind, missing, prefixes, tooWide, outdated }` |
-| `POST /queries` | Body: `{ question, scope, model?, parent? }`. Answers `202 { id }` and runs in the background; 400 for an empty question, a scope too wide, a model name over 200 characters or a full conversation, 404 for an unknown `parent`, 409 with no store or while `parent` runs, 429 with 2 already running. `parent` (an exchange's id or prefix) makes it a follow-up in that conversation |
+| `POST /queries` | Body: `{ question, scope, model?, parent? }` (`scope.thorough: true` for a Thorough question). Answers `202 { id }` and runs in the background; 400 for an empty question, a scope too wide, a Thorough scope of more sessions than `silica.thoroughSessions`, a model name over 200 characters or a full conversation, 404 for an unknown `parent`, 409 with no store or while `parent` runs, 429 with 2 already running. `parent` (an exchange's id or prefix) makes it a follow-up in that conversation |
 | `POST /queries/:id/reanswer` | Body: `{ model? }`. The exchange's question answered again from its facts as checked (only the answer step); `202 { id }`. 409 while it runs, when it has no facts, or with no model set |
 | `GET /queries?limit=&before=<id>` | Conversations, the latest asked in first: each its first kept exchange without steps and facts, plus `exchanges`, `lastId`, `lastAt` and `lastStatus` (how the latest exchange stands; `status` is the first's); `before` is an id of the last one of the page before. A conversation asked in while paging moves to the top, so a later page may list it again: tell them apart by `threadId` |
 | `GET /queries/:id` | One exchange, whole; an unambiguous id prefix of 8 or more characters works |

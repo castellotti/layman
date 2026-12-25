@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import type { Completion } from '../analysis/engine.js';
-import { MAX_CARRIED, NOTE_FACTS, carriable, SESSION_FACTS, mergeFacts, runQuery, runReanswer, type KnowledgeFact, type PipelineDeps, type QueryOutcome } from './pipeline.js';
-import { MAX_RECORDS_CHARS } from './prompts.js';
+import { MAX_CARRIED, MAX_THOROUGH_FACTS, NOTE_FACTS, THOROUGH_PER_SESSION, carriable, SESSION_FACTS, mergeFacts, runQuery, runReanswer, type KnowledgeFact, type PipelineDeps, type QueryOutcome } from './pipeline.js';
+import { ANSWER_SYSTEM, COMBINE_SYSTEM, MAX_RECORDS_CHARS, PARTIAL_SYSTEM } from './prompts.js';
 import type { KnowledgeScope } from './scope.js';
 import { SilicaError, TOO_OLD } from './silica-client.js';
 import type { SilicaFact, SilicaLookup, SilicaVerifyKeys } from './silica-types.js';
@@ -25,10 +25,33 @@ async function setup() {
   return { db, ...g };
 }
 
+/**
+ * Silica's merge of a `queries` lookup (its `core/src/lookup.ts`, `merge`), written out apart from
+ * Layman's `mergeFacts` so the test compares two rules: round-robin by rank, the first occurrence of a
+ * key winning, at most `limit` facts (those it returns all have a value; the others are its gaps).
+ */
+function silicaMerge(picks: SilicaFact[][], limit: number): SilicaFact[] {
+  const out: SilicaFact[] = [];
+  const seen = new Set<string>();
+  const depth = Math.max(0, ...picks.map((p) => p.length));
+  for (let rank = 0; rank < depth; rank++) {
+    for (const own of picks) {
+      const fact = own[rank];
+      if (fact === undefined || seen.has(fact.key as string) || out.length >= limit) continue;
+      seen.add(fact.key as string);
+      out.push(fact);
+    }
+  }
+  return out;
+}
+
 interface Fakes {
   /** Answers a lookup; by default by its `within`: turns get `turns`, sessions get `sessions`. */
   lookup?: (args: { query: string; limit: number; within?: string[] }) => SilicaLookup | Promise<SilicaLookup>;
   within?: boolean;
+  /** The service takes `queries`: `lookupMany` then answers by Silica's merge of `lookup`'s answers. */
+  queries?: boolean;
+  thoroughSessions?: number;
   model?: (system: string, user: string) => string | Promise<string>;
   expandQueries?: boolean;
   verify?: (keys: string[]) => SilicaVerifyKeys | Promise<SilicaVerifyKeys>;
@@ -36,6 +59,7 @@ interface Fakes {
 
 function deps(generator: Awaited<ReturnType<typeof setup>>['generator'], fakes: Fakes = {}) {
   const lookups: Array<{ query: string; limit: number; within?: string[] }> = [];
+  const manyLookups: Array<{ queries: string[]; limit: number; within?: string[] }> = [];
   const prompts: Array<{ system: string; user: string; maxTokens: number; model?: string }> = [];
   const verifies: string[][] = [];
   const d: PipelineDeps = {
@@ -45,7 +69,16 @@ function deps(generator: Awaited<ReturnType<typeof setup>>['generator'], fakes: 
         lookups.push(args);
         return fakes.lookup ? fakes.lookup(args) : { facts: [] };
       },
-      tools: async () => [{ name: 'silica_lookup', inputSchema: { properties: { query: {}, ...(fakes.within === false ? {} : { within: {} }) } } }],
+      lookupMany: async (args) => {
+        manyLookups.push(args);
+        const { queries, ...rest } = args;
+        const answers = await Promise.all(queries.map(async (query) => (fakes.lookup ? fakes.lookup({ query, ...rest }) : { facts: [] })));
+        return { ...answers[0], facts: silicaMerge(answers.map((a) => a.facts ?? []), args.limit) };
+      },
+      tools: async () => [{
+        name: 'silica_lookup',
+        inputSchema: { properties: { query: {}, ...(fakes.within === false ? {} : { within: {} }), ...(fakes.queries ? { queries: {} } : {}) } },
+      }],
       verify: async (keys) => {
         verifies.push(keys);
         return fakes.verify ? fakes.verify(keys) : { facts: [] };
@@ -60,11 +93,11 @@ function deps(generator: Awaited<ReturnType<typeof setup>>['generator'], fakes: 
             },
           }
         : null,
-    settings: () => ({ facts: 8, maxAnswerTokens: 1200, expandQueries: fakes.expandQueries ?? true }),
+    settings: () => ({ facts: 8, maxAnswerTokens: 1200, expandQueries: fakes.expandQueries ?? true, thoroughSessions: fakes.thoroughSessions ?? 40 }),
     startCommand: () => 'silica mcp --http --config /data/silica/silica.config.yaml',
     now: () => T0,
   };
-  return { deps: d, lookups, prompts, verifies };
+  return { deps: d, lookups, manyLookups, prompts, verifies };
 }
 
 const steps = (o: QueryOutcome) => o.steps.map((s) => [s.kind, s.ok]);
@@ -134,6 +167,40 @@ describe('runQuery', () => {
       'turns/s-garden/s-garden-p0#turn', 'turns/s-garden/s-garden-p1#turn', 'turns/s-code/s-code-p0#turn',
       'sessions/s-garden#turns', 'sessions/s-code#turns', 'sessions/s-garden#started',
     ]);
+  });
+
+  it('with a service that takes queries, makes one call per group with every search, and finds the same facts in the same order', async () => {
+    const { generator } = await setup();
+    // Three searches that overlap and run past the limit, so the merge's order and cut both count.
+    const turns: Record<string, SilicaFact[]> = {
+      a: [turnFact('s-garden', 0), turnFact('s-garden', 1), turnFact('s-code', 0)],
+      b: [turnFact('s-garden', 1), turnFact('s-code', 0), turnFact('s-garden', 0)],
+      c: [turnFact('s-code', 0), ...Array.from({ length: 8 }, (_, i) => turnFact('s-garden', 10 + i))],
+    };
+    const fakes = (queries: boolean): Fakes => ({
+      queries,
+      model: (system) => (system.startsWith('You turn') ? '{"queries": ["b", "c"]}' : 'Answer [1].'),
+      lookup: (q) => ({
+        coverage: 'covered',
+        facts: q.within?.[0] === 'turns/' ? turns[q.query] : ['turns', 'started', 'harness', 'project'].map((f) => sessionFact(q.query === 'a' ? 's-garden' : 's-code', f)),
+      }),
+    });
+    const one = deps(generator, fakes(false));
+    const many = deps(generator, fakes(true));
+    const before = await runQuery('a', ALL, one.deps);
+    const after = await runQuery('a', ALL, many.deps);
+    expect(after.facts).toEqual(before.facts);
+    expect(after.facts).toHaveLength(8 + SESSION_FACTS);
+    expect(after.steps.find((s) => s.kind === 'lookup')!.detail).toBe(before.steps.find((s) => s.kind === 'lookup')!.detail);
+    expect(one.lookups).toHaveLength(6);
+    expect(one.manyLookups).toEqual([]);
+    expect(many.lookups).toEqual([]);
+    expect(many.manyLookups).toEqual([
+      { queries: ['a', 'b', 'c'], limit: 8, within: ['turns/'] },
+      { queries: ['a', 'b', 'c'], limit: SESSION_FACTS, within: ['sessions/'] },
+    ]);
+    // The call count is kept, not shown.
+    expect([before.lookupCalls, after.lookupCalls]).toEqual([6, 2]);
   });
 
   it('falls back to the question when the plan is not JSON, answers, and reads the citations', async () => {
@@ -329,7 +396,7 @@ describe('follow-ups', () => {
   it('never carries more than the turn slots, nor a fact outside the follow-up\'s scope', async () => {
     const { generator } = await setup();
     const { deps: d, verifies } = deps(generator, { lookup: () => ({ facts: [] }), verify: fresh });
-    d.settings = () => ({ facts: 1, maxAnswerTokens: 1200, expandQueries: false });
+    d.settings = () => ({ facts: 1, maxAnswerTokens: 1200, expandQueries: false, thoroughSessions: 40 });
     await runQuery('q', ALL, d, () => {}, { carried: [cited('turns/s-garden/s-garden-p0#a'), cited('turns/s-garden/s-garden-p0#b')] });
     expect(verifies).toEqual([['turns/s-garden/s-garden-p0#a']]);
     const { deps: d2, verifies: v2 } = deps(generator, { lookup: () => ({ facts: [] }), verify: fresh });
@@ -353,6 +420,170 @@ describe('follow-ups', () => {
     expect(out.status).toBe('done');
     expect(out.facts.map((f) => f.key)).toEqual(['turns/s-garden/s-garden-p0#turn']);
     expect(out.steps.find((s) => s.kind === 'lookup')!.detail).toContain("the earlier answer's facts could not be checked again");
+  });
+});
+
+describe('Thorough', () => {
+  const THOROUGH: KnowledgeScope = { ...ALL, thorough: true };
+  /** s-garden (newest) has turn facts and a session fact; s-code has none. */
+  const lookup = (a: { within?: string[] }): SilicaLookup => {
+    const w = a.within?.[0] ?? '';
+    if (w === 'turns/s-garden/') return { coverage: 'covered', facts: [turnFact('s-garden', 0), turnFact('s-garden', 1)] };
+    if (w === 'sessions/s-garden') return { facts: [sessionFact('s-garden', 'turns')] };
+    return { facts: [] };
+  };
+
+  it('reads each session in turn, newest first, within its own turns, with its session fact only when its turns found any', async () => {
+    const { generator } = await setup();
+    const { deps: d, lookups } = deps(generator, { lookup });
+    const changes: QueryOutcome[] = [];
+    const out = await runQuery('watering', THOROUGH, d, (o) => changes.push(o));
+    expect(out.status).toBe('done');
+    expect(lookups).toEqual([
+      { query: 'watering', limit: THOROUGH_PER_SESSION, within: ['turns/s-garden/'] },
+      { query: 'watering', limit: 1, within: ['sessions/s-garden'] },
+      { query: 'watering', limit: THOROUGH_PER_SESSION, within: ['turns/s-code/'] },
+    ]);
+    expect(out.facts.map((f) => [f.n, f.key])).toEqual([
+      [1, 'turns/s-garden/s-garden-p0#turn'], [2, 'turns/s-garden/s-garden-p1#turn'], [3, 'sessions/s-garden#turns'],
+    ]);
+    expect(out.lookupCalls).toBe(3);
+    expect(out.steps.find((s) => s.kind === 'lookup')!.detail).toBe('2 sessions read, 1 with facts · 3 facts · 3 verified');
+    // Progress as each session is read.
+    const said = changes.map((c) => c.steps.find((s) => s.kind === 'lookup')?.detail).filter(Boolean);
+    expect(said).toContain('1 of 2 sessions read');
+    expect(said).toContain('2 of 2 sessions read');
+  });
+
+  it('makes one call per session and group with every search when the service takes queries', async () => {
+    const { generator } = await setup();
+    const { deps: d, lookups, manyLookups } = deps(generator, {
+      lookup, queries: true, model: (system) => (system.startsWith('You turn') ? '{"queries": ["tomatoes"]}' : 'Twice a week [1].'),
+    });
+    const out = await runQuery('watering', THOROUGH, d);
+    expect(lookups).toEqual([]);
+    expect(manyLookups.map((l) => [l.queries, l.limit, l.within])).toEqual([
+      [['watering', 'tomatoes'], THOROUGH_PER_SESSION, ['turns/s-garden/']],
+      [['watering', 'tomatoes'], 1, ['sessions/s-garden']],
+      [['watering', 'tomatoes'], THOROUGH_PER_SESSION, ['turns/s-code/']],
+    ]);
+    expect(out.facts).toHaveLength(3);
+  });
+
+  it('is refused after prepare when the scope reaches more sessions than the setting, before anything is looked up', async () => {
+    const { generator } = await setup();
+    const { deps: d, lookups } = deps(generator, { lookup, thoroughSessions: 1 });
+    const out = await runQuery('watering', THOROUGH, d);
+    expect(out).toMatchObject({ status: 'failed', error: 'Thorough reads each session in turn: narrow the scope to 1 session or fewer.' });
+    expect(lookups).toEqual([]);
+    // The same question without Thorough is asked.
+    expect((await runQuery('watering', ALL, d)).status).toBe('done');
+  });
+
+  async function many(machines = ['alpha', 'beta', 'gamma', 'delta']) {
+    const db = makeDb();
+    for (const m of machines) {
+      seed(db, { id: `s-${m}`, cwd: `/home/me/infra/${m}`, turns: [0, 1, 2].map((i) => [`What runs on ${m}? ${i}`, `Service ${i}.`] as [string, string]) });
+    }
+    const g = makeGenerator(db);
+    await g.generator.generate();
+    return g;
+  }
+  /** Three long turn facts and one session fact per session: more than one prompt holds. */
+  const longLookup = (a: { within?: string[] }): SilicaLookup => {
+    const [kind, sid] = (a.within?.[0] ?? '').split('/');
+    if (kind === 'turns') return { facts: [0, 1, 2].map((i) => turnFact(sid, i, { value: `${sid} ${i} `.repeat(800) })) };
+    return { facts: [sessionFact(sid, 'turns')] };
+  };
+
+  it('answers in parts when the records do not fit one prompt, then combines the parts, keeping the numbers', async () => {
+    const { generator } = await many();
+    const { deps: d, prompts } = deps(generator, {
+      lookup: longLookup,
+      expandQueries: false,
+      model: (system, user) => {
+        if (system === PARTIAL_SYSTEM) return user.includes('s-alpha') ? 'alpha runs the service [2].' : 'NOTHING';
+        return 'alpha runs the service [2].\n\n<note>alpha is the build machine.</note>';
+      },
+    });
+    const out = await runQuery('What runs on each machine?', THOROUGH, d);
+    expect(out.facts).toHaveLength(16);
+    const parts = prompts.filter((p) => p.system === PARTIAL_SYSTEM);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(prompts.map((p) => p.system)).toEqual([...parts.map(() => PARTIAL_SYSTEM), COMBINE_SYSTEM]);
+    // Every record in one part, by its own number.
+    const shown = parts.flatMap((p) => [...p.user.matchAll(/^\[(\d+)\] \(/gm)].map((m) => Number(m[1])));
+    expect(shown).toEqual(out.facts.map((f) => f.n));
+    // The parts that found nothing are left out of the combine, and it is not shown the records.
+    const combine = prompts.at(-1)!.user;
+    expect(combine).toContain('Partial answers (1)');
+    expect(combine).toContain('Part 1:\nalpha runs the service [2].');
+    expect(combine).not.toMatch(/^\[\d+\] \(/m);
+    expect(out).toMatchObject({ status: 'done', answer: 'alpha runs the service [2].', proposedNote: 'alpha is the build machine.' });
+    expect(out.tokens).toEqual({ input: 100 * prompts.length, output: 20 * prompts.length });
+    expect(out.latencyMs).toBe(5 * prompts.length);
+    expect(out.facts.filter((f) => f.cited).map((f) => f.n)).toEqual([2]);
+    expect(out.steps.find((s) => s.kind === 'answer')!.detail).toBe(`qwen3 · ${100 * prompts.length} in / ${20 * prompts.length} out · ${parts.length} parts combined`);
+  });
+
+  it('stops at the fact limit, saying how many sessions it did not read, and keeps the carried facts\' places', async () => {
+    const db = makeDb();
+    // 60 sessions of 3 turns: 4 facts each would pass 200 before the last session.
+    for (let i = 0; i < 60; i++) seed(db, { id: `s-${String(i).padStart(2, '0')}`, turns: [0, 1, 2].map((k) => [`q${i} ${k}`, `a${i} ${k}`] as [string, string]) });
+    const g = makeGenerator(db);
+    await g.generator.generate();
+    const perSession = (a: { within?: string[] }): SilicaLookup => {
+      const [kind, sid] = (a.within?.[0] ?? '').split('/');
+      return { facts: kind === 'turns' ? [0, 1, 2].map((i) => turnFact(sid, i)) : [sessionFact(sid, 'turns')] };
+    };
+    const carried = [{ ...(await runQuery('q', { ...ALL, sessions: ['s-00'] }, deps(g.generator, { lookup: perSession }).deps)).facts[0], key: 'turns/s-00/s-00-p9#turn', cited: true }];
+    const { deps: d } = deps(g.generator, { lookup: perSession, thoroughSessions: 100, verify: (keys) => ({ facts: keys.map((key) => ({ key, title: 't', verdict: verified })) }) });
+    const out = await runQuery('q', THOROUGH, d, () => {}, { carried });
+    expect(out.facts).toHaveLength(MAX_THOROUGH_FACTS);
+    expect(out.facts.at(-1)!.key).toBe('turns/s-00/s-00-p9#turn');
+    const detail = out.steps.find((s) => s.kind === 'lookup')!.detail;
+    // 199 places for the sessions: 49 whole sessions and 3 turns of the 50th, whose session fact had no place.
+    expect(detail).toMatch(/^50 sessions read, 50 with facts · stopped at 200 facts: 10 sessions not read · 200 facts/);
+    expect(detail).toContain('1 fact carried from the earlier answer');
+  });
+
+  it('combines parts too long for one combine in groups first', async () => {
+    const { generator } = await many(Array.from({ length: 10 }, (_, k) => `m${k}`));
+    const long = 'x'.repeat(25_000);
+    const { deps: d, prompts } = deps(generator, {
+      lookup: longLookup,
+      expandQueries: false,
+      model: (system, user) => (system === PARTIAL_SYSTEM ? `${long} [${/^\[(\d+)\]/m.exec(user)![1]}]` : user.includes('Part 2:') ? 'two parts [1].' : 'one part [1].'),
+    });
+    const out = await runQuery('What runs on each machine?', THOROUGH, d);
+    const parts = prompts.filter((p) => p.system === PARTIAL_SYSTEM).length;
+    const combines = prompts.filter((p) => p.system === COMBINE_SYSTEM);
+    // Two parts of 25,000 fit one combine and three do not: the parts are combined in twos, then those.
+    expect(parts).toBeGreaterThan(2);
+    expect(combines).toHaveLength(Math.ceil(parts / 2) + 1);
+    for (const c of combines) expect(c.user.length).toBeLessThan(MAX_RECORDS_CHARS);
+    expect(combines.at(-1)!.user).not.toContain(long);
+    expect(out.status).toBe('done');
+    expect(out.tokens!.input).toBe(100 * prompts.length);
+  });
+
+  it('answers the ordinary way when one prompt holds the records', async () => {
+    const { generator } = await setup();
+    const { deps: d, prompts } = deps(generator, { lookup, expandQueries: false, model: () => 'Twice a week [1].' });
+    const out = await runQuery('watering', THOROUGH, d);
+    expect(prompts.map((p) => p.system)).toEqual([ANSWER_SYSTEM]);
+    expect(out.steps.find((s) => s.kind === 'answer')!.detail).toBe('qwen3 · 100 in / 20 out');
+  });
+
+  it('answers a Thorough exchange again in parts, from the same facts', async () => {
+    const { generator } = await many();
+    const first = await runQuery('What runs on each machine?', THOROUGH, deps(generator, { lookup: longLookup }).deps);
+    const { deps: d, prompts, lookups } = deps(generator, { model: (system) => (system === PARTIAL_SYSTEM ? 'NOTHING' : 'Nothing found.') });
+    const out = await runReanswer('What runs on each machine?', first, d, () => {}, { thorough: true });
+    expect(lookups).toEqual([]);
+    expect(prompts.at(-1)!.system).toBe(COMBINE_SYSTEM);
+    expect(prompts.at(-1)!.user).toContain('No part found anything');
+    expect(out.answer).toBe('Nothing found.');
   });
 });
 

@@ -3,6 +3,8 @@
  * made stale by hand, and a question about it. Needs the Silica command (as `silica.test.ts`:
  * `$SILICA_BIN` or `../silica/packages/cli/dist/silica.mjs`); skipped, saying so, when it is absent.
  * Silica runs with its home in a temp folder and its state beside the store (the deployment file).
+ * The case with several searches in one call runs only when that Silica takes `queries`, and says so
+ * when it does not.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn, type ChildProcess } from 'child_process';
@@ -12,7 +14,7 @@ import { tmpdir } from 'os';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { runQuery } from './pipeline.js';
-import { SilicaClient, startCommand } from './silica-client.js';
+import { SilicaClient, startCommand, takesQueries } from './silica-client.js';
 import { MAX_OUTPUT } from './render.js';
 import { makeDb, makeGenerator, seed } from './testing.js';
 
@@ -81,7 +83,7 @@ describe.skipIf(!present)('the pipeline, against Silica', () => {
     store: { prepare: generator.prepare.bind(generator), repair: generator.repair.bind(generator) },
     silica: new SilicaClient(() => ({ url, token: '' })),
     model: () => null,
-    settings: () => ({ facts: 8, maxAnswerTokens: 1200, expandQueries: true }),
+    settings: () => ({ facts: 8, maxAnswerTokens: 1200, expandQueries: true, thoroughSessions: 40 }),
     startCommand: () => startCommand('silica.config.yaml'),
   });
 
@@ -114,6 +116,35 @@ describe.skipIf(!present)('the pipeline, against Silica', () => {
     expect(again).toMatchObject({ repaired: false });
     expect(again.verdict.verified).toBe(true);
     expect(second.steps.find((s) => s.kind === 'repair')!.detail).toBe('Nothing to correct');
+  }, 60_000);
+
+  it('finds the same facts in the same order with several searches in one call as with one call each', async (ctx) => {
+    const client = new SilicaClient(() => ({ url, token: '' }));
+    if (!takesQueries(await client.tools())) {
+      console.warn(`knowledge/pipeline.silica.test.ts: one case skipped: the Silica at ${bin} does not take 'queries' in silica_lookup`);
+      ctx.skip();
+    }
+    // A model that only plans: three searches, so each path makes several.
+    const planner = () => ({
+      complete: async (system: string) => ({
+        text: system.startsWith('You turn') ? '{"queries": ["mulch raised bed", "fix the build"]}' : 'Answer [1].',
+        tokens: { input: 1, output: 1 }, latencyMs: 1, model: 'planner',
+      }),
+    });
+    // The same service with `queries` hidden from its tool list: the one-call-per-search path.
+    const older = Object.assign(Object.create(client) as SilicaClient, {
+      tools: async () => (await client.tools()).map((t) => (t.name === 'silica_lookup'
+        ? { ...t, inputSchema: { properties: Object.fromEntries(Object.entries(t.inputSchema?.properties ?? {}).filter(([k]) => k !== 'queries')) } }
+        : t)),
+    });
+    const ask = (silica: SilicaClient) => runQuery('water tomato plants July', { sessions: null, from: null, to: null, interim: false, tools: false }, { ...deps(), silica, model: planner });
+    const each = await ask(older);
+    const once = await ask(client);
+    const seen = (o: typeof each) => o.facts.map((f) => [f.key, f.value, f.verdict.level, f.verdict.verified]);
+    expect(each.queries).toHaveLength(3);
+    expect(each.facts.length).toBeGreaterThan(1);
+    expect(seen(once)).toEqual(seen(each));
+    expect([each.lookupCalls, once.lookupCalls]).toEqual([6, 2]);
   }, 60_000);
 
   it('fails with the address and the start command when the service is gone', async () => {

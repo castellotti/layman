@@ -14,7 +14,7 @@ import type { RecordedSession } from '../../lib/types.js';
 import { useSessionStore } from '../../stores/sessionStore.js';
 import { useKnowledgeStatus } from '../../hooks/useKnowledgeStatus.js';
 import { useAsk, useKnowledgeActivity, useKnowledgeQuery, useKnowledgeScopeInfo, useKnowledgeThread } from '../../hooks/useKnowledge.js';
-import { scopeOf, scopeWords } from '../../lib/knowledge-scope.js';
+import { scopeOf, scopeWords, thoroughRefusal } from '../../lib/knowledge-scope.js';
 import { silicaLine } from '../../lib/knowledge-format.js';
 import { sessionDisplayName } from '../../lib/session-state.js';
 import { useGloveToken } from '../network/NetworkForTurn.js';
@@ -75,7 +75,9 @@ function KnowledgePane() {
   const sel = useSessionStore(useShallow((s) => ({
     knowledgeSessions: s.knowledgeSessions,
     knowledgeRange: s.knowledgeRange, knowledgeInterim: s.knowledgeInterim, knowledgeTools: s.knowledgeTools,
+    knowledgeThorough: s.knowledgeThorough,
   })));
+  const thoroughCap = useSessionStore((s) => s.config?.silica?.thoroughSessions ?? 40);
   const queryId = useSessionStore((s) => s.knowledgeQueryId);
   const scope = useMemo(() => scopeOf(sel), [sel]);
   const live = useSessionStore((s) => s.sessions);
@@ -116,7 +118,8 @@ function KnowledgePane() {
     : silica && !silica.ok ? 'Silica is not reachable: start it, then ask'
       : !stale && info?.tooWide ? 'Narrow the time range or choose fewer sessions'
         : !stale && info && info.turns === 0 ? 'No turns in this scope: widen it'
-          : null;
+          : !stale && info && scope.thorough ? thoroughRefusal(info.sessions, thoroughCap)
+            : null;
   const ask = async () => {
     const q = question.trim();
     if (!q || blocked || asking) return;

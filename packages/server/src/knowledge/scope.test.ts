@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_PREFIXES, withinFor, type KnowledgeScope } from './scope.js';
+import { MAX_PREFIXES, sessionsInScope, thoroughRefusal, withinFor, type KnowledgeScope } from './scope.js';
 import type { Manifest, ManifestSession } from './store-files.js';
 
 const turn = (id: string, at: number, extra: { interim?: boolean; tools?: boolean } = {}) =>
@@ -81,5 +81,23 @@ describe('withinFor', () => {
     expect(withinFor(scope({ sessions: ids }), many).tooWide).toBe(true);
     // A range that cuts every session names a turn of each.
     expect(withinFor(scope({ from: 2 }), many)).toMatchObject({ turnCount: MAX_PREFIXES + 1, tooWide: true });
+  });
+});
+
+describe('a Thorough scope', () => {
+  it('lists the sessions with a turn in it, newest first by their latest turn in it', () => {
+    expect(sessionsInScope(scope(), store)).toEqual(['Odd/Id', 'b', 'a']);
+    // A range moves the order to the turns inside it; a session without one is left out.
+    expect(sessionsInScope(scope({ to: 350 }), store)).toEqual(['b', 'a']);
+    expect(sessionsInScope(scope({ sessions: ['a', 'missing', 'empty', 'a'] }), store)).toEqual(['a']);
+    // Its count is withinFor's.
+    for (const s of [scope(), scope({ to: 350 }), scope({ sessions: ['a', 'b'] })]) {
+      expect(sessionsInScope(s, store)).toHaveLength(withinFor(s, store).sessionCount);
+    }
+  });
+
+  it('is refused past the setting, saying how far to narrow it', () => {
+    expect(thoroughRefusal(40, 40)).toBeNull();
+    expect(thoroughRefusal(41, 40)).toBe('Thorough reads each session in turn: narrow the scope to 40 sessions or fewer.');
   });
 });
