@@ -118,7 +118,7 @@ export class LiteLLMProvider {
  * Extract a human-readable error message from the SDK error object.
  * Handles multiple response formats:
  *   - Standard OpenAI: { error: { message: "..." } }
- *   - LiteLLM/SAP proxy: { errorMessage: "{\"error\":{\"message\":\"...\"}}" }
+ *   - LiteLLM proxy: { errorMessage: "{\"error\":{\"message\":\"...\"}}" }
  */
 function extractErrorDetail(err: {
   message?: string;
@@ -130,7 +130,7 @@ function extractErrorDetail(err: {
   // Standard OpenAI format
   if (typeof body.message === 'string' && body.message) return body.message;
 
-  // LiteLLM / SAP proxy: errorMessage is a JSON string with nested error details
+  // LiteLLM proxy: errorMessage is a JSON string with nested error details
   if (typeof body.errorMessage === 'string') {
     try {
       const nested = JSON.parse(body.errorMessage) as { error?: { message?: string }; message?: string };
