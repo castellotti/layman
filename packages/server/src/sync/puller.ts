@@ -54,7 +54,7 @@ export class SyncPuller {
     private db: Database,
     private client: PullClient,
     private getConfig: () => LaymanConfig,
-    private opts: { onStatus?: () => void; laymanVersion?: string; log?: (msg: string) => void } = {},
+    private opts: { onStatus?: () => void; onError?: (err: unknown) => void; laymanVersion?: string; log?: (msg: string) => void } = {},
   ) {
     this.state = new SyncState(db);
     this.applier = new SyncApplier(db);
@@ -234,6 +234,7 @@ export class SyncPuller {
       this.opts.onStatus?.();
       this.schedule(Math.max(15, this.getConfig().sync.mirrorIntervalSeconds) * 1000);
     } catch (err) {
+      this.opts.onError?.(err);
       const code = err instanceof PusherError ? err.code : 'network';
       this.lastError = err instanceof Error ? err.message : String(err);
       if (isFatalPause(code)) {

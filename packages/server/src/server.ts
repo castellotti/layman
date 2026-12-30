@@ -25,6 +25,7 @@ import { PII_CATEGORIES, PII_GROUPS } from './pii/categories.js';
 import { scanPii, executePurge } from './pii/purge.js';
 import { updateConfig, saveConfig, resolveHookUrl } from './config/config.js';
 import { openDatabase } from './db/database.js';
+import { DatabaseHealth, isCorruption, requireCheck, type DbHealth } from './db/health.js';
 import { ensureHostIdentity } from './sync/identity.js';
 import { SyncJournal } from './sync/journal.js';
 import { SyncApplier } from './sync/applier.js';
@@ -44,7 +45,7 @@ import { registerTurnRoutes } from './routes/turns.js';
 import { NetObs } from './netobs/index.js';
 import { registerNetRoutes } from './netobs/routes.js';
 import { registerStyxRoutes } from './styx/routes.js';
-import { expandHome, laymanDataDir, settingDir, silicaDir, silicaStoreDir } from './config/paths.js';
+import { expandHome, laymanDataDir, laymanDbPath, settingDir, silicaDir, silicaStoreDir } from './config/paths.js';
 import { KnowledgeGenerator } from './knowledge/generator.js';
 import { registerKnowledgeRoutes } from './knowledge/routes.js';
 import { QueryStore } from './knowledge/queries.js';
@@ -104,6 +105,28 @@ export interface LaymanServer {
   start(): Promise<void>;
   stop(): Promise<void>;
   getPort(): number;
+}
+
+/**
+ * Create and start the server. When start-up itself meets a damaged database (the migrations, the
+ * host statistics, a store's constructor), the daily check was not due, so nothing has looked at
+ * it: require one and start again, once. Without this every restart would fail the same way until
+ * the next check is due.
+ */
+export async function startServerRepairing(config: LaymanConfig): Promise<LaymanServer> {
+  for (let retried = false; ; retried = true) {
+    let server: LaymanServer | null = null;
+    try {
+      server = createServer(config);
+      await server.start();
+      return server;
+    } catch (err) {
+      if (retried || !isCorruption(err)) throw err;
+      console.error(`[db] Starting met a damaged database: ${(err as Error).message}. Checking it and starting again.`);
+      await server?.stop().catch(() => {});
+      requireCheck(laymanDbPath());
+    }
+  }
 }
 
 export function createServer(config: LaymanConfig): LaymanServer {
@@ -230,6 +253,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
       load: () => netHistory().load(),
       save: (rows) => netHistory().save(rows),
     },
+    onHistoryError: (err) => dbHealth.report(err, 'Network history'),
   });
   let netHistoryImpl: SqliteNetHistory | null = null;
   const netHistory = () => (netHistoryImpl ??= new SqliteNetHistory(db, () => getConfig().sessionRecording));
@@ -255,7 +279,8 @@ export function createServer(config: LaymanConfig): LaymanServer {
   const claudeCodeWatcher = new ClaudeCodeSessionWatcher(eventStore, gate, getConfig, [gloveSource], recordedCursor);
 
   // Persistent storage
-  const db = openDatabase();
+  const dbHealth = new DatabaseHealth({ dbPath: laymanDbPath() });
+  const db = openDatabase((opened) => dbHealth.attach(opened));
   // Establish this host's identity before any recorded-data write, so the sync
   // journal triggers can stamp rows with the local host id (see sync/identity.ts).
   ensureHostIdentity(config, db);
@@ -266,6 +291,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     db,
     () => getConfig().sessionRecording,
     () => getConfig().piiFilter,
+    (err) => dbHealth.report(err, 'Recording an event'),
   );
   recorder.attach(eventStore);
   eventStore.setHistoryProbe(recordedActivityProbe(db));
@@ -317,6 +343,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     if (wantRemote && !syncPusher) {
       const client = (makeSyncClient ?? (() => createHttpSyncClient(getConfig, SERVER_VERSION)))();
       syncPusher = new SyncPusher(db, client, getConfig, {
+        onError: (err) => dbHealth.report(err, 'Sync push'),
         laymanVersion: SERVER_VERSION,
         getPresence: syncPresence,
         onStatus: () => broadcastSyncStatus(),
@@ -332,6 +359,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     if (wantMirror && !syncPuller) {
       const client = (makeSyncClient ?? (() => createHttpSyncClient(getConfig, SERVER_VERSION)))();
       syncPuller = new SyncPuller(db, client, getConfig, {
+        onError: (err) => dbHealth.report(err, 'Sync pull'),
         laymanVersion: SERVER_VERSION,
         onStatus: () => broadcastSyncStatus(),
         log: (msg) => console.log(`[sync] ${msg}`),
@@ -353,6 +381,21 @@ export function createServer(config: LaymanConfig): LaymanServer {
         client.send(json);
       }
     }
+  }
+
+  /** The backup's path as the user's own machine names it. */
+  const dbHealthDto = (h: DbHealth): DbHealth => ({ ...h, backup: h.backup && tildeHostPath(h.backup) });
+  dbHealth.on('changed', (h: DbHealth) => broadcast({ type: 'db:health', health: dbHealthDto(h) }));
+
+  /**
+   * The last net for damage met where nothing catches it (a timer, a watcher's poll): report it and
+   * carry on, because exiting only brings the same error back after the restart. better-sqlite3 has
+   * rolled back by the time it throws. Every other error still ends the process, as Node would.
+   */
+  function onUncaught(err: unknown): void {
+    if (dbHealth.report(err, 'Background work')) return;
+    console.error(err);
+    process.exit(1);
   }
 
   // Now that broadcast exists, create the DriftMonitor
@@ -386,7 +429,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     if (hostStatsTimers.has(hostId)) return;
     hostStatsTimers.set(hostId, setTimeout(() => {
       hostStatsTimers.delete(hostId);
-      try { updateHostStats(db, hostId); } catch { /* non-fatal */ }
+      try { updateHostStats(db, hostId); } catch (err) { dbHealth.report(err, 'Host statistics'); }
       broadcastSyncHosts();
     }, 3000));
   }
@@ -613,6 +656,9 @@ export function createServer(config: LaymanConfig): LaymanServer {
       credentials: true,
     });
 
+    // A route that meets damage answers 500 as before, and the database gets checked.
+    fastify.addHook('onError', async (_request, _reply, error) => { dbHealth.report(error, 'A request'); });
+
     // Compress only big frames: a glove session's net:snapshot is ~1 KB per flow (500 flows
     // ≈ 520 KB) and repetitive JSON, while the frequent small frames (deltas, events) are not
     // worth the CPU. Browsers negotiate permessage-deflate on their own.
@@ -794,6 +840,21 @@ export function createServer(config: LaymanConfig): LaymanServer {
     // Text-to-speech pass-through to speaches (speaches has CORS off by default)
     registerTtsRoutes(fastify, { getConfig });
     registerFsBrowseRoutes(fastify);
+
+    // The database's own health: the last check, a check now, and closing its notice (db/health.ts).
+    fastify.get('/api/db/health', async () => dbHealthDto(dbHealth.get()));
+    fastify.post('/api/db/check', async (_request, reply) => {
+      try {
+        return dbHealthDto(dbHealth.check());
+      } catch (err) {
+        return reply.status(503).send({ error: (err as Error).message });
+      }
+    });
+    fastify.post<{ Body: { checkedAt?: number } | null }>('/api/db/health/dismiss', async (request, reply) => {
+      const checkedAt = request.body?.checkedAt;
+      if (typeof checkedAt !== 'number') return reply.status(400).send({ error: 'checkedAt is required' });
+      return dbHealthDto(dbHealth.dismiss(checkedAt));
+    });
 
     // Health check
     fastify.get('/api/health', async () => ({ status: 'ok', version: SERVER_VERSION }));
@@ -1829,6 +1890,8 @@ export function createServer(config: LaymanConfig): LaymanServer {
           config: activeConfig,
         } satisfies ServerMessage));
 
+        ws.send(JSON.stringify({ type: 'db:health', health: dbHealthDto(dbHealth.get()) } satisfies ServerMessage));
+
         // Send recent events (last 100)
         const recentEvents = eventStore.getPage(
           Math.max(0, eventStore.size - 100),
@@ -2144,7 +2207,8 @@ export function createServer(config: LaymanConfig): LaymanServer {
   }
 
   // Register hook handler routes
-  registerHookHandler(fastify, pendingManager, eventStore, analysisEngine, getConfig, gate, driftMonitor, liveStreams);
+  registerHookHandler(fastify, pendingManager, eventStore, analysisEngine, getConfig, gate, driftMonitor, liveStreams,
+    (err) => dbHealth.report(err, 'A hook'));
   registerClineHookHandler(fastify, pendingManager, eventStore, analysisEngine, getConfig, gate);
   registerOpenWebUIHookHandler(fastify, eventStore, gate, db);
 
@@ -2152,6 +2216,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
 
   return {
     async start() {
+      process.on('uncaughtException', onUncaught);
       await registerPlugins();
       registerRoutes();
       vibeWatcher.start();
@@ -2159,7 +2224,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
       claudeCodeWatcher.start();
       netObs.start();
       reconcileSync();
-      syncMaintenanceTimer = setInterval(runSyncMaintenance, SYNC_MAINTENANCE_MS);
+      syncMaintenanceTimer = setInterval(() => dbHealth.guard('Sync log maintenance', runSyncMaintenance), SYNC_MAINTENANCE_MS);
 
       if (getConfig().recordingRecovery && getConfig().sessionRecording) {
         void recoverSessionGaps(db, eventStore).then(({ events, sessions }) => {
@@ -2190,6 +2255,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     },
 
     async stop() {
+      process.off('uncaughtException', onUncaught);
       vibeWatcher.stop();
       piWatcher.stop();
       claudeCodeWatcher.stop();

@@ -233,7 +233,8 @@ export function PurgeDialog({
             <p style={{ fontSize: 10.5, color: 'var(--error)', marginBottom: sp(16) }}>
               This action cannot be undone. All matched PII will be replaced with [REDACTED],
               including IP addresses in glove sessions: a purge is a wipe, so it ignores
-              “Show IP addresses in sandboxed sessions”.
+              “Show IP addresses in sandboxed sessions”. Copies of the database made before a repair
+              (the backups folder beside it) are not purged.
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: sp(8) }}>
               <button onClick={onClose} style={btnStyle}>Cancel</button>

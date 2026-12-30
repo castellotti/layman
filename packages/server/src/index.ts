@@ -6,7 +6,7 @@ import { join, dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { tmpdir } from 'os';
 
-import { createServer } from './server.js';
+import { startServerRepairing, type LaymanServer } from './server.js';
 import { HookInstaller, findOrphanedProjectHooks, removeRetiredHooks, repairOrphanedProjectHooks } from './hooks/installer.js';
 import { loadConfig, resolveHookUrl, setConfig } from './config/config.js';
 import { migrateLegacyData, laymanDbPath } from './config/paths.js';
@@ -219,11 +219,10 @@ program
 async function startServer(
   config: LaymanConfig,
   opts: { noExit?: boolean } = {}
-): Promise<ReturnType<typeof createServer>> {
-  const server = createServer(config);
-
+): Promise<LaymanServer> {
+  let server: LaymanServer;
   try {
-    await server.start();
+    server = await startServerRepairing(config);
   } catch (err) {
     console.error('Failed to start Layman server:', err);
     process.exit(1);

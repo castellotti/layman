@@ -1216,6 +1216,17 @@ Four rules that must not be relaxed casually:
   per hook event. WAL would be safe and faster on a *native* install; detect that before switching
   back rather than assuming WAL is the better default.
 
+- **Database damage is repaired only where nothing can be lost** (`db/health.ts`, `DatabaseHealth`). An index
+  that disagrees with its table is rebuilt (`REINDEX`) after a copy; any other finding is `damaged`: nothing is
+  written and the user is told (`db:health` frame, `DatabaseBanner`, Settings' `DatabaseRow`). Do not widen
+  `repairableIndex` to page or uniqueness findings. The check runs before the migrations (`openDatabase`'s `onOpen`),
+  which would throw on the same damage, and synchronously on the one connection: on its own it would hold a read lock
+  for seconds and the recorder's writes would be dropped. `backupDatabase` must never run inside a transaction
+  (closing any handle on the file drops this process's POSIX locks). A timer that touches SQLite goes through
+  `dbHealth.guard()`, and a `catch` around SQLite work passes the error to `dbHealth.report()`;
+  `startServerRepairing` checks and retries once when start-up itself meets damage (the daily check may not be
+  due); `onUncaught` in `server.ts` is the last net, for `SQLITE_CORRUPT*` and `SQLITE_NOTADB` only.
+
 - **TTS goes through a Layman proxy, not straight to speaches**: speaches only installs
   `CORSMiddleware` when `allow_origins` is configured (`main.py:182`), so a browser `fetch()` from
   the Layman origin to `http://localhost:8000/v1/audio/speech` is blocked out of the box. The proxy
