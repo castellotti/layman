@@ -3,7 +3,8 @@ import { ensureLaymanDataDir, laymanDbPath } from '../config/paths.js';
 
 export type Database = BetterSqlite3.Database;
 
-export function openDatabase(): Database {
+/** @param onOpen runs before the migrations: the health check, which must meet damage before they do. */
+export function openDatabase(onOpen?: (db: Database) => void): Database {
   // Ensure the data directory exists — better-sqlite3 will not create the
   // parent directory, and on a fresh install nothing else has created it yet.
   ensureLaymanDataDir();
@@ -41,6 +42,7 @@ export function openDatabase(): Database {
   db.pragma('journal_mode = DELETE');
   db.pragma('foreign_keys = ON');
 
+  onOpen?.(db);
   applyMigrations(db);
   return db;
 }

@@ -72,7 +72,7 @@ export const SECTIONS: SectionDef[] = [
   },
   {
     key: 'recording', group: 'Data', label: 'Recording & import',
-    searchTerms: ['recording', 'recovery', 'import', 'PII', 'purge'],
+    searchTerms: ['recording', 'recovery', 'import', 'PII', 'purge', 'database', 'repair', 'damage'],
     render: (config, onSend) => <RecordingSection config={config} onSend={onSend} />,
   },
   {

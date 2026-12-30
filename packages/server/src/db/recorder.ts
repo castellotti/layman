@@ -74,6 +74,8 @@ export class SessionRecorder {
     private db: Database,
     private getRecordingEnabled: () => boolean,
     private getPiiFilterEnabled: () => boolean = () => false,
+    /** Told of each failed write, which is otherwise silent. */
+    private onError: (err: unknown) => void = () => {},
   ) {
     this.upsertSession = db.prepare(`
       INSERT INTO recorded_sessions (session_id, cwd, agent_type, started_at, last_seen)
@@ -178,8 +180,9 @@ export class SessionRecorder {
         if (event.type === 'session_start' && event.data.model) {
           this.fillSessionModel.run(event.data.model, event.sessionId);
         }
-      } catch {
+      } catch (err) {
         // Non-fatal: recording failure should not disrupt the live session
+        this.onError(err);
       }
     });
 
@@ -194,8 +197,9 @@ export class SessionRecorder {
           JSON.stringify(event.data),
           event.id,
         );
-      } catch {
+      } catch (err) {
         // Non-fatal
+        this.onError(err);
       }
     });
 
@@ -218,8 +222,9 @@ export class SessionRecorder {
             this.fillSessionName.run(s.sessionName, s.sessionId);
           }
         }
-      } catch {
+      } catch (err) {
         // Non-fatal
+        this.onError(err);
       }
     });
   }

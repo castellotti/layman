@@ -179,7 +179,26 @@ mmap-coordinated `-shm` file plus correct cross-process advisory locking - which
 reliably provide. This corrupted the database once already (2026-08-05: `btreeInitPage()` error 11
 on two `recorded_events` pages, three indexes with wrong entry counts).
 
-If it happens again, the recovery is non-destructive and lost nothing last time:
+It happened again on 2026-12-24, in DELETE mode: one journal row was missing from
+`idx_sync_log_entity`. No table was affected and the cause was not established, so DELETE mode
+lowers the risk but does not remove it.
+
+Layman now looks for damage itself (`packages/server/src/db/health.ts`): `integrity_check` at startup
+once a day (about 4 s for 750 MB through the bind mount), after any `SQLITE_CORRUPT*` error (at most
+every ten minutes), and from Settings → Data → Recording & import → **Database check**. The last
+result is in `~/.local/share/layman/db-health.json`.
+
+- **Only indexes disagree with their tables**: it copies the file to `backups/` beside it, runs
+  `REINDEX` on those indexes, checks again, and says so in a banner. The newest two of these copies
+  are kept. They hold everything the database held, so a later **Purge all PII** does not reach them:
+  delete them by hand if that matters.
+- **Anything else** (a table's pages, duplicates under a unique index, no room for the copy): it
+  changes nothing and the banner says the database is damaged. Recover it by hand as below.
+
+If the damage is so bad that the migrations cannot run, the server still fails to start and there is
+no banner; the reason is in the log (`make docker-logs`).
+
+The recovery by hand is non-destructive and lost nothing in August:
 
 ```bash
 make docker-stop                                  # stop writes first

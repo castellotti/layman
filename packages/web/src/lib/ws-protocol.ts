@@ -41,6 +41,17 @@ export interface KnowledgeNotesMessage {
   notes: KnowledgeNote[];
 }
 
+/** Mirrors `DbHealth` in packages/server/src/db/health.ts. */
+export interface DbHealth {
+  state: 'unchecked' | 'ok' | 'repaired' | 'damaged';
+  checkedAt: number | null;
+  problems: string[];
+  indexes: string[];
+  backup: string | null;
+  detail: string | null;
+  dismissed: boolean;
+}
+
 export interface SessionInfo {
   sessionId: string;
   cwd: string;
@@ -100,6 +111,8 @@ export type ServerMessage =
   | KnowledgeNotesMessage
   | { type: 'sync:status'; status: SyncStatus }
   | { type: 'sync:hosts'; hosts: HostStats[] }
+  /** The database's last check: on connect and at every change. */
+  | { type: 'db:health'; health: DbHealth }
   // Network views of glove sessions: list on connect, the rest per subscription.
   | NetServerMessage;
 

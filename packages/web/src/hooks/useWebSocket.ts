@@ -4,6 +4,7 @@ import { useNetStore } from '../stores/netStore.js';
 import { useKnowledgeFrames } from './useKnowledgeStatus.js';
 import { useKnowledgeStore } from '../stores/knowledgeStore.js';
 import { useKnowledgeNotes } from './useKnowledgeNotes.js';
+import { useDbHealth } from './useDbHealth.js';
 import type { ServerMessage, ClientMessage } from '../lib/ws-protocol.js';
 
 const WS_URL = `ws://${window.location.host}/ws`;
@@ -197,6 +198,10 @@ export function useWebSocket(): { send: (msg: ClientMessage) => void } {
 
         case 'knowledge:notes':
           useKnowledgeNotes.setState({ notes: message.notes });
+          break;
+
+        case 'db:health':
+          useDbHealth.setState({ health: message.health });
           break;
 
         case 'sync:hosts':

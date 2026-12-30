@@ -1,3 +1,4 @@
+import type { DbHealth } from '../db/health.js';
 import type { KnowledgeMessage } from '../knowledge/routes.js';
 // Re-exports of shared types
 export type { TimelineEvent, EventType, EventData, EventSummary } from '../events/types.js';
@@ -115,6 +116,8 @@ export type ServerMessage =
   | KnowledgeMessage
   | { type: 'sync:status'; status: SyncStatus }
   | { type: 'sync:hosts'; hosts: HostStats[] }
+  /** The database's last check: on connect and at every change. */
+  | { type: 'db:health'; health: DbHealth }
   // Network views of glove sessions (netobs/): list on connect, the rest per subscription.
   | NetServerMessage;
 

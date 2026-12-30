@@ -5,6 +5,7 @@ import { SectionTitle, SectionIntro, ToggleRow, CustomRow } from './primitives.j
 import { RecoveryDialog, ImportDialog, PurgeDialog } from './RecordingDialogs.js';
 import { tokenColor } from '../../../lib/tokens.js';
 import { sp, rad } from '../../../lib/density.js';
+import { DatabaseRow } from './DatabaseRow.js';
 
 interface PiiCategory {
   id: string;
@@ -135,7 +136,7 @@ export function RecordingSection({
     <>
       <SectionTitle>Recording &amp; import</SectionTitle>
       <SectionIntro>
-        Record all Claude Code sessions to <code>~/.claude/layman.db</code>. Disabled by default.
+        Record all sessions to <code>~/.local/share/layman/layman.db</code>. Disabled by default.
         Bookmarked sessions survive container restarts.
       </SectionIntro>
 
@@ -233,6 +234,8 @@ export function RecordingSection({
           </button>
         </div>
       </CustomRow>
+
+      <DatabaseRow />
 
       {recoveryDialogOpen && (
         <RecoveryDialog
