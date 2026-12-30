@@ -73,6 +73,8 @@ export function ensureHostIdentity(
   config: LaymanConfig,
   db: Database,
   laymanVersion?: string,
+  /** True when it dealt with a failure to count: the counts are only statistics, but they read every event. */
+  onStatsError: (err: unknown) => boolean = () => false,
 ): HostIdentity {
   const hostId = config.sync.hostId || randomUUID();
   const hostName = defaultHostName(config, hostId);
@@ -98,7 +100,11 @@ export function ensureHostIdentity(
        last_seen = excluded.last_seen`,
   ).run(hostId, hostName, platform(), laymanVersion ?? null, now, now);
 
-  recomputeHostStats(db);
+  try {
+    recomputeHostStats(db);
+  } catch (err) {
+    if (!onStatsError(err)) throw err;
+  }
 
   return { hostId, hostName };
 }

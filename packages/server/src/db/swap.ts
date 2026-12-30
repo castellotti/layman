@@ -17,10 +17,10 @@ import { backupsDirOf, backupStamp, resetHealth } from './health.js';
 /** The main file first; the others exist only after a crash (or from a time when WAL was in use). */
 export const PARTS = ['', '-journal', '-wal', '-shm'] as const;
 
-export type SwapOp = 'start-empty' | 'restore' | 'undo';
+export type SwapOp = 'start-empty' | 'restore' | 'rebuild' | 'undo';
 
 /** What the database moved away is called, by what took its place. */
-const ASIDE: Record<SwapOp, string> = { 'start-empty': 'damaged', restore: 'before-restore', undo: 'before-undo' };
+const ASIDE: Record<SwapOp, string> = { 'start-empty': 'damaged', restore: 'before-restore', rebuild: 'damaged', undo: 'before-undo' };
 
 /** What is known of the database being moved away. */
 export interface Outgoing {
@@ -203,7 +203,13 @@ export function restoreBackup(dbPath: string, copy: string, outgoing: Outgoing, 
   return begin(dbPath, 'restore', now, outgoing, copy);
 }
 
-/** Put back the database that `startEmpty` or `restoreBackup` moved away, keeping the one used since. Must be closed. */
+/** Put a rebuilt file (`rebuild.ts`) in the damaged database's place, keeping that in `backups/`. Must be closed. */
+export function useRebuilt(dbPath: string, file: string, outgoing: Outgoing, now = Date.now()): LastSwap {
+  if (!FILE_NAME.test(file) || !existsSync(join(backupsDirOf(dbPath), file))) throw new Error('the rebuilt database is not there');
+  return begin(dbPath, 'rebuild', now, { ...outgoing, damaged: true }, file);
+}
+
+/** Put back the database that `startEmpty`, `restoreBackup` or `useRebuilt` moved away, keeping the one used since. Must be closed. */
 export function undoSwap(dbPath: string, outgoing: Outgoing, now = Date.now()): LastSwap {
   const undo = undoable(dbPath);
   if (!undo) throw new Error('there is nothing to undo');

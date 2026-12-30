@@ -6,6 +6,7 @@ import type { LaymanConfig } from '../config/schema.js';
 import { tildeHostPath } from '../netobs/discovery.js';
 import { deleteBackup, listBackups, type BackupsState, type DatabaseBackups, type DatabaseFile } from './backups.js';
 import { backupsDirOf } from './health.js';
+import type { DatabaseRebuild, RebuildStatus } from './rebuild.js';
 import { lastSwap, undoable, type LastSwap, type SwapOp } from './swap.js';
 
 /** `retry`: open the database again as it is, for a user who mended the file themselves. */
@@ -24,6 +25,8 @@ export interface RecoveryControl {
   actionError: string | null;
   /** Hooks answered but not recorded, in recovery mode. */
   missedHooks: number;
+  /** Outlives the servers: a rebuilt file waits here to be chosen. */
+  rebuild: DatabaseRebuild;
   busy(): boolean;
   /** Runs after the reply has left; the outcome shows in the next server's status. */
   request(action: RecoveryAction, backup?: string): void;
@@ -179,6 +182,43 @@ export function registerDbBackupRoutes(
     if (!find(request.params.name)) return reply.status(404).send(NOT_FOUND);
     deleteBackup(laymanDbPath(), request.params.name);
     return { ok: true };
+  });
+}
+
+/**
+ * Reading a damaged database into a new one (`rebuild.ts`), and choosing the result.
+ * @param source how to copy the database, and whether it is known to be damaged.
+ */
+export function registerDbRebuildRoutes(
+  fastify: FastifyInstance,
+  control: RecoveryControl,
+  { getConfig, damaged, copy }: { getConfig: () => LaymanConfig; damaged: () => boolean; copy: (dest: string, signal: AbortSignal) => Promise<void> },
+): void {
+  const { rebuild } = control;
+  fastify.get('/api/db/rebuild', async (): Promise<RebuildStatus> => rebuild.status());
+
+  fastify.post('/api/db/rebuild', async (request, reply) => {
+    if (refused(request, reply, control, getConfig())) return reply;
+    if (!damaged()) return reply.status(409).send({ error: 'The database is not damaged, so there is nothing to rebuild.' });
+    try {
+      rebuild.start({ copy, redact: getConfig().piiFilter });
+    } catch (err) {
+      return reply.status(409).send({ error: `The database was not read: ${(err as Error).message}.` });
+    }
+    return reply.status(202).send(rebuild.status());
+  });
+
+  fastify.delete('/api/db/rebuild', async (request, reply) => {
+    if (refused(request, reply, control, getConfig())) return reply;
+    await rebuild.cancel();
+    return rebuild.status();
+  });
+
+  fastify.post('/api/db/rebuild/use', async (request, reply) => {
+    if (refused(request, reply, control, getConfig())) return reply;
+    if (!rebuild.ready()) return reply.status(409).send({ error: 'There is no rebuilt database to use.' });
+    control.request('rebuild');
+    return reply.status(202).send({ instance: control.instance });
   });
 }
 

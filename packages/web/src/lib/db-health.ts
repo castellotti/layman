@@ -30,7 +30,7 @@ export function dbHealthWords(h: DbHealth): DbHealthWords {
       return {
         tone: 'error',
         title: 'Layman\'s database is damaged',
-        text: `${h.detail ?? ''} Some history may be missing, and new events may not be recorded. The steps to recover it are in docs/development.md, under “The database”.`.trim(),
+        text: `${h.detail ?? ''} Some history may be missing, and new events may not be recorded. “Recover…” shows what can be kept.`.trim(),
       };
   }
 }

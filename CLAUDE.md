@@ -1267,6 +1267,18 @@ Four rules that must not be relaxed casually:
   `components/recovery/Root.tsx`, before `App` mounts and again whenever the connection drops or returns; the status is fetched, never a
   WebSocket frame, because the recovery server has no `/ws`.
 
+- **A rebuild reads a copy, in a child process, and never decides by itself** (`db/rebuild.ts`, `rebuild-process.ts`, a second
+  tsup entry, `salvage.ts`). Never a worker thread: closing the live file there would drop this process's POSIX locks. `salvage`
+  walks each table's tree, notes the rowid ranges it could not read (`gaps`), and only for those tables scans the pages nothing
+  leads to. A backup fills only gaps, never what the journal says was deleted, and never the `sync_` tables; keep it so, or a rebuild
+  resurrects deleted sessions. Loss is counted from what the damaged file's own indexes list, and `atLeast` is set when they cannot
+  be trusted: never show a zero that is not known. Sessions are made again for orphaned events only when session rows were lost.
+  What is recorded meanwhile is named by `sync_log` lines after `journalSeq` (so compaction pauses while a rebuild is active), and
+  `addRecordedSince` brings it over on **two connections, never ATTACH**: after a read meets damage, SQLite refuses every later write
+  of that transaction, COMMIT included. The supervisor owns the rebuild, since it outlives a server; any other change of the file, a purge and
+  a stop discard it. `POST /api/import/history` with `missingOnly` is the only import offered afterwards (see history enrichment).
+  Startup work that only counts (`recomputeHostStats`) must not stop the server on damage: report it and go on.
+
 - **TTS goes through a Layman proxy, not straight to speaches**: speaches only installs
   `CORSMiddleware` when `allow_origins` is configured (`main.py:182`), so a browser `fetch()` from
   the Layman origin to `http://localhost:8000/v1/audio/speech` is blocked out of the box. The proxy

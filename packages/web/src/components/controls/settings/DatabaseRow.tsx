@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useDbHealth, checkDatabase } from '../../../hooks/useDbHealth.js';
 import { dbHealthWords } from '../../../lib/db-health.js';
 import { sp, rad } from '../../../lib/density.js';
-import { CustomRow } from './primitives.js';
+import { openRecoverDialog } from '../../recovery/RecoverDialog.js';
+import { CustomRow, ROW_BUTTON } from './primitives.js';
 
 const FAINT = { fontSize: 10.5, color: 'var(--text-faint)', lineHeight: 1.5 } as const;
 
@@ -50,6 +51,7 @@ export function DatabaseRow() {
           {health.backup && <><br />Copy from before: <code>{health.backup}</code></>}
         </span>
       )}
+      {health?.state === 'damaged' && <button onClick={openRecoverDialog} style={{ ...ROW_BUTTON, alignSelf: 'flex-start' }}>Recover…</button>}
       {error && <span role="alert" style={{ ...FAINT, color: 'var(--error)' }}>The check failed: {error}</span>}
     </CustomRow>
   );

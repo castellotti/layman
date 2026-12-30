@@ -26,8 +26,8 @@ import { updateConfig, saveConfig, resolveHookUrl } from './config/config.js';
 import { openDatabase, type Database } from './db/database.js';
 import { closeWithin } from './http-close.js';
 import { registerWebUi } from './web-ui.js';
-import { DatabaseBackups } from './db/backups.js';
-import { fromOwnPage, registerDbBackupRoutes, registerDbRecoveryRoutes, type RecoveryControl } from './db/recovery-routes.js';
+import { DatabaseBackups, copyOpen } from './db/backups.js';
+import { fromOwnPage, registerDbBackupRoutes, registerDbRebuildRoutes, registerDbRecoveryRoutes, type RecoveryControl } from './db/recovery-routes.js';
 import { lastSwap, type RecordedCounts } from './db/swap.js';
 import { DatabaseHealth, isCorruption, requireCheck, type DbHealth } from './db/health.js';
 import { ensureHostIdentity } from './sync/identity.js';
@@ -317,7 +317,7 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
   // Persistent storage
   // Establish this host's identity before any recorded-data write, so the sync
   // journal triggers can stamp rows with the local host id (see sync/identity.ts).
-  ensureHostIdentity(config, db);
+  ensureHostIdentity(config, db, undefined, (err) => dbHealth.report(err, 'Host statistics'));
   const bookmarkStore = new BookmarkStore(db);
   const highlightStore = new HighlightStore(db);
   const turnStore = new TurnStore(db, eventStore, bookmarkStore);
@@ -520,7 +520,8 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
   let syncMaintenanceTimer: ReturnType<typeof setInterval> | null = null;
   function runSyncMaintenance(): void {
     const cfg = getConfig();
-    if (cfg.sync.role === 'standalone') return;
+    // What is recorded after a rebuild's copy is found by its journal lines.
+    if (cfg.sync.role === 'standalone' || recovery?.rebuild.active()) return;
     const localHostId = cfg.sync.hostId;
     if (cfg.sync.role === 'remote') {
       const acked = new SyncState(db).get('push_acked_seq');
@@ -877,6 +878,9 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
     });
 
     if (recovery) {
+      registerDbRebuildRoutes(fastify, recovery, {
+        getConfig, damaged: () => dbHealth.get().state === 'damaged', copy: (dest, signal) => copyOpen(db, dest, signal),
+      });
       registerDbRecoveryRoutes(fastify, recovery, { getConfig });
       registerDbBackupRoutes(fastify, recovery, {
         getConfig,
@@ -917,9 +921,9 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
     });
 
     // Historical session import — discover and import transcript files
-    fastify.post('/api/import/history', async () => {
+    fastify.post<{ Body: { missingOnly?: boolean } | null }>('/api/import/history', async (request) => {
       return importHistoricalSessions(db, eventStore, recorder, {
-        enrichExisting: true,
+        enrichExisting: request.body?.missingOnly !== true,
         gloveRoots: gloveSource.roots(),
       });
     });
@@ -930,6 +934,8 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
       if (deleteBackups && (!fromOwnPage(request, getConfig()) || recovery?.busy())) {
         return reply.status(403).send({ error: 'The backups can only be deleted from Layman\'s own page, and not while the database is being changed.' });
       }
+      // It holds a copy from before the purge.
+      await recovery?.rebuild.cancel();
       const result = { ...executePurge(db), deletedBackups: deleteBackups ? await backups.deleteAll() : 0 };
       // Broadcast refreshed bookmarks since names may have been redacted
       broadcast({

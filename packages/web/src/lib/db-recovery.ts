@@ -1,7 +1,7 @@
 /** Recovering a database that cannot be opened: the server's status, the calls, and the words. */
 import { formatBytes } from './net-format.js';
 
-export type RecoveryAction = 'start-empty' | 'restore' | 'undo' | 'retry';
+export type RecoveryAction = 'start-empty' | 'restore' | 'rebuild' | 'undo' | 'retry';
 
 /** Mirrors `DbRecoveryStatus` in packages/server/src/db/recovery-routes.ts. */
 export interface DbRecoveryStatus {
@@ -20,7 +20,7 @@ export interface DbRecoveryStatus {
   bytes: number | null;
   syncRole: 'standalone' | 'central' | 'remote';
   undo: { file: string; bytes: number | null; at: number } | null;
-  last: { op: 'start-empty' | 'restore' | 'undo'; at: number; file: string; counts: { sessions: number; events: number } | null } | null;
+  last: { op: 'start-empty' | 'restore' | 'rebuild' | 'undo'; at: number; file: string; counts: { sessions: number; events: number } | null } | null;
 }
 
 export const plural = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
@@ -78,7 +78,7 @@ const POLL_MS = 500;
  */
 export async function runRecovery(action: RecoveryAction, backup = ''): Promise<DbRecoveryStatus> {
   const { instance } = await dbCall<{ instance?: number }>(
-    action === 'restore' ? `/backups/${encodeURIComponent(backup)}/restore` : `/recovery/${action}`, { method: 'POST' });
+    action === 'restore' ? `/backups/${encodeURIComponent(backup)}/restore` : action === 'rebuild' ? '/rebuild/use' : `/recovery/${action}`, { method: 'POST' });
   for (let until = Date.now() + WAIT_MS; Date.now() < until;) {
     await new Promise((r) => setTimeout(r, POLL_MS));
     // No answer while the server is down in between.

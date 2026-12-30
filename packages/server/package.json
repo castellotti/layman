@@ -6,8 +6,8 @@
     "layman": "./dist/index.js"
   },
   "scripts": {
-    "build": "tsup src/index.ts --format esm --dts --clean",
-    "dev": "tsup src/index.ts --format esm --watch",
+    "build": "tsup src/index.ts src/db/rebuild-process.ts --format esm --no-splitting --dts --clean",
+    "dev": "tsup src/index.ts src/db/rebuild-process.ts --format esm --no-splitting --watch",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "netobs:replay": "tsx scripts/netobs-replay.ts"

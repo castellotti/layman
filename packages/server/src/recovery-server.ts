@@ -1,7 +1,9 @@
 import Fastify from 'fastify';
 import type { LaymanConfig } from './config/schema.js';
+import { laymanDbPath } from './config/paths.js';
+import { copyClosed } from './db/rebuild.js';
 import { closeWithin } from './http-close.js';
-import { registerDbBackupRoutes, registerDbRecoveryRoutes, type RecoveryControl } from './db/recovery-routes.js';
+import { registerDbBackupRoutes, registerDbRebuildRoutes, registerDbRecoveryRoutes, type RecoveryControl } from './db/recovery-routes.js';
 import { registerWebUi } from './web-ui.js';
 
 /** Nothing asked of this server takes long, and the server that replaces it is waited for. */
@@ -45,6 +47,7 @@ export async function startRecoveryServer(
   fastify.get('/api/health', async () => ({ status: 'recovery', version }));
   registerDbRecoveryRoutes(fastify, control, { getConfig });
   registerDbBackupRoutes(fastify, control, { getConfig });
+  registerDbRebuildRoutes(fastify, control, { getConfig, damaged: () => control.damaged, copy: (dest) => copyClosed(laymanDbPath(), dest) });
   fastify.post('/api/shutdown', async (_request, reply) => {
     reply.send({ ok: true });
     setImmediate(() => process.exit(0));
