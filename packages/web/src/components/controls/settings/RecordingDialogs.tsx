@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { totalBytes, type DatabaseFile } from '../../../lib/db-backups.js';
+import { formatBytes } from '../../../lib/net-format.js';
 import { sessionDisplayName } from '../../../lib/session-state.js';
 import { tokenColor } from '../../../lib/tokens.js';
 import { sp, rad } from '../../../lib/density.js';
@@ -201,15 +203,18 @@ export function ImportDialog({
 }
 
 export function PurgeDialog({
-  state, scanResult, result, error, onExecute, onClose,
+  state, scanResult, result, error, kept, onExecute, onClose,
 }: {
   state: 'confirming' | 'purging' | 'done' | 'error';
   scanResult: { categories: { name: string; key: string; count: number }[]; total: number } | null;
-  result: { redacted: number } | null;
+  result: { redacted: number; deletedBackups: number } | null;
   error: string | null;
-  onExecute: () => void;
+  /** The databases in the backups folder, which the scan does not read. */
+  kept: DatabaseFile[];
+  onExecute: (deleteBackups: boolean) => void;
   onClose: () => void;
 }) {
+  const [deleteBackups, setDeleteBackups] = useState(false);
   return (
     <div role="dialog" aria-modal="true" style={overlayStyle}>
       <div style={scrimStyle} onClick={state === 'purging' ? undefined : onClose} />
@@ -218,7 +223,9 @@ export function PurgeDialog({
           <>
             <h3 style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', margin: sp('0 0 12px') }}>PII Scan Results</h3>
             <p style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: sp(12) }}>
-              Found PII in {scanResult.total} {scanResult.total === 1 ? 'field' : 'fields'} across stored data:
+              {scanResult.total === 0
+                ? 'Found no PII in the database. Its backups were not scanned.'
+                : `Found PII in ${scanResult.total} ${scanResult.total === 1 ? 'field' : 'fields'} across stored data:`}
             </p>
             <ul style={{ listStyle: 'none', margin: sp('0 0 16px'), padding: 0, display: 'flex', flexDirection: 'column', gap: sp(6) }}>
               {scanResult.categories.map((cat) => (
@@ -231,14 +238,28 @@ export function PurgeDialog({
               ))}
             </ul>
             <p style={{ fontSize: 10.5, color: 'var(--error)', marginBottom: sp(16) }}>
-              This action cannot be undone. All matched PII will be replaced with [REDACTED],
+              This action cannot be undone.{scanResult.total > 0 && ` All matched PII will be replaced with [REDACTED],
               including IP addresses in glove sessions: a purge is a wipe, so it ignores
-              “Show IP addresses in sandboxed sessions”. Copies of the database made before a repair
-              (the backups folder beside it) are not purged.
+              “Show IP addresses in sandboxed sessions”.`}
             </p>
+            {kept.length > 0 && (
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: sp(8), fontSize: 11, lineHeight: 1.5, color: 'var(--text)', marginBottom: sp(16) }}>
+                <input type="checkbox" checked={deleteBackups} onChange={(e) => setDeleteBackups(e.target.checked)} style={{ marginTop: sp(2) }} />
+                <span>
+                  Also delete {kept.length === 1 ? 'the database' : `all ${kept.length} databases`} in the backups folder ({formatBytes(totalBytes(kept))}).{' '}
+                  {kept.length === 1 ? 'It is not purged and holds' : 'They are not purged and hold'} everything as it was recorded. Without {kept.length === 1 ? 'it' : 'them'} nothing can be restored{kept.some((f) => f.undo) && ' or undone'}.
+                </span>
+              </label>
+            )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: sp(8) }}>
               <button onClick={onClose} style={btnStyle}>Cancel</button>
-              <button onClick={onExecute} style={btnDangerStyle}>Purge {scanResult.total} {scanResult.total === 1 ? 'field' : 'fields'}</button>
+              <button
+                onClick={() => onExecute(deleteBackups)}
+                disabled={scanResult.total === 0 && !deleteBackups}
+                style={{ ...btnDangerStyle, opacity: scanResult.total === 0 && !deleteBackups ? 0.5 : 1 }}
+              >
+                {scanResult.total === 0 ? 'Delete the backups' : `Purge ${scanResult.total} ${scanResult.total === 1 ? 'field' : 'fields'}`}
+              </button>
             </div>
           </>
         )}
@@ -251,12 +272,13 @@ export function PurgeDialog({
         {state === 'done' && result && (
           <>
             <h3 style={{ fontSize: 13, fontWeight: 600, color: 'var(--ok)', margin: sp('0 0 8px') }}>
-              {result.redacted === 0 ? 'No PII Found' : 'Purge Complete'}
+              {result.redacted === 0 && result.deletedBackups === 0 ? 'No PII Found' : 'Purge Complete'}
             </h3>
             <p style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: sp(16) }}>
               {result.redacted === 0
                 ? 'No PII was detected in the database.'
                 : `Redacted ${result.redacted} ${result.redacted === 1 ? 'field' : 'fields'}. Search history has also been cleared.`}
+              {result.deletedBackups > 0 && ` Deleted ${result.deletedBackups} ${result.deletedBackups === 1 ? 'database' : 'databases'} from the backups folder.`}
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <button onClick={onClose} style={btnStyle}>Close</button>

@@ -15,9 +15,19 @@ import { backupsDirOf, backupStamp, resetHealth } from './health.js';
  */
 
 /** The main file first; the others exist only after a crash (or from a time when WAL was in use). */
-const PARTS = ['', '-journal', '-wal', '-shm'] as const;
+export const PARTS = ['', '-journal', '-wal', '-shm'] as const;
 
-export type SwapOp = 'start-empty' | 'undo';
+export type SwapOp = 'start-empty' | 'restore' | 'undo';
+
+/** What the database moved away is called, by what took its place. */
+const ASIDE: Record<SwapOp, string> = { 'start-empty': 'damaged', restore: 'before-restore', undo: 'before-undo' };
+
+/** What is known of the database being moved away. */
+export interface Outgoing {
+  counts: RecordedCounts | null;
+  /** It could not be opened: it is named so, or it would be offered as one to restore. */
+  damaged?: boolean;
+}
 
 interface PendingSwap {
   op: SwapOp;
@@ -36,6 +46,10 @@ interface PendingSwap {
 }
 
 export interface RecordedCounts { sessions: number; events: number }
+
+/** Counts read from a file that may have been edited: null unless they are both there. */
+export const validCounts = (c: RecordedCounts | null | undefined): RecordedCounts | null =>
+  (typeof c?.sessions === 'number' && typeof c.events === 'number' ? c : null);
 
 export interface LastSwap {
   op: SwapOp;
@@ -66,9 +80,7 @@ function loadState(dbPath: string): SwapState {
   }
   // Names, never paths: a file that was edited must not make a swap move something elsewhere.
   const named = (name: unknown): name is string => typeof name === 'string' && FILE_NAME.test(name);
-  const counted = (c: RecordedCounts | null | undefined): RecordedCounts | null =>
-    (typeof c?.sessions === 'number' && typeof c.events === 'number' ? c : null);
-  const isOp = (op: unknown) => op === 'start-empty' || op === 'undo';
+  const isOp = (op: unknown) => typeof op === 'string' && Object.hasOwn(ASIDE, op);
   const p = kept?.pending;
   const l = kept?.last;
   return {
@@ -76,8 +88,8 @@ function loadState(dbPath: string): SwapState {
     pending: p && isOp(p.op) && (p.phase === 'aside' || p.phase === 'incoming') && named(p.aside)
       && (p.incoming === null || named(p.incoming))
       // The time only dates the swap: without it the files must still be put in place.
-      ? { ...p, at: typeof p.at === 'number' ? p.at : Date.now(), counts: counted(p.counts) } : null,
-    last: l && isOp(l.op) && named(l.file) && typeof l.at === 'number' ? { ...l, counts: counted(l.counts) } : null,
+      ? { ...p, at: typeof p.at === 'number' ? p.at : Date.now(), counts: validCounts(p.counts) } : null,
+    last: l && isOp(l.op) && named(l.file) && typeof l.at === 'number' ? { ...l, counts: validCounts(l.counts) } : null,
   };
 }
 
@@ -163,12 +175,12 @@ export function finishPendingSwap(dbPath: string): SwapOp | null {
   return state.pending.op;
 }
 
-function begin(dbPath: string, op: SwapOp, now: number, counts: RecordedCounts | null, incoming: string | null): LastSwap {
+function begin(dbPath: string, op: SwapOp, now: number, { counts, damaged }: Outgoing, incoming: string | null): LastSwap {
   const state = loadState(dbPath);
   if (state.pending) throw new Error('another change of the database is not finished');
   const dir = backupsDirOf(dbPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const name = `layman-${backupStamp(now)}-${op === 'undo' ? 'before-undo' : 'damaged'}`;
+  const name = `layman-${backupStamp(now)}-${damaged ? 'damaged' : ASIDE[op]}`;
   let aside = `${name}.db`;
   for (let n = 2; PARTS.some((part) => existsSync(join(dir, aside + part))); n++) aside = `${name}-${n}.db`;
   const next: SwapState = { ...state, pending: { op, at: now, phase: 'aside', aside, incoming, counts } };
@@ -179,14 +191,23 @@ function begin(dbPath: string, op: SwapOp, now: number, counts: RecordedCounts |
 
 /** Keep the database in `backups/` and leave an empty one in its place. The database must be closed. */
 export function startEmpty(dbPath: string, now = Date.now()): LastSwap {
-  return begin(dbPath, 'start-empty', now, null, null);
+  return begin(dbPath, 'start-empty', now, { counts: null }, null);
 }
 
-/** Put back the database that `startEmpty` moved away, keeping the one used since. Must be closed. */
-export function undoStartEmpty(dbPath: string, counts: RecordedCounts | null, now = Date.now()): LastSwap {
+/**
+ * Put a backup in the database's place, keeping the database in `backups/`. Must be closed.
+ * @param copy the name of a copy to use up (`prepareRestore`), so that the backup itself stays.
+ */
+export function restoreBackup(dbPath: string, copy: string, outgoing: Outgoing, now = Date.now()): LastSwap {
+  if (!FILE_NAME.test(copy) || !existsSync(join(backupsDirOf(dbPath), copy))) throw new Error('the backup is not there');
+  return begin(dbPath, 'restore', now, outgoing, copy);
+}
+
+/** Put back the database that `startEmpty` or `restoreBackup` moved away, keeping the one used since. Must be closed. */
+export function undoSwap(dbPath: string, outgoing: Outgoing, now = Date.now()): LastSwap {
   const undo = undoable(dbPath);
   if (!undo) throw new Error('there is nothing to undo');
-  return begin(dbPath, 'undo', now, counts, undo.file);
+  return begin(dbPath, 'undo', now, outgoing, undo.file);
 }
 
 export function lastSwap(dbPath: string): LastSwap | null {
@@ -196,5 +217,5 @@ export function lastSwap(dbPath: string): LastSwap | null {
 /** The database an Undo would put back, while its file is still there. */
 export function undoable(dbPath: string): LastSwap | null {
   const last = lastSwap(dbPath);
-  return last?.op === 'start-empty' && existsSync(join(backupsDirOf(dbPath), last.file)) ? last : null;
+  return last && last.op !== 'undo' && existsSync(join(backupsDirOf(dbPath), last.file)) ? last : null;
 }

@@ -7,6 +7,8 @@ import { tokenColor } from '../../../lib/tokens.js';
 import { sp, rad } from '../../../lib/density.js';
 import { DatabaseRow } from './DatabaseRow.js';
 import { DatabaseUndo } from './DatabaseUndo.js';
+import { DatabaseBackups } from './DatabaseBackups.js';
+import { fetchBackups, type DatabaseFile } from '../../../lib/db-backups.js';
 
 interface PiiCategory {
   id: string;
@@ -83,8 +85,13 @@ export function RecordingSection({
 
   const [purgeState, setPurgeState] = useState<'idle' | 'scanning' | 'confirming' | 'purging' | 'done' | 'error'>('idle');
   const [scanResult, setScanResult] = useState<{ categories: { name: string; key: string; count: number }[]; total: number } | null>(null);
-  const [purgeResult, setPurgeResult] = useState<{ redacted: number } | null>(null);
+  const [purgeResult, setPurgeResult] = useState<{ redacted: number; deletedBackups: number } | null>(null);
   const [purgeError, setPurgeError] = useState<string | null>(null);
+  const [kept, setKept] = useState<DatabaseFile[]>([]);
+  /** Reads the list of backups again after a purge deleted them. */
+  const [backupsChanged, setBackupsChanged] = useState(0);
+  /** Reads what Undo can put back again: its file may be the one deleted. */
+  const [backupsDeleted, setBackupsDeleted] = useState(0);
 
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [importState, setImportState] = useState<'idle' | 'scanning' | 'done' | 'error'>('idle');
@@ -98,9 +105,12 @@ export function RecordingSection({
       const res = await fetch('/api/pii-purge/scan', { method: 'POST' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const result = await res.json() as { categories: { name: string; key: string; count: number }[]; total: number };
+      const { files } = await fetchBackups();
+      setKept(files);
       setScanResult(result);
-      if (result.total === 0) {
-        setPurgeResult({ redacted: 0 });
+      // The backups are not scanned: they may hold what an earlier purge took out of the database.
+      if (result.total === 0 && files.length === 0) {
+        setPurgeResult({ redacted: 0, deletedBackups: 0 });
         setPurgeState('done');
       } else {
         setPurgeState('confirming');
@@ -111,15 +121,18 @@ export function RecordingSection({
     }
   }, []);
 
-  const handlePurgeExecute = useCallback(async () => {
+  const handlePurgeExecute = useCallback(async (deleteBackups: boolean) => {
     setPurgeState('purging');
     try {
-      const res = await fetch('/api/pii-purge/execute', { method: 'POST' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const result = await res.json() as { redacted: number };
+      const res = await fetch('/api/pii-purge/execute', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deleteBackups }),
+      });
+      const result = await res.json().catch(() => ({})) as { redacted: number; deletedBackups: number; error?: string };
+      if (!res.ok) throw new Error(result.error ?? `HTTP ${res.status}`);
       setPurgeResult(result);
       setPurgeState('done');
       localStorage.removeItem('layman:searchHistory');
+      if (deleteBackups) setBackupsChanged((n) => n + 1);
     } catch (err) {
       setPurgeError(err instanceof Error ? err.message : String(err));
       setPurgeState('error');
@@ -237,7 +250,8 @@ export function RecordingSection({
       </CustomRow>
 
       <DatabaseRow />
-      <DatabaseUndo />
+      <DatabaseBackups key={backupsChanged} config={config} onToggle={() => updateConfig({ databaseBackups: !config.databaseBackups })} onDeleted={() => setBackupsDeleted((n) => n + 1)} />
+      <DatabaseUndo key={`undo-${backupsChanged}-${backupsDeleted}`} />
 
       {recoveryDialogOpen && (
         <RecoveryDialog
@@ -311,7 +325,8 @@ export function RecordingSection({
           scanResult={scanResult}
           result={purgeResult}
           error={purgeError}
-          onExecute={() => void handlePurgeExecute()}
+          kept={kept}
+          onExecute={(deleteBackups) => void handlePurgeExecute(deleteBackups)}
           onClose={handlePurgeClose}
         />
       )}

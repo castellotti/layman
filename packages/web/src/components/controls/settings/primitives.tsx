@@ -16,6 +16,12 @@ export const ROW_BUTTON: React.CSSProperties = {
   border: 'var(--stroke) solid var(--border-strong)', color: 'var(--text)', cursor: 'pointer',
 };
 
+/** Small text in a `CustomRow` that may hold a path. */
+export const FINE_PRINT: React.CSSProperties = { fontSize: 10.5, color: 'var(--text-faint)', lineHeight: 1.5, overflowWrap: 'anywhere' };
+
+/** A question in a `CustomRow`, with its buttons. */
+export const CONFIRM_ROW: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: sp(8) };
+
 export function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
     <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', paddingBottom: sp(4) }}>

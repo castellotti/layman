@@ -1,11 +1,14 @@
 import { existsSync } from 'fs';
+import { join } from 'path';
 import { getConfig } from './config/config.js';
 import { laymanDbPath } from './config/paths.js';
-import { isCorruption } from './db/health.js';
+import { discardRestoreCopy, kindOf, prepareRestore } from './db/backups.js';
+import { backupsDirOf, isCorruption } from './db/health.js';
 import type { RecoveryAction, RecoveryControl } from './db/recovery-routes.js';
-import { startEmpty, swapUnfinished, undoStartEmpty } from './db/swap.js';
+import { lastSwap, restoreBackup, startEmpty, swapUnfinished, undoSwap, undoable } from './db/swap.js';
 import { startRecoveryServer } from './recovery-server.js';
 import { startServerRepairing, type LaymanServer } from './server.js';
+import { carryPeers } from './sync/tokens.js';
 
 export interface Supervised {
   stop(): Promise<void>;
@@ -16,7 +19,7 @@ export interface Supervised {
 const isSqlite = (err: unknown): boolean => String((err as { code?: unknown } | null)?.code).startsWith('SQLITE_');
 
 /** The full server, or the recovery server, which has no database to count. */
-type Running = Pick<LaymanServer, 'stop' | 'getPort'> & Partial<Pick<LaymanServer, 'recordedCounts'>>;
+type Running = Pick<LaymanServer, 'stop' | 'getPort'> & Partial<Pick<LaymanServer, 'recordedCounts' | 'syncPeers'>>;
 
 /**
  * Keeps one server on Layman's address: the full one, or the recovery server when the database is too
@@ -35,6 +38,7 @@ export async function startSupervised({ version, onFatal }: {
   let instance = Date.now();
   let change: Promise<void> | null = null;
   let stopping = false;
+  const stopped = new AbortController();
 
   const controlFor = (mode: RecoveryControl['mode'], cause: unknown, actionError: string | null): RecoveryControl => ({
     mode, actionError,
@@ -42,10 +46,10 @@ export async function startSupervised({ version, onFatal }: {
     damaged: isCorruption(cause), missedHooks: 0,
     instance: ++instance,
     busy: () => change !== null,
-    request(action) {
+    request(action, backup) {
       // Next turn, so that the reply to the request leaves before its server stops.
       change = new Promise<void>((done) => setImmediate(done))
-        .then(() => apply(action))
+        .then(() => apply(action, backup))
         .catch(onFatal)
         .finally(() => { change = null; });
     },
@@ -69,29 +73,57 @@ export async function startSupervised({ version, onFatal }: {
     running = await startRecoveryServer(getConfig, control, { port, version });
   }
 
-  async function apply(action: RecoveryAction): Promise<void> {
+  async function apply(action: RecoveryAction, backup = ''): Promise<void> {
     if (stopping) return;
     const dbPath = laymanDbPath();
+    let copy = '';
+    if (action === 'restore') {
+      // While this server still runs: it takes seconds, and may find that the backup cannot be used.
+      try {
+        copy = await prepareRestore(dbPath, backup, { signal: stopped.signal });
+      } catch (err) {
+        console.error(`[db] ${backup} was not restored: ${(err as Error).message}`);
+        control.actionError = (err as Error).message;
+        control.instance = ++instance;
+        return;
+      }
+      if (stopping) return discardRestoreCopy(dbPath);
+    }
     const port = running.getPort();
     const counts = running.recordedCounts?.() ?? null;
+    const peers = running.syncPeers?.() ?? null;
+    let { damaged } = control;
     await running.stop();
 
-    if (action === 'start-empty') {
+    if (action === 'start-empty' || (action === 'restore' && control.mode === 'recovery' && existsSync(dbPath))) {
       // The file may have been mended, or locked, since the recovery server started.
       const kept = existsSync(dbPath) ? 'the database can be opened again.' : null;
       const cause = await startFull(port, kept);
-      if (cause === null) return;
-      if (!isCorruption(cause)) return startRecovery(port, cause, 'the file is not damaged, so it was left in place.');
+      if (cause === null || !isCorruption(cause)) {
+        discardRestoreCopy(dbPath);
+        if (cause !== null) await startRecovery(port, cause, 'the file is not damaged, so it was left in place.');
+        return;
+      }
+      damaged = true;
     }
     let failed: string | null = null;
     try {
       if (action === 'start-empty') startEmpty(dbPath);
-      else if (action === 'undo') undoStartEmpty(dbPath, counts);
+      else if (action === 'restore') {
+        if (peers) carryPeers(join(backupsDirOf(dbPath), copy), peers, lastSwap(dbPath)?.op !== 'start-empty');
+        restoreBackup(dbPath, copy, { counts, damaged });
+      } else if (action === 'undo') {
+        const back = undoable(dbPath);
+        // Not into one that was set aside as damaged: nothing may write to it.
+        if (peers && back?.op === 'restore' && kindOf(back.file) !== 'damaged') carryPeers(join(backupsDirOf(dbPath), back.file), peers, true);
+        undoSwap(dbPath, { counts, damaged });
+      }
     } catch (err) {
       failed = (err as Error).message;
       console.error(`[db] The database was not changed: ${failed}`);
       // Starting now could create a new database where the old one belongs.
       if (swapUnfinished(dbPath)) throw err;
+      discardRestoreCopy(dbPath);
     }
     if (stopping) return;
     // Whatever keeps it from opening now, a lock or its permissions too, the user is there to be told.
@@ -110,6 +142,7 @@ export async function startSupervised({ version, onFatal }: {
     mode: () => control.mode,
     async stop() {
       stopping = true;
+      stopped.abort();
       if (change) await change;
       await running.stop();
     },

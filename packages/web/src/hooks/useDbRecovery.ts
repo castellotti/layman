@@ -10,15 +10,16 @@ export function useDbRecovery(initial: DbRecoveryStatus | null = null) {
   useEffect(() => {
     if (initial) return;
     const abort = new AbortController();
-    fetchRecovery(abort.signal).then(setStatus, () => {});
+    // An action that failed before this was on the page has been told where it was asked for.
+    fetchRecovery(abort.signal).then((s) => setStatus({ ...s, actionError: null }), () => {});
     return () => abort.abort();
   }, [initial]);
 
-  const run = useCallback(async (action: RecoveryAction) => {
+  const run = useCallback(async (action: RecoveryAction, backup?: string) => {
     setRunning(action);
     setError(null);
     try {
-      const next = await runRecovery(action);
+      const next = await runRecovery(action, backup);
       setStatus(next);
       if (action === 'retry' && next.mode === 'recovery') setError('It still cannot be opened.');
       // Everything on the page came from the other database.
@@ -34,6 +35,11 @@ export function useDbRecovery(initial: DbRecoveryStatus | null = null) {
     setRunning(null);
   }, []);
 
+  const clearProblem = useCallback(() => {
+    setError(null);
+    setStatus((s) => s && { ...s, actionError: null });
+  }, []);
+
   const problem = error ?? (status?.actionError ? `Nothing was changed: ${status.actionError}` : null);
-  return { status, setStatus, running, problem, run };
+  return { status, setStatus, running, problem, clearProblem, run };
 }

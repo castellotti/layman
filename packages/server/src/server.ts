@@ -26,13 +26,14 @@ import { updateConfig, saveConfig, resolveHookUrl } from './config/config.js';
 import { openDatabase, type Database } from './db/database.js';
 import { closeWithin } from './http-close.js';
 import { registerWebUi } from './web-ui.js';
-import { registerDbRecoveryRoutes, type RecoveryControl } from './db/recovery-routes.js';
+import { DatabaseBackups } from './db/backups.js';
+import { fromOwnPage, registerDbBackupRoutes, registerDbRecoveryRoutes, type RecoveryControl } from './db/recovery-routes.js';
 import { lastSwap, type RecordedCounts } from './db/swap.js';
 import { DatabaseHealth, isCorruption, requireCheck, type DbHealth } from './db/health.js';
 import { ensureHostIdentity } from './sync/identity.js';
 import { SyncJournal } from './sync/journal.js';
 import { SyncApplier } from './sync/applier.js';
-import { PeerStore } from './sync/tokens.js';
+import { PeerStore, readPeers, type RawPeer } from './sync/tokens.js';
 import { SyncPusher, createHttpSyncClient, type SyncClient } from './sync/pusher.js';
 import { SyncPuller } from './sync/puller.js';
 import { SyncState } from './sync/state.js';
@@ -112,6 +113,8 @@ export interface LaymanServer {
   getPort(): number;
   /** What the database holds, or null when it cannot be read. */
   recordedCounts(): RecordedCounts | null;
+  /** The sync tokens issued here, for a database about to take this one's place, or null when they cannot be read. */
+  syncPeers(): RawPeer[] | null;
 }
 
 /** How long a stopping server waits for requests in progress (a model's answer can take minutes). */
@@ -290,6 +293,8 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
     new NativeVibeSource(),
     gloveSource,
   ]);
+  /** On a sync remote whose database was replaced: when. Central may already hold anything from before that. */
+  const sentBefore = (): number | null => (getConfig().sync.role === 'remote' ? lastSwap(laymanDbPath())?.at ?? null : null);
   let recordedCursorStmt: BetterSqlite3.Statement<unknown[]> | null = null;
   // What a passive watcher's restart replay must skip: shared by the pi and gloved Claude Code watchers.
   const recordedCursor = (sessionId: string) => {
@@ -298,7 +303,9 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
     recordedCursorStmt ??= db.prepare(`SELECT json_extract(data_json, '$.transcriptEventId') AS tid, json_extract(data_json, '$.transcriptAt') AS tat
       FROM recorded_events WHERE session_id = ?`);
     const rows = recordedCursorStmt.all(sessionId) as Array<{ tid: string | null; tat: number | null }>;
-    return recordedCursorFrom(rows, (id) => redactString(id));
+    const cursor = recordedCursorFrom(rows, (id) => redactString(id));
+    const sent = sentBefore();
+    return sent === null ? cursor : { ...cursor, legacyThrough: Math.max(sent, cursor.legacyThrough ?? sent) };
   };
   const piWatcher = new PiSessionWatcher(eventStore, gate, getConfig, [
     new NativePiSource(),
@@ -436,6 +443,11 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
       if (db.open && !dbHealth.report(err, where)) console.error(`[layman] ${where} failed:`, err);
     });
   }
+
+  const backups = new DatabaseBackups({
+    db, dbPath: laymanDbPath(), health: dbHealth,
+    scheduled: () => getConfig().databaseBackups && getConfig().sessionRecording,
+  });
 
   // Now that broadcast exists, create the DriftMonitor
   driftMonitor = new DriftMonitor(eventStore, analysisEngine, pendingManager, getConfig, broadcast);
@@ -864,7 +876,26 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
       return dbHealthDto(dbHealth.dismiss(checkedAt));
     });
 
-    if (recovery) registerDbRecoveryRoutes(fastify, recovery, { getConfig });
+    if (recovery) {
+      registerDbRecoveryRoutes(fastify, recovery, { getConfig });
+      registerDbBackupRoutes(fastify, recovery, {
+        getConfig,
+        live: {
+          backups,
+          eventsSince({ at, counts }) {
+            try {
+              const count = (where: string, ...args: number[]) =>
+                (db.prepare(`SELECT COUNT(*) AS n FROM recorded_events ${where}`).get(...args) as { n: number }).n;
+              // Imported and synced events keep their old times: the difference in number shows those.
+              return Math.max(count('WHERE timestamp > ?', at), counts ? count('') - counts.events : 0);
+            } catch (err) {
+              dbHealth.report(err, 'Counting events');
+              return null;
+            }
+          },
+        },
+      });
+    }
 
     // Health check
     fastify.get('/api/health', async () => ({ status: 'ok', version: SERVER_VERSION }));
@@ -894,8 +925,12 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
     });
 
     // PII purge — execute redaction on all SQLite data
-    fastify.post('/api/pii-purge/execute', async () => {
-      const result = executePurge(db);
+    fastify.post<{ Body: { deleteBackups?: boolean } | null }>('/api/pii-purge/execute', async (request, reply) => {
+      const deleteBackups = request.body?.deleteBackups === true;
+      if (deleteBackups && (!fromOwnPage(request, getConfig()) || recovery?.busy())) {
+        return reply.status(403).send({ error: 'The backups can only be deleted from Layman\'s own page, and not while the database is being changed.' });
+      }
+      const result = { ...executePurge(db), deletedBackups: deleteBackups ? await backups.deleteAll() : 0 };
       // Broadcast refreshed bookmarks since names may have been redacted
       broadcast({
         type: 'bookmarks:state',
@@ -2234,20 +2269,24 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
       claudeCodeWatcher.start();
       netObs.start();
       reconcileSync();
+      backups.start();
       syncMaintenanceTimer = setInterval(() => dbHealth.guard('Sync log maintenance', runSyncMaintenance), SYNC_MAINTENANCE_MS);
 
-      if (getConfig().recordingRecovery && getConfig().sessionRecording) {
+      // Central already holds these sessions under the ids they were recorded with: reading them from their
+      // transcripts into a remote that started empty, or from a backup, would send events a second time.
+      // After an Undo too: it brings back a database that lacks what was recorded in between.
+      const holdImport = sentBefore() !== null;
+      if (holdImport && (getConfig().recordingRecovery || getConfig().historyImport)) {
+        console.log('[import] Reading transcripts at startup is off since this sync remote\'s database was replaced');
+      }
+
+      if (getConfig().recordingRecovery && getConfig().sessionRecording && !holdImport) {
         detached('The recording recovery scan', recoverSessionGaps(db, eventStore).then(({ events, sessions }) => {
           if (events > 0) console.log(`[recovery] Startup scan filled ${events} events across ${sessions} session${sessions === 1 ? '' : 's'}`);
         }));
       }
 
-      // Central already holds these sessions under the ids they were recorded with: importing them into a
-      // remote that started empty would send every event a second time, under the transcript's ids.
-      const heldImport = getConfig().sync.role === 'remote' && lastSwap(laymanDbPath())?.op === 'start-empty';
-      if (getConfig().historyImport && heldImport) {
-        console.log('[import] Automatic history import is off since this sync remote started with an empty database');
-      } else if (getConfig().historyImport) {
+      if (getConfig().historyImport && !holdImport) {
         detached('The history import', importHistoricalSessions(db, eventStore, recorder, { gloveRoots: gloveSource.roots() }).then(({ discovered, totalEvents }) => {
           if (discovered > 0) console.log(`[import] Discovered ${discovered} historical sessions (${totalEvents} events)`);
         }));
@@ -2271,6 +2310,7 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
 
     async stop() {
       stopping = true;
+      const backupEnded = backups.stop();
       vibeWatcher.stop();
       piWatcher.stop();
       claudeCodeWatcher.stop();
@@ -2290,6 +2330,7 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
         if (remotePresenceTimer) { clearTimeout(remotePresenceTimer); remotePresenceTimer = null; }
         for (const t of hostStatsTimers.values()) clearTimeout(t);
         hostStatsTimers.clear();
+        await backupEnded;
         db.close();
         process.off('uncaughtException', onUncaught);
       }
@@ -2299,6 +2340,14 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
       try {
         const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
         return { sessions: count('recorded_sessions'), events: count('recorded_events') };
+      } catch {
+        return null;
+      }
+    },
+
+    syncPeers() {
+      try {
+        return readPeers(db);
       } catch {
         return null;
       }

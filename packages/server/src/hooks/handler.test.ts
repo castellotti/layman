@@ -39,6 +39,7 @@ const MOCK_CONFIG: LaymanConfig = {
   sessionRecording: false,
   recordingRecovery: false,
   historyImport: false,
+  databaseBackups: false,
   piiFilter: true,
   showFullCommand: false,
   switchToNewestSession: false,

@@ -1,9 +1,10 @@
 import { statSync } from 'fs';
 import { join } from 'path';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { laymanDbPath } from '../config/paths.js';
 import type { LaymanConfig } from '../config/schema.js';
 import { tildeHostPath } from '../netobs/discovery.js';
+import { deleteBackup, listBackups, type BackupsState, type DatabaseBackups, type DatabaseFile } from './backups.js';
 import { backupsDirOf } from './health.js';
 import { lastSwap, undoable, type LastSwap, type SwapOp } from './swap.js';
 
@@ -13,7 +14,7 @@ export type RecoveryAction = SwapOp | 'retry';
 /** What the routes ask of the supervisor, which restarts the server around a swap. */
 export interface RecoveryControl {
   mode: 'running' | 'recovery';
-  /** Changes at each start of a server: a page that asked for a restart waits for another. */
+  /** Changes when an action is over: a page that asked for one waits for another. */
   instance: number;
   /** Why the database could not be opened, in recovery mode. */
   error: string | null;
@@ -25,7 +26,7 @@ export interface RecoveryControl {
   missedHooks: number;
   busy(): boolean;
   /** Runs after the reply has left; the outcome shows in the next server's status. */
-  request(action: RecoveryAction): void;
+  request(action: RecoveryAction, backup?: string): void;
 }
 
 /** Mirrored in packages/web/src/lib/db-recovery.ts. Paths are the host's. */
@@ -108,6 +109,79 @@ export function fromOwnPage(
     && (LOCAL_NAME.test(page.hostname) || [config.host, publicUrl?.hostname, urlOf(config.hookUrl)?.hostname].includes(page.hostname));
 }
 
+const NOT_OWN_PAGE = 'This can only be done from Layman\'s own page. If this is it, open it at localhost or by its IP address, or set publicUrl in layman.json to the address you use.';
+
+/** Answers a request to change the database that may not be made, or not now. True when it did. */
+function refused(request: FastifyRequest, reply: FastifyReply, control: RecoveryControl, config: LaymanConfig): boolean {
+  if (!fromOwnPage(request, config)) void reply.status(403).send({ error: NOT_OWN_PAGE });
+  else if (control.busy()) void reply.status(409).send({ error: 'The database is already being changed.' });
+  else return false;
+  return true;
+}
+
+/** Mirrored in packages/web/src/lib/db-backups.ts. */
+export interface BackupsStatus extends BackupsState {
+  /** The folder, as the user's own machine names it. */
+  dir: string;
+  files: DatabaseFile[];
+}
+
+/**
+ * The databases kept in `backups/`. The recovery server registers these without `live`: it can list
+ * and restore, and there is no open database to copy or compare.
+ */
+export function registerDbBackupRoutes(
+  fastify: FastifyInstance,
+  control: RecoveryControl,
+  { getConfig, live }: {
+    getConfig: () => LaymanConfig;
+    live?: { backups: DatabaseBackups; eventsSince: (file: DatabaseFile) => number | null };
+  },
+): void {
+  const find = (name: string) => listBackups(laymanDbPath()).find((f) => f.name === name);
+  const NOT_FOUND = { error: 'There is no such backup.' };
+
+  fastify.get('/api/db/backups', async (): Promise<BackupsStatus> => ({
+    dir: tildeHostPath(backupsDirOf(laymanDbPath())),
+    files: listBackups(laymanDbPath()),
+    ...(live?.backups.state() ?? { running: false, error: null }),
+  }));
+
+  fastify.post<{ Params: { name: string } }>('/api/db/backups/:name/restore', async (request, reply) => {
+    if (refused(request, reply, control, getConfig())) return reply;
+    if (!find(request.params.name)?.restorable) return reply.status(404).send(NOT_FOUND);
+    // Another program may be writing to a file that is only locked.
+    if (control.mode === 'recovery' && !control.damaged) return reply.status(409).send({ error: 'The database file is not damaged, so it stays in place.' });
+    control.request('restore', request.params.name);
+    return reply.status(202).send({ instance: control.instance });
+  });
+
+  if (!live) return;
+
+  fastify.get<{ Params: { name: string } }>('/api/db/backups/:name/since', async (request, reply) => {
+    const file = find(request.params.name);
+    return file ? { events: live.eventsSince(file) } : reply.status(404).send(NOT_FOUND);
+  });
+
+  /** Answers at once; `running` and `error` in the list say how it went. */
+  fastify.post('/api/db/backups', async (request, reply) => {
+    if (refused(request, reply, control, getConfig())) return reply;
+    try {
+      live.backups.make('manual').catch(() => {});
+    } catch (err) {
+      return reply.status(409).send({ error: `No backup was made: ${(err as Error).message}.` });
+    }
+    return reply.status(202).send({ ok: true });
+  });
+
+  fastify.delete<{ Params: { name: string } }>('/api/db/backups/:name', async (request, reply) => {
+    if (refused(request, reply, control, getConfig())) return reply;
+    if (!find(request.params.name)) return reply.status(404).send(NOT_FOUND);
+    deleteBackup(laymanDbPath(), request.params.name);
+    return { ok: true };
+  });
+}
+
 export function registerDbRecoveryRoutes(
   fastify: FastifyInstance,
   control: RecoveryControl,
@@ -118,10 +192,7 @@ export function registerDbRecoveryRoutes(
   fastify.post<{ Params: { action: string } }>('/api/db/recovery/:action', async (request, reply) => {
     const { action } = request.params;
     if (action !== 'start-empty' && action !== 'undo' && action !== 'retry') return reply.status(404).send({ error: 'Not found' });
-    if (!fromOwnPage(request, getConfig())) {
-      return reply.status(403).send({ error: 'This can only be done from Layman\'s own page. If this is it, open it at localhost or by its IP address, or set publicUrl in layman.json to the address you use.' });
-    }
-    if (control.busy()) return reply.status(409).send({ error: 'The database is already being changed.' });
+    if (refused(request, reply, control, getConfig())) return reply;
     // A database that opens still holds readable history, which starting empty would hide.
     if (action !== 'undo' && control.mode !== 'recovery') return reply.status(409).send({ error: 'The database is open: there is nothing to recover.' });
     if (action === 'undo' && !undoable(laymanDbPath())) return reply.status(409).send({ error: 'There is nothing to undo.' });

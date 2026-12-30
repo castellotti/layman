@@ -54,7 +54,7 @@ const MAX_PASSES = 5;
 const KEEP_BACKUPS = 2;
 /** A failing timer can run every second; its log line need not. */
 const LOG_EVERY_MS = 10 * 60 * 1000;
-const BACKUP_TMP = /^layman-\d{8}T\d{6}Z-(before-repair|records-missing)\.db\.tmp$/;
+export const BACKUP_TMP = /^layman-\d{8}T\d{6}Z-(before-repair|records-missing)\.db\.tmp$/;
 const BACKUP_NAME = /^layman-\d{8}T\d{6}Z-before-repair\.db$/;
 
 /** SQLite says the file itself is wrong (SQLITE_CORRUPT and its extended codes, SQLITE_NOTADB). */
@@ -342,6 +342,18 @@ export function freeBytes(dir: string, stat: (dir: string) => { bavail: number; 
   return fs.bavail * (fs.frsize ?? Math.min(fs.bsize, 4096));
 }
 
+/** Room for a copy of a database of this size, with some to spare. */
+export function requireRoom(dir: string, bytes: number): void {
+  if (freeBytes(dir) < bytes * 1.5) throw new Error('not enough free disk space');
+}
+
+/** Remove from `backups/` the copies that a stop or a crash left behind: each caller only its own, since another may be at work. */
+export function removeLeftovers(dbPath: string, name: RegExp): void {
+  const dir = backupsDirOf(dbPath);
+  if (!existsSync(dir)) return;
+  for (const f of readdirSync(dir)) if (name.test(f)) rmSync(join(dir, f), { force: true });
+}
+
 /**
  * Copy the database into `backups/` beside it, keeping the newest `KEEP_BACKUPS` of the copies made
  * here (never a file of another name, nor evidence of lost records). The byte copy keeps the damage
@@ -355,10 +367,8 @@ export function backupDatabase(dbPath: string, now: number, { keep, evidence }: 
   mkdirSync(dir, { recursive: true, mode: 0o700 });
 
   // Left by a copy that was killed part way.
-  for (const f of readdirSync(dir)) if (BACKUP_TMP.test(f)) rmSync(join(dir, f), { force: true });
-
-  const { size } = statSync(dbPath);
-  if (freeBytes(dir) < size * 1.5) throw new Error('not enough free disk space');
+  removeLeftovers(dbPath, BACKUP_TMP);
+  requireRoom(dir, statSync(dbPath).size);
 
   const stamp = backupStamp(now);
   const dest = join(dir, `layman-${stamp}-${evidence ? 'records-missing' : 'before-repair'}.db`);
