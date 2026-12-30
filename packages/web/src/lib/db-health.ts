@@ -16,10 +16,14 @@ export function dbHealthWords(h: DbHealth): DbHealthWords {
       return { tone: 'ok', title: 'No damage found', text: '' };
     case 'repaired': {
       const n = h.indexes.length;
+      const m = h.missingRows;
+      const lost = m === 0
+        ? 'No records were removed.'
+        : `${m === 1 ? 'One row' : `${m} rows`} listed there ${m === 1 ? 'was' : 'were'} already missing from the data, so some history may be lost.`;
       return {
         tone: 'warn',
         title: 'Layman repaired its database',
-        text: `${n === 1 ? 'An index' : `${n} indexes`} no longer matched the recorded data and ${n === 1 ? 'was' : 'were'} rebuilt from it. No records were removed.`,
+        text: `${n === 1 ? 'An index' : `${n} indexes`} no longer matched the recorded data and ${n === 1 ? 'was' : 'were'} rebuilt from it. ${lost}`,
       };
     }
     case 'damaged':

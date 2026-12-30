@@ -3,7 +3,7 @@ import { dbHealthWords, showDbBanner } from './db-health.js';
 import type { DbHealth } from './ws-protocol.js';
 
 const health = (h: Partial<DbHealth>): DbHealth => ({
-  state: 'ok', checkedAt: 1, problems: [], indexes: [], backup: null, detail: null, dismissed: false, ...h,
+  state: 'ok', checkedAt: 1, problems: [], indexes: [], missingRows: 0, backup: null, detail: null, dismissed: false, ...h,
 });
 
 describe('database health in words', () => {
@@ -19,6 +19,8 @@ describe('database health in words', () => {
   it('says how many indexes were rebuilt, and why damage was left alone', () => {
     expect(dbHealthWords(health({ state: 'repaired', indexes: ['a'] })).text).toMatch(/^An index .* was rebuilt/);
     expect(dbHealthWords(health({ state: 'repaired', indexes: ['a', 'b'] })).text).toMatch(/^2 indexes .* were rebuilt/);
+    expect(dbHealthWords(health({ state: 'repaired', indexes: ['a'] })).text).toContain('No records were removed');
+    expect(dbHealthWords(health({ state: 'repaired', indexes: ['a'], missingRows: 2 })).text).toMatch(/2 rows .* may be lost/);
     expect(dbHealthWords(health({ state: 'damaged', detail: 'Because.' })).text).toMatch(/^Because\. /);
   });
 });

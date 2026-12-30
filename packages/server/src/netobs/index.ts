@@ -79,6 +79,8 @@ export interface NetObsOptions {
   budgetBytes?: number;
   /** Where totals are kept across restarts (`persist.ts`); none in most tests. */
   history?: NetHistory;
+  /** Told when keeping or reading the history fails. */
+  onHistoryError?: (err: unknown) => void;
   /** How often rollups are written (30 s). */
   persistMs?: number;
   /** Most of glove's files one time range reads (`range.ts`). */
@@ -175,6 +177,7 @@ export class NetObs {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private persistTimer: ReturnType<typeof setInterval> | null = null;
   private readonly history: NetHistory | null;
+  private readonly onHistoryError: (err: unknown) => void;
   private readonly persistMs: number;
   private historyLoaded = false;
   private listSig = '';
@@ -204,6 +207,7 @@ export class NetObs {
     this.coalesceMs = opts.coalesceMs ?? COALESCE_MS;
     this.budgetBytes = opts.budgetBytes ?? DEFAULT_BACKFILL_BYTES;
     this.history = opts.history ?? null;
+    this.onHistoryError = opts.onHistoryError ?? (() => {});
     this.persistMs = opts.persistMs ?? PERSIST_MS;
 
     this.store.on('changed', (token: string) => this.onChanged(this.store, token, null));
@@ -266,6 +270,7 @@ export class NetObs {
       try {
         for (const h of this.history?.load() ?? []) this.store.setHistory(h, now);
       } catch (err) {
+        this.onHistoryError(err);
         console.warn(`[netobs] could not read kept network history: ${(err as Error).message}`);
       }
     }
@@ -359,6 +364,7 @@ export class NetObs {
       // Only once they are kept: a failed write sends them again next time.
       for (const r of rows) this.store.hoursSaved(r.token);
     } catch (err) {
+      this.onHistoryError(err);
       console.warn(`[netobs] could not keep network history: ${(err as Error).message}`);
     }
   }

@@ -190,7 +190,8 @@ result is in `~/.local/share/layman/db-health.json`.
 
 - **Only indexes disagree with their tables**: it copies the file to `backups/` beside it, runs
   `REINDEX` on those indexes, checks again, and says so in a banner. The newest two of these copies
-  are kept. They hold everything the database held, so a later **Purge all PII** does not reach them:
+  are kept. If an index listed rows its table no longer has, those records may have been lost before the
+  repair: the banner gives the number, and that copy (`…-records-missing.db`) is never deleted. They hold everything the database held, so a later **Purge all PII** does not reach them:
   delete them by hand if that matters.
 - **Anything else** (a table's pages, duplicates under a unique index, no room for the copy): it
   changes nothing and the banner says the database is damaged. Recover it by hand as below.

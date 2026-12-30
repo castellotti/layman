@@ -146,7 +146,7 @@ export class SyncPusher {
     private db: Database,
     private client: PushClient,
     private getConfig: () => LaymanConfig,
-    private opts: { laymanVersion?: string; getPresence?: () => PresencePayload; onStatus?: () => void } = {},
+    private opts: { laymanVersion?: string; getPresence?: () => PresencePayload; onStatus?: () => void; onError?: (err: unknown) => void } = {},
   ) {
     this.journal = new SyncJournal(db);
     this.state = new SyncState(db);
@@ -375,6 +375,7 @@ export class SyncPusher {
       const intervalMs = Math.max(2, this.getConfig().sync.intervalSeconds) * 1000;
       this.schedule(this.status().backlog > 0 ? 1000 : intervalMs);
     } catch (err) {
+      this.opts.onError?.(err);
       const code = err instanceof PusherError ? err.code : 'network';
       this.lastError = err instanceof Error ? err.message : String(err);
       if (isFatalPause(code)) {

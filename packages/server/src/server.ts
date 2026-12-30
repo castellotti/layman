@@ -25,7 +25,7 @@ import { PII_CATEGORIES, PII_GROUPS } from './pii/categories.js';
 import { scanPii, executePurge } from './pii/purge.js';
 import { updateConfig, saveConfig, resolveHookUrl } from './config/config.js';
 import { openDatabase } from './db/database.js';
-import { DatabaseHealth, type DbHealth } from './db/health.js';
+import { DatabaseHealth, isCorruption, requireCheck, type DbHealth } from './db/health.js';
 import { ensureHostIdentity } from './sync/identity.js';
 import { SyncJournal } from './sync/journal.js';
 import { SyncApplier } from './sync/applier.js';
@@ -105,6 +105,28 @@ export interface LaymanServer {
   start(): Promise<void>;
   stop(): Promise<void>;
   getPort(): number;
+}
+
+/**
+ * Create and start the server. When start-up itself meets a damaged database (the migrations, the
+ * host statistics, a store's constructor), the daily check was not due, so nothing has looked at
+ * it: require one and start again, once. Without this every restart would fail the same way until
+ * the next check is due.
+ */
+export async function startServerRepairing(config: LaymanConfig): Promise<LaymanServer> {
+  for (let retried = false; ; retried = true) {
+    let server: LaymanServer | null = null;
+    try {
+      server = createServer(config);
+      await server.start();
+      return server;
+    } catch (err) {
+      if (retried || !isCorruption(err)) throw err;
+      console.error(`[db] Starting met a damaged database: ${(err as Error).message}. Checking it and starting again.`);
+      await server?.stop().catch(() => {});
+      requireCheck(laymanDbPath());
+    }
+  }
 }
 
 export function createServer(config: LaymanConfig): LaymanServer {
@@ -231,6 +253,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
       load: () => netHistory().load(),
       save: (rows) => netHistory().save(rows),
     },
+    onHistoryError: (err) => dbHealth.report(err, 'Network history'),
   });
   let netHistoryImpl: SqliteNetHistory | null = null;
   const netHistory = () => (netHistoryImpl ??= new SqliteNetHistory(db, () => getConfig().sessionRecording));
@@ -320,6 +343,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     if (wantRemote && !syncPusher) {
       const client = (makeSyncClient ?? (() => createHttpSyncClient(getConfig, SERVER_VERSION)))();
       syncPusher = new SyncPusher(db, client, getConfig, {
+        onError: (err) => dbHealth.report(err, 'Sync push'),
         laymanVersion: SERVER_VERSION,
         getPresence: syncPresence,
         onStatus: () => broadcastSyncStatus(),
@@ -335,6 +359,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     if (wantMirror && !syncPuller) {
       const client = (makeSyncClient ?? (() => createHttpSyncClient(getConfig, SERVER_VERSION)))();
       syncPuller = new SyncPuller(db, client, getConfig, {
+        onError: (err) => dbHealth.report(err, 'Sync pull'),
         laymanVersion: SERVER_VERSION,
         onStatus: () => broadcastSyncStatus(),
         log: (msg) => console.log(`[sync] ${msg}`),
@@ -404,7 +429,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     if (hostStatsTimers.has(hostId)) return;
     hostStatsTimers.set(hostId, setTimeout(() => {
       hostStatsTimers.delete(hostId);
-      try { updateHostStats(db, hostId); } catch { /* non-fatal */ }
+      try { updateHostStats(db, hostId); } catch (err) { dbHealth.report(err, 'Host statistics'); }
       broadcastSyncHosts();
     }, 3000));
   }
@@ -631,12 +656,12 @@ export function createServer(config: LaymanConfig): LaymanServer {
       credentials: true,
     });
 
-    // Compress only big frames: a glove session's net:snapshot is ~1 KB per flow (500 flows
-    // ≈ 520 KB) and repetitive JSON, while the frequent small frames (deltas, events) are not
-    // worth the CPU. Browsers negotiate permessage-deflate on their own.
     // A route that meets damage answers 500 as before, and the database gets checked.
     fastify.addHook('onError', async (_request, _reply, error) => { dbHealth.report(error, 'A request'); });
 
+    // Compress only big frames: a glove session's net:snapshot is ~1 KB per flow (500 flows
+    // ≈ 520 KB) and repetitive JSON, while the frequent small frames (deltas, events) are not
+    // worth the CPU. Browsers negotiate permessage-deflate on their own.
     await fastify.register(websocket, { options: { perMessageDeflate: { threshold: 8 * 1024 } } });
 
     // Multi-host sync routes (gzip request decompression scoped to them).
@@ -818,8 +843,18 @@ export function createServer(config: LaymanConfig): LaymanServer {
 
     // The database's own health: the last check, a check now, and closing its notice (db/health.ts).
     fastify.get('/api/db/health', async () => dbHealthDto(dbHealth.get()));
-    fastify.post('/api/db/check', async () => dbHealthDto(dbHealth.check()));
-    fastify.post('/api/db/health/dismiss', async () => dbHealthDto(dbHealth.dismiss()));
+    fastify.post('/api/db/check', async (_request, reply) => {
+      try {
+        return dbHealthDto(dbHealth.check());
+      } catch (err) {
+        return reply.status(503).send({ error: (err as Error).message });
+      }
+    });
+    fastify.post<{ Body: { checkedAt?: number } | null }>('/api/db/health/dismiss', async (request, reply) => {
+      const checkedAt = request.body?.checkedAt;
+      if (typeof checkedAt !== 'number') return reply.status(400).send({ error: 'checkedAt is required' });
+      return dbHealthDto(dbHealth.dismiss(checkedAt));
+    });
 
     // Health check
     fastify.get('/api/health', async () => ({ status: 'ok', version: SERVER_VERSION }));
@@ -2172,7 +2207,8 @@ export function createServer(config: LaymanConfig): LaymanServer {
   }
 
   // Register hook handler routes
-  registerHookHandler(fastify, pendingManager, eventStore, analysisEngine, getConfig, gate, driftMonitor, liveStreams);
+  registerHookHandler(fastify, pendingManager, eventStore, analysisEngine, getConfig, gate, driftMonitor, liveStreams,
+    (err) => dbHealth.report(err, 'A hook'));
   registerClineHookHandler(fastify, pendingManager, eventStore, analysisEngine, getConfig, gate);
   registerOpenWebUIHookHandler(fastify, eventStore, gate, db);
 

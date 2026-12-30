@@ -9,7 +9,9 @@ import type { Database } from './database.js';
  * SQLite damage comes in two kinds that need opposite handling:
  *
  * - **An index disagrees with its table.** An index holds nothing of its own, so `REINDEX` rebuilds
- *   it from the table and nothing can be lost. Layman does this by itself, after a copy of the file.
+ *   it from the table and removes no record. Layman does this by itself, after a copy of the file.
+ *   Where an index lists rows its table does not have, those records may have been lost *before*
+ *   the repair; the rebuild erases that trace, so it is counted first (`missingRows`) and said.
  * - **Anything else** (a table's own pages, or a unique index whose table holds duplicates). A repair
  *   has to choose what to keep, so Layman changes nothing and tells the user (`damaged`).
  *
@@ -27,6 +29,8 @@ export interface DbHealth {
   problems: string[];
   /** The indexes rebuilt, for `repaired`. */
   indexes: string[];
+  /** Rows the rebuilt indexes listed that their tables did not have: records that may be lost. */
+  missingRows: number;
   /** The copy made before a repair was tried, or null. A host path when sent to a browser. */
   backup: string | null;
   /** Why it was not mended, for `damaged`. */
@@ -36,7 +40,7 @@ export interface DbHealth {
 }
 
 const UNCHECKED: DbHealth = {
-  state: 'unchecked', checkedAt: null, problems: [], indexes: [], backup: null, detail: null, dismissed: false,
+  state: 'unchecked', checkedAt: null, problems: [], indexes: [], missingRows: 0, backup: null, detail: null, dismissed: false,
 };
 
 /** A startup check reads the whole file (about 4 s for 750 MB through a bind mount), so once a day. */
@@ -48,6 +52,9 @@ const MAX_KEPT = 20;
 /** `integrity_check` stops at MAX_FINDINGS, so a later index can hide behind an earlier one. */
 const MAX_PASSES = 5;
 const KEEP_BACKUPS = 2;
+/** A failing timer can run every second; its log line need not. */
+const LOG_EVERY_MS = 10 * 60 * 1000;
+const BACKUP_TMP = /^layman-\d{8}T\d{6}Z-(before-repair|records-missing)\.db\.tmp$/;
 const BACKUP_NAME = /^layman-\d{8}T\d{6}Z-before-repair\.db$/;
 
 /** SQLite says the file itself is wrong (SQLITE_CORRUPT and its extended codes, SQLITE_NOTADB). */
@@ -82,11 +89,53 @@ export function findProblems(db: Database): string[] {
   }
 }
 
+/**
+ * How many rows the indexes list that their tables do not have. Several indexes of one table miss
+ * the same rows, so each table counts its worst. Reads every index and table once.
+ */
+export function countMissingRows(db: Database): number {
+  const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
+  const indexes = db.prepare("SELECT name, tbl_name AS tbl FROM sqlite_master WHERE type = 'index'")
+    .all() as Array<{ name: string; tbl: string }>;
+  const perTable = new Map<string, number>();
+  for (const { name, tbl } of indexes) {
+    const { n } = db.prepare(
+      `SELECT COUNT(*) AS n FROM (SELECT rowid FROM ${quote(tbl)} INDEXED BY ${quote(name)}
+         EXCEPT SELECT rowid FROM ${quote(tbl)} NOT INDEXED)`,
+    ).get() as { n: number };
+    perTable.set(tbl, Math.max(perTable.get(tbl) ?? 0, n));
+  }
+  return [...perTable.values()].reduce((a, b) => a + b, 0);
+}
+
+export interface BackupOptions {
+  /** A copy that must not be pruned: the one the last result names. */
+  keep: string | null;
+  /** The copy is evidence of lost records: named apart, and never pruned. */
+  evidence: boolean;
+}
+
 export interface DatabaseHealthOptions {
   dbPath: string;
   now?: () => number;
   /** Replaced in tests. */
-  backup?: (dbPath: string, now: number) => string;
+  backup?: (dbPath: string, now: number, opts: BackupOptions) => string;
+}
+
+// A file of its own: the database is the one place this must not depend on.
+const statePathOf = (dbPath: string) => join(dirname(dbPath), 'db-health.json');
+
+function writeState(path: string, health: DbHealth): void {
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, JSON.stringify(health, null, 2));
+  renameSync(tmp, path);
+}
+
+/** Make the next `attach` check whatever the last check's age: start-up itself met damage. */
+export function requireCheck(dbPath: string): void {
+  const path = statePathOf(dbPath);
+  const kept = loadState(path);
+  if (kept.state !== 'unchecked') writeState(path, { ...kept, checkedAt: 0 });
 }
 
 /** Emits `changed` with the new `DbHealth`. */
@@ -96,15 +145,15 @@ export class DatabaseHealth extends EventEmitter {
   private lastReportAt = -Infinity;
   private readonly statePath: string;
   private readonly now: () => number;
-  private readonly backup: (dbPath: string, now: number) => string;
+  private readonly backup: NonNullable<DatabaseHealthOptions['backup']>;
+  private readonly loggedAt = new Map<string, number>();
 
   constructor(private readonly opts: DatabaseHealthOptions) {
     super();
-    // A file of its own: the database is the one place this must not depend on.
-    this.statePath = join(dirname(opts.dbPath), 'db-health.json');
+    this.statePath = statePathOf(opts.dbPath);
     this.now = opts.now ?? Date.now;
     this.backup = opts.backup ?? backupDatabase;
-    this.health = this.load();
+    this.health = loadState(this.statePath);
   }
 
   get(): DbHealth {
@@ -119,24 +168,29 @@ export class DatabaseHealth extends EventEmitter {
     this.db = db;
     const { state, checkedAt } = this.health;
     const age = checkedAt === null ? Infinity : this.now() - checkedAt;
-    if (state === 'damaged' || age < 0 || age >= CHECK_INTERVAL_MS) this.check();
+    if (state === 'damaged' || age < 0 || age >= CHECK_INTERVAL_MS) this.checkQuietly();
   }
 
   /**
    * Check now, and rebuild any index that disagrees with its table. Synchronous on purpose: on a
    * connection of its own the check would hold a read lock for seconds, and a write that waited too
-   * long for it would be dropped.
+   * long for it would be dropped. Throws when the check could not run (busy, I/O), which is no
+   * answer about the file: the last result stands.
    */
   check(): DbHealth {
     const db = this.db;
-    if (!db || db.inTransaction) return this.health;
+    if (!db) throw new Error('the database is not open');
+    if (db.inTransaction) throw new Error('the database is in use');
+    this.set(this.examine(db));
+    return this.health;
+  }
+
+  private checkQuietly(): void {
     try {
-      this.set(this.examine(db));
+      this.check();
     } catch (err) {
-      // Not an answer about the file (busy, I/O): keep the last one.
       console.warn(`[db] Could not check the database: ${(err as Error).message}`);
     }
-    return this.health;
   }
 
   /**
@@ -146,10 +200,13 @@ export class DatabaseHealth extends EventEmitter {
   report(err: unknown, where: string): boolean {
     if (!isCorruption(err)) return false;
     const now = this.now();
+    if (now - (this.loggedAt.get(where) ?? -Infinity) >= LOG_EVERY_MS) {
+      this.loggedAt.set(where, now);
+      console.error(`[db] ${where}: ${(err as Error).message} (${(err as { code: string }).code})`);
+    }
     if (this.health.state === 'damaged' || now - this.lastReportAt < REPORT_COOLDOWN_MS) return true;
-    console.error(`[db] ${where}: ${(err as Error).message} (${(err as { code: string }).code}). Checking the database.`);
     this.lastReportAt = now;
-    setImmediate(() => this.check());
+    setImmediate(() => this.checkQuietly());
     return true;
   }
 
@@ -162,8 +219,9 @@ export class DatabaseHealth extends EventEmitter {
     }
   }
 
-  dismiss(): DbHealth {
-    if (!this.health.dismissed) this.set({ ...this.health, dismissed: true });
+  /** @param checkedAt the result the user closed: a newer one they have not seen stays on show. */
+  dismiss(checkedAt: number): DbHealth {
+    if (this.health.checkedAt === checkedAt && !this.health.dismissed) this.set({ ...this.health, dismissed: true });
     return this.health;
   }
 
@@ -178,11 +236,12 @@ export class DatabaseHealth extends EventEmitter {
 
     const found = problems.slice(0, MAX_KEPT);
     const rebuilt = new Set<string>();
+    const same = this.health.state === 'damaged' && this.health.problems.join('\n') === found.join('\n');
+    let missingRows = 0;
     const damaged = (detail: string, backup: string | null): DbHealth => {
-      const same = this.health.state === 'damaged' && this.health.problems.join('\n') === found.join('\n');
       console.error(`[db] The database is damaged and was not repaired: ${detail} First finding: ${found[0]}`);
       return {
-        state: 'damaged', checkedAt, problems: found, indexes: [...rebuilt],
+        state: 'damaged', checkedAt, problems: found, indexes: [...rebuilt], missingRows,
         backup: backup ?? (same ? this.health.backup : null), detail, dismissed: same && this.health.dismissed,
       };
     };
@@ -191,9 +250,19 @@ export class DatabaseHealth extends EventEmitter {
       return damaged('The damage is not limited to indexes, so a repair has to choose what to keep.', null);
     }
 
+    try {
+      missingRows = countMissingRows(db);
+    } catch (err) {
+      return damaged(`Its indexes could not be compared with their tables: ${(err as Error).message}.`, null);
+    }
+
     let backup: string;
     try {
-      backup = this.backup(this.opts.dbPath, checkedAt);
+      // A repair that failed is tried again at every start: the copy from the first try still stands.
+      const kept = this.health.backup;
+      backup = same && kept !== null && existsSync(kept)
+        ? kept
+        : this.backup(this.opts.dbPath, checkedAt, { keep: kept, evidence: missingRows > 0 });
     } catch (err) {
       return damaged(`Its indexes can be rebuilt, but the copy made first failed: ${(err as Error).message}.`, null);
     }
@@ -215,59 +284,71 @@ export class DatabaseHealth extends EventEmitter {
     }
 
     const indexes = [...rebuilt];
-    console.log(`[db] Repaired the database: rebuilt ${indexes.join(', ')}. Copy from before: ${backup}`);
-    return { state: 'repaired', checkedAt, problems: found, indexes, backup, detail: null, dismissed: false };
+    const lost = missingRows > 0 ? ` ${missingRows} row(s) they listed were already missing from their tables.` : '';
+    console.log(`[db] Repaired the database: rebuilt ${indexes.join(', ')}.${lost} Copy from before: ${backup}`);
+    return { state: 'repaired', checkedAt, problems: found, indexes, missingRows, backup, detail: null, dismissed: false };
   }
 
   private set(health: DbHealth): void {
     this.health = health;
     try {
-      const tmp = `${this.statePath}.tmp`;
-      writeFileSync(tmp, JSON.stringify(health, null, 2));
-      renameSync(tmp, this.statePath);
+      writeState(this.statePath, health);
     } catch (err) {
       console.warn(`[db] Could not save the database check: ${(err as Error).message}`);
     }
     this.emit('changed', health);
   }
+}
 
-  private load(): DbHealth {
-    try {
-      const kept = JSON.parse(readFileSync(this.statePath, 'utf-8')) as Partial<DbHealth>;
-      if (!['ok', 'repaired', 'damaged'].includes(kept.state as string) || typeof kept.checkedAt !== 'number') return UNCHECKED;
-      const strings = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : []);
-      return {
-        state: kept.state as DbHealth['state'],
-        checkedAt: kept.checkedAt,
-        problems: strings(kept.problems),
-        indexes: strings(kept.indexes),
-        backup: typeof kept.backup === 'string' ? kept.backup : null,
-        detail: typeof kept.detail === 'string' ? kept.detail : null,
-        dismissed: kept.dismissed === true,
-      };
-    } catch {
-      return UNCHECKED;
-    }
+function loadState(path: string): DbHealth {
+  try {
+    const kept = JSON.parse(readFileSync(path, 'utf-8')) as Partial<DbHealth>;
+    if (!['ok', 'repaired', 'damaged'].includes(kept.state as string) || typeof kept.checkedAt !== 'number') return UNCHECKED;
+    const strings = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : []);
+    return {
+      state: kept.state as DbHealth['state'],
+      checkedAt: kept.checkedAt,
+      problems: strings(kept.problems),
+      indexes: strings(kept.indexes),
+      missingRows: typeof kept.missingRows === 'number' ? kept.missingRows : 0,
+      backup: typeof kept.backup === 'string' ? kept.backup : null,
+      detail: typeof kept.detail === 'string' ? kept.detail : null,
+      dismissed: kept.dismissed === true,
+    };
+  } catch {
+    return UNCHECKED;
   }
 }
 
 /**
+ * Free space, never overstated. `bavail` counts fragments, whose size Node 22 does not report: on
+ * Docker Desktop's mounts `bsize` is 1 MiB and a fragment 4 KiB, so `bavail * bsize` is 256 times
+ * too much.
+ */
+export function freeBytes(dir: string, stat: (dir: string) => { bavail: number; bsize: number; frsize?: number } = statfsSync): number {
+  const fs = stat(dir);
+  return fs.bavail * (fs.frsize ?? Math.min(fs.bsize, 4096));
+}
+
+/**
  * Copy the database into `backups/` beside it, keeping the newest `KEEP_BACKUPS` of the copies made
- * here (never a file of another name). The byte copy keeps the damage as evidence, which `VACUUM
+ * here (never a file of another name, nor evidence of lost records). The byte copy keeps the damage as evidence, which `VACUUM
  * INTO` would not. It is consistent because the caller holds the only connection that writes and is
  * outside a transaction. That is also why it is safe at all: closing any handle on the file drops
  * this process's POSIX locks on it, so this must never run inside a transaction.
  */
-export function backupDatabase(dbPath: string, now: number): string {
+export function backupDatabase(dbPath: string, now: number, { keep, evidence }: BackupOptions): string {
   const dir = join(dirname(dbPath), 'backups');
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
 
+  // Left by a copy that was killed part way.
+  for (const f of readdirSync(dir)) if (BACKUP_TMP.test(f)) rmSync(join(dir, f), { force: true });
+
   const { size } = statSync(dbPath);
-  const fs = statfsSync(dir);
-  if (fs.bavail * fs.bsize < size * 1.5) throw new Error('not enough free disk space');
+  if (freeBytes(dir) < size * 1.5) throw new Error('not enough free disk space');
 
   const stamp = new Date(now).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
-  const dest = join(dir, `layman-${stamp}-before-repair.db`);
+  const dest = join(dir, `layman-${stamp}-${evidence ? 'records-missing' : 'before-repair'}.db`);
   const tmp = `${dest}.tmp`;
   try {
     copyFileSync(dbPath, tmp);
@@ -279,6 +360,6 @@ export function backupDatabase(dbPath: string, now: number): string {
   }
 
   const old = readdirSync(dir).filter((f) => BACKUP_NAME.test(f)).sort().slice(0, -KEEP_BACKUPS);
-  for (const f of old) rmSync(join(dir, f), { force: true });
+  for (const f of old) if (join(dir, f) !== keep) rmSync(join(dir, f), { force: true });
   return dest;
 }

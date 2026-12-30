@@ -274,8 +274,9 @@ export class SessionRecorder {
         qa.latencyMs,
         Date.now(),
       );
-    } catch {
+    } catch (err) {
       // Non-fatal
+      this.onError(err);
     }
   }
 

@@ -96,7 +96,9 @@ export function registerHookHandler(
   getConfig: () => LaymanConfig,
   gate: SessionGate,
   driftMonitor?: DriftMonitor,
-  liveStreams?: LiveStreamStore
+  liveStreams?: LiveStreamStore,
+  /** Told of a hook that failed: the reply hides it from Fastify's own error hook. */
+  onError?: (err: unknown) => void,
 ): void {
   fastify.post<{ Params: { eventName: string }; Body: Record<string, unknown> }>(
     '/hooks/:eventName',
@@ -364,6 +366,7 @@ export function registerHookHandler(
         }
       } catch (err) {
         request.log.error(err, `Error handling hook ${eventName}`);
+        onError?.(err);
         // Return allow to prevent Claude Code from being blocked on errors
         if (eventName === 'PreToolUse') {
           const response: PreToolUseResponse = {

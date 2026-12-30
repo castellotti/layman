@@ -47,6 +47,7 @@ export interface DbHealth {
   checkedAt: number | null;
   problems: string[];
   indexes: string[];
+  missingRows: number;
   backup: string | null;
   detail: string | null;
   dismissed: boolean;

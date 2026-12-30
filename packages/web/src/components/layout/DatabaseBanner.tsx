@@ -27,7 +27,7 @@ export function DatabaseBanner() {
         {health.backup && <> A copy from before is at <code style={{ overflowWrap: 'anywhere' }}>{health.backup}</code>.</>}
       </div>
       <button
-        onClick={() => void dismissDbHealth().catch(() => {})}
+        onClick={() => void dismissDbHealth(health).catch(() => {})}
         style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: sp(4), fontSize: 14, lineHeight: 1 }}
         title="Dismiss"
         aria-label="Dismiss"
