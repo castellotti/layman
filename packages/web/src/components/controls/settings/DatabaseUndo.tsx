@@ -2,9 +2,7 @@ import { useState } from 'react';
 import { useDbRecovery } from '../../../hooks/useDbRecovery.js';
 import { TWICE, keptWords, sizeNote } from '../../../lib/db-recovery.js';
 import { sp } from '../../../lib/density.js';
-import { CustomRow, ROW_BUTTON } from './primitives.js';
-
-const FAINT = { fontSize: 10.5, color: 'var(--text-faint)', lineHeight: 1.5, overflowWrap: 'anywhere' } as const;
+import { CONFIRM_ROW, CustomRow, FINE_PRINT, ROW_BUTTON } from './primitives.js';
 
 /** After Start empty or a restore: the database set aside, with Undo. After an Undo: where the other one is. Else nothing. */
 export function DatabaseUndo() {
@@ -21,7 +19,7 @@ export function DatabaseUndo() {
           <button disabled={running !== null} onClick={() => setConfirming(true)} style={ROW_BUTTON}>{running ? 'Restarting…' : 'Undo…'}</button>
         )}
       </div>
-      <span style={FAINT}>
+      <span style={FINE_PRINT}>
         {last.op === 'undo'
           ? <>On {new Date(last.at).toLocaleString()} your earlier database was put back. The one used in between, with {keptWords(last)}, is kept at <code>{last.file}</code>.</>
           : <>
@@ -32,8 +30,8 @@ export function DatabaseUndo() {
           </>}
       </span>
       {confirming && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: sp(8) }}>
-          <span style={{ ...FAINT, color: 'var(--text)' }}>
+        <div style={CONFIRM_ROW}>
+          <span style={{ ...FINE_PRINT, color: 'var(--text)' }}>
             Put the earlier database back? What was recorded since is kept in a file of its own, not merged.
             {last.op === 'start-empty' && ' Layman will probably show the recovery screen again.'}
             {status.syncRole === 'remote' && <span style={{ color: 'var(--warn)' }}> {TWICE}</span>}
@@ -42,7 +40,7 @@ export function DatabaseUndo() {
           <button onClick={() => setConfirming(false)} style={ROW_BUTTON}>Cancel</button>
         </div>
       )}
-      {problem && <span role="alert" style={{ ...FAINT, color: 'var(--error)' }}>{problem}</span>}
+      {problem && <span role="alert" style={{ ...FINE_PRINT, color: 'var(--error)' }}>{problem}</span>}
     </CustomRow>
   );
 }

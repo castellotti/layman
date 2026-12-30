@@ -1,6 +1,6 @@
 /** The databases kept in `backups/`: the calls, and what each one is, in words. */
 import { formatBytes } from './net-format.js';
-import { TWICE, plural } from './db-recovery.js';
+import { TWICE, dbCall, plural } from './db-recovery.js';
 
 /** Mirrors `BackupKind` and `DatabaseFile` in packages/server/src/db/backups.ts. */
 export type BackupKind =
@@ -44,6 +44,9 @@ export function fileWords(f: DatabaseFile): string {
   return `${new Date(f.at).toLocaleString()} · ${formatBytes(f.bytes)}${counts}`;
 }
 
+/** Names one kept database in a button's label, where a list has several. */
+export const fileLabel = (f: DatabaseFile): string => `the ${KIND_WORDS[f.kind]} of ${fileWords(f)}`;
+
 /** What deleting a kept database gives up, beyond the file. */
 export function deleteWords(f: DatabaseFile, files: DatabaseFile[]): string {
   if (f.undo) return 'Undo puts this one back, so it will no longer be possible. This cannot be reversed.';
@@ -77,13 +80,7 @@ export function restoreSyncWarning(role: 'standalone' | 'central' | 'remote', un
 
 export const totalBytes = (files: DatabaseFile[]): number => files.reduce((sum, f) => sum + f.bytes, 0);
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api/db/backups${path}`, init);
-  const body = await res.json().catch(() => ({})) as T & { error?: string };
-  if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
-  return body;
-}
-
+const call = <T>(path: string, init?: RequestInit) => dbCall<T>(`/backups${path}`, init);
 const named = (name: string) => `/${encodeURIComponent(name)}`;
 
 export const fetchBackups = (signal?: AbortSignal) => call<BackupsStatus>('', { signal });

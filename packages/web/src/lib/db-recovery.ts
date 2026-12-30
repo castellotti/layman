@@ -54,6 +54,15 @@ export function syncWarning(role: DbRecoveryStatus['syncRole']): string | null {
     + 'give each a new token in Settings → Sync, then use “Re-send everything” on it (and “Re-download mirror”, if it mirrors), or central stays empty.';
 }
 
+/** A call under `/api/db`. Throws the server's reason when it refuses. */
+export async function dbCall<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`/api/db${path}`, init);
+  const body = await res.json().catch(() => ({})) as T & { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+  return body;
+}
+
+/** Not `dbCall`: an answer that is no status (a proxy's page while Layman restarts) must be an error. */
 export async function fetchRecovery(signal?: AbortSignal): Promise<DbRecoveryStatus> {
   const res = await fetch('/api/db/recovery', { signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -68,15 +77,13 @@ const POLL_MS = 500;
  * @param backup the name of the one to restore.
  */
 export async function runRecovery(action: RecoveryAction, backup = ''): Promise<DbRecoveryStatus> {
-  const res = await fetch(
-    action === 'restore' ? `/api/db/backups/${encodeURIComponent(backup)}/restore` : `/api/db/recovery/${action}`, { method: 'POST' });
-  const body = await res.json().catch(() => ({})) as { error?: string; instance?: number };
-  if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+  const { instance } = await dbCall<{ instance?: number }>(
+    action === 'restore' ? `/backups/${encodeURIComponent(backup)}/restore` : `/recovery/${action}`, { method: 'POST' });
   for (let until = Date.now() + WAIT_MS; Date.now() < until;) {
     await new Promise((r) => setTimeout(r, POLL_MS));
     // No answer while the server is down in between.
     const status = await fetchRecovery().catch(() => null);
-    if (status && status.instance !== body.instance && !status.busy) return status;
+    if (status && status.instance !== instance && !status.busy) return status;
     // At work: checking a large backup may take longer than a server that is gone deserves.
     if (status?.busy) until = Date.now() + WAIT_MS;
   }

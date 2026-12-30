@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useDbRecovery } from '../../hooks/useDbRecovery.js';
 import { fetchRecovery, TWICE, missedWords, sizeNote, syncWarning, type DbRecoveryStatus } from '../../lib/db-recovery.js';
 import { useDbBackups } from '../../hooks/useDbBackups.js';
-import { KIND_WORDS, fileWords, restoreSyncWarning } from '../../lib/db-backups.js';
+import { KIND_WORDS, fileLabel, fileWords, restoreSyncWarning } from '../../lib/db-backups.js';
 import { sp, rad } from '../../lib/density.js';
 
 const POLL_MS = 3000;
@@ -109,7 +109,7 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
               {restorable.map((f) => (
                 <li key={f.name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: sp(12) }}>
                   <span title={f.name} style={P}>{KIND_WORDS[f.kind]}<br /><span style={{ color: 'var(--text-muted)' }}>{fileWords(f)}</span></span>
-                  <button disabled={busy} aria-label={`Restore the ${KIND_WORDS[f.kind]} of ${fileWords(f)}`} onClick={() => void run('restore', f.name)} style={{ ...BUTTON, flexShrink: 0 }}>Restore</button>
+                  <button disabled={busy} aria-label={`Restore ${fileLabel(f)}`} onClick={() => void run('restore', f.name)} style={{ ...BUTTON, flexShrink: 0 }}>Restore</button>
                 </li>
               ))}
             </ul>

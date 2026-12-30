@@ -1,6 +1,6 @@
 import { statSync } from 'fs';
 import { join } from 'path';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { laymanDbPath } from '../config/paths.js';
 import type { LaymanConfig } from '../config/schema.js';
 import { tildeHostPath } from '../netobs/discovery.js';
@@ -110,7 +110,14 @@ export function fromOwnPage(
 }
 
 const NOT_OWN_PAGE = 'This can only be done from Layman\'s own page. If this is it, open it at localhost or by its IP address, or set publicUrl in layman.json to the address you use.';
-const BUSY = 'The database is already being changed.';
+
+/** Answers a request to change the database that may not be made, or not now. True when it did. */
+function refused(request: FastifyRequest, reply: FastifyReply, control: RecoveryControl, config: LaymanConfig): boolean {
+  if (!fromOwnPage(request, config)) void reply.status(403).send({ error: NOT_OWN_PAGE });
+  else if (control.busy()) void reply.status(409).send({ error: 'The database is already being changed.' });
+  else return false;
+  return true;
+}
 
 /** Mirrored in packages/web/src/lib/db-backups.ts. */
 export interface BackupsStatus extends BackupsState {
@@ -131,10 +138,6 @@ export function registerDbBackupRoutes(
     live?: { backups: DatabaseBackups; eventsSince: (file: DatabaseFile) => number | null };
   },
 ): void {
-  const refusal = (request: FastifyRequest): { code: number; error: string } | null => {
-    if (!fromOwnPage(request, getConfig())) return { code: 403, error: NOT_OWN_PAGE };
-    return control.busy() ? { code: 409, error: BUSY } : null;
-  };
   const find = (name: string) => listBackups(laymanDbPath()).find((f) => f.name === name);
   const NOT_FOUND = { error: 'There is no such backup.' };
 
@@ -145,8 +148,7 @@ export function registerDbBackupRoutes(
   }));
 
   fastify.post<{ Params: { name: string } }>('/api/db/backups/:name/restore', async (request, reply) => {
-    const no = refusal(request);
-    if (no) return reply.status(no.code).send({ error: no.error });
+    if (refused(request, reply, control, getConfig())) return reply;
     if (!find(request.params.name)?.restorable) return reply.status(404).send(NOT_FOUND);
     // Another program may be writing to a file that is only locked.
     if (control.mode === 'recovery' && !control.damaged) return reply.status(409).send({ error: 'The database file is not damaged, so it stays in place.' });
@@ -163,8 +165,7 @@ export function registerDbBackupRoutes(
 
   /** Answers at once; `running` and `error` in the list say how it went. */
   fastify.post('/api/db/backups', async (request, reply) => {
-    const no = refusal(request);
-    if (no) return reply.status(no.code).send({ error: no.error });
+    if (refused(request, reply, control, getConfig())) return reply;
     try {
       live.backups.make('manual').catch(() => {});
     } catch (err) {
@@ -174,8 +175,7 @@ export function registerDbBackupRoutes(
   });
 
   fastify.delete<{ Params: { name: string } }>('/api/db/backups/:name', async (request, reply) => {
-    const no = refusal(request);
-    if (no) return reply.status(no.code).send({ error: no.error });
+    if (refused(request, reply, control, getConfig())) return reply;
     if (!find(request.params.name)) return reply.status(404).send(NOT_FOUND);
     deleteBackup(laymanDbPath(), request.params.name);
     return { ok: true };
@@ -192,10 +192,7 @@ export function registerDbRecoveryRoutes(
   fastify.post<{ Params: { action: string } }>('/api/db/recovery/:action', async (request, reply) => {
     const { action } = request.params;
     if (action !== 'start-empty' && action !== 'undo' && action !== 'retry') return reply.status(404).send({ error: 'Not found' });
-    if (!fromOwnPage(request, getConfig())) {
-      return reply.status(403).send({ error: NOT_OWN_PAGE });
-    }
-    if (control.busy()) return reply.status(409).send({ error: BUSY });
+    if (refused(request, reply, control, getConfig())) return reply;
     // A database that opens still holds readable history, which starting empty would hide.
     if (action !== 'undo' && control.mode !== 'recovery') return reply.status(409).send({ error: 'The database is open: there is nothing to recover.' });
     if (action === 'undo' && !undoable(laymanDbPath())) return reply.status(409).send({ error: 'There is nothing to undo.' });

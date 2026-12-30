@@ -15,7 +15,7 @@ import { backupsDirOf, backupStamp, resetHealth } from './health.js';
  */
 
 /** The main file first; the others exist only after a crash (or from a time when WAL was in use). */
-const PARTS = ['', '-journal', '-wal', '-shm'] as const;
+export const PARTS = ['', '-journal', '-wal', '-shm'] as const;
 
 export type SwapOp = 'start-empty' | 'restore' | 'undo';
 
@@ -47,6 +47,10 @@ interface PendingSwap {
 
 export interface RecordedCounts { sessions: number; events: number }
 
+/** Counts read from a file that may have been edited: null unless they are both there. */
+export const validCounts = (c: RecordedCounts | null | undefined): RecordedCounts | null =>
+  (typeof c?.sessions === 'number' && typeof c.events === 'number' ? c : null);
+
 export interface LastSwap {
   op: SwapOp;
   at: number;
@@ -76,8 +80,6 @@ function loadState(dbPath: string): SwapState {
   }
   // Names, never paths: a file that was edited must not make a swap move something elsewhere.
   const named = (name: unknown): name is string => typeof name === 'string' && FILE_NAME.test(name);
-  const counted = (c: RecordedCounts | null | undefined): RecordedCounts | null =>
-    (typeof c?.sessions === 'number' && typeof c.events === 'number' ? c : null);
   const isOp = (op: unknown) => typeof op === 'string' && Object.hasOwn(ASIDE, op);
   const p = kept?.pending;
   const l = kept?.last;
@@ -86,8 +88,8 @@ function loadState(dbPath: string): SwapState {
     pending: p && isOp(p.op) && (p.phase === 'aside' || p.phase === 'incoming') && named(p.aside)
       && (p.incoming === null || named(p.incoming))
       // The time only dates the swap: without it the files must still be put in place.
-      ? { ...p, at: typeof p.at === 'number' ? p.at : Date.now(), counts: counted(p.counts) } : null,
-    last: l && isOp(l.op) && named(l.file) && typeof l.at === 'number' ? { ...l, counts: counted(l.counts) } : null,
+      ? { ...p, at: typeof p.at === 'number' ? p.at : Date.now(), counts: validCounts(p.counts) } : null,
+    last: l && isOp(l.op) && named(l.file) && typeof l.at === 'number' ? { ...l, counts: validCounts(l.counts) } : null,
   };
 }
 

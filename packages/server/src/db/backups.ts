@@ -3,8 +3,8 @@ import { closeSync, constants, existsSync, fsyncSync, mkdirSync, openSync, promi
 import { createRequire } from 'module';
 import { dirname, join } from 'path';
 import type { Database } from './database.js';
-import { BACKUP_TMP, backupsDirOf, backupStamp, freeBytes, type DatabaseHealth } from './health.js';
-import { lastSwap, undoable, type RecordedCounts } from './swap.js';
+import { BACKUP_TMP, backupsDirOf, backupStamp, removeLeftovers, requireRoom, type DatabaseHealth } from './health.js';
+import { PARTS, lastSwap, undoable, validCounts, type RecordedCounts } from './swap.js';
 
 /**
  * Backups worth restoring: made while the database is sound, and checked before they count.
@@ -43,7 +43,6 @@ const FIRST_LOOK_MS = 5 * 60 * 1000;
 const LOOK_EVERY_MS = 60 * 60 * 1000;
 /** After a failure: each try writes the whole database. */
 const RETRY_MS = 6 * 60 * 60 * 1000;
-const PARTS = ['', '-journal', '-wal', '-shm'] as const;
 
 const NAME = /^layman-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z-(scheduled|manual|before-repair|records-missing|damaged|before-undo|before-restore)(?:-\d+)?\.db$/;
 const OTHER_NAME = /^layman-[\w-]+\.db$/;
@@ -65,8 +64,7 @@ function loadNotes(dbPath: string): Notes {
   try {
     const kept = JSON.parse(readFileSync(notesPathOf(dbPath), 'utf-8')) as Partial<Notes> | null;
     return {
-      counts: Object.fromEntries(Object.entries(kept?.counts ?? {})
-        .filter(([, c]) => typeof c?.sessions === 'number' && typeof c.events === 'number')),
+      counts: Object.fromEntries(Object.entries(kept?.counts ?? {}).filter(([, c]) => validCounts(c))),
       missingAt: typeof kept?.missingAt === 'number' ? kept.missingAt : null,
     };
   } catch {
@@ -78,6 +76,14 @@ function saveNotes(dbPath: string, notes: Notes): void {
   const path = notesPathOf(dbPath);
   writeFileSync(`${path}.tmp`, JSON.stringify(notes, null, 2));
   renameSync(`${path}.tmp`, path);
+}
+
+/** What a database in `backups/` is, by its name. */
+export const kindOf = (name: string) => (NAME.exec(name)?.[7] ?? 'other') as BackupKind;
+
+/** Remove a database file, with its journal. */
+function removeDatabase(path: string): void {
+  for (const part of PARTS) rmSync(path + part, { force: true });
 }
 
 /** Every database kept in `backups/`, newest first. */
@@ -95,7 +101,7 @@ export function listBackups(dbPath: string): DatabaseFile[] {
       const stat = statSync(join(dir, name));
       if (!stat.isFile()) continue;
       const m = NAME.exec(name);
-      const kind = (m?.[7] ?? 'other') as BackupKind;
+      const kind = kindOf(name);
       const parts = PARTS.filter((part) => names.has(name + part));
       files.push({
         name, kind,
@@ -121,14 +127,7 @@ export function deleteBackup(dbPath: string, name: string): void {
     const notes = loadNotes(dbPath);
     saveNotes(dbPath, { ...notes, missingAt: Math.max(file.at, notes.missingAt ?? file.at) });
   }
-  for (const part of PARTS) rmSync(join(backupsDirOf(dbPath), name + part), { force: true });
-}
-
-/** Copies that a stop or a crash left behind: each side only its own, since the other may be at work. */
-function removeLeftovers(dbPath: string, name: RegExp): void {
-  const dir = backupsDirOf(dbPath);
-  if (!existsSync(dir)) return;
-  for (const f of readdirSync(dir)) if (name.test(f)) rmSync(join(dir, f), { force: true });
+  removeDatabase(join(backupsDirOf(dbPath), name));
 }
 
 /** Remove the copy of a restore that did not happen: it holds a whole database, and no list shows it. Never throws. */
@@ -175,10 +174,6 @@ export function checkFile(file: string, signal?: AbortSignal): Promise<Checked> 
       }
     });
   });
-}
-
-function requireRoom(dir: string, bytes: number): void {
-  if (freeBytes(dir) < bytes * 1.5) throw new Error('not enough free disk space');
 }
 
 /**
@@ -345,7 +340,7 @@ export class DatabaseBackups {
       renameSync(tmp, join(dir, name));
       if (counts) this.saveCounts(name, counts);
     } catch (err) {
-      for (const part of PARTS) rmSync(tmp + part, { force: true });
+      removeDatabase(tmp);
       throw err;
     }
     if (kind === 'scheduled') this.prune();

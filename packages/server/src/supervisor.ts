@@ -2,7 +2,7 @@ import { existsSync } from 'fs';
 import { join } from 'path';
 import { getConfig } from './config/config.js';
 import { laymanDbPath } from './config/paths.js';
-import { discardRestoreCopy, prepareRestore } from './db/backups.js';
+import { discardRestoreCopy, kindOf, prepareRestore } from './db/backups.js';
 import { backupsDirOf, isCorruption } from './db/health.js';
 import type { RecoveryAction, RecoveryControl } from './db/recovery-routes.js';
 import { lastSwap, restoreBackup, startEmpty, swapUnfinished, undoSwap, undoable } from './db/swap.js';
@@ -115,7 +115,7 @@ export async function startSupervised({ version, onFatal }: {
       } else if (action === 'undo') {
         const back = undoable(dbPath);
         // Not into one that was set aside as damaged: nothing may write to it.
-        if (peers && back?.op === 'restore' && !back.file.includes('-damaged')) carryPeers(join(backupsDirOf(dbPath), back.file), peers, true);
+        if (peers && back?.op === 'restore' && kindOf(back.file) !== 'damaged') carryPeers(join(backupsDirOf(dbPath), back.file), peers, true);
         undoSwap(dbPath, { counts, damaged });
       }
     } catch (err) {
