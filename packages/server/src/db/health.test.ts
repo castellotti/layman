@@ -49,7 +49,7 @@ function loseIndexEntries(index: string, write: string): void {
   db.close();
   db = open();
 }
-const damageJournalIndex = () => loseIndexEntries('idx_sync_log_entity', 
+const damageJournalIndex = () => loseIndexEntries('idx_sync_log_entity',
   // Two entries for one entity: compaction deletes the older, which the index does not hold.
   `INSERT INTO sync_log(kind, entity_id, origin_host_id, op, created_at)
    VALUES ('event', 'lost', 'h', 'upsert', 1), ('event', 'lost', 'h', 'upsert', 1)`);

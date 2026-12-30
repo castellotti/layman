@@ -78,6 +78,9 @@ export function repairableIndex(finding: string): string | null {
   return null;
 }
 
+/** An index or table name as an SQL identifier. */
+const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
+
 /** What `integrity_check` found; empty when sound. A check that itself fails on damage is a finding. */
 export function findProblems(db: Database): string[] {
   try {
@@ -94,7 +97,6 @@ export function findProblems(db: Database): string[] {
  * the same rows, so each table counts its worst. Reads every index and table once.
  */
 export function countMissingRows(db: Database): number {
-  const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
   const indexes = db.prepare("SELECT name, tbl_name AS tbl FROM sqlite_master WHERE type = 'index'")
     .all() as Array<{ name: string; tbl: string }>;
   const perTable = new Map<string, number>();
@@ -238,7 +240,7 @@ export class DatabaseHealth extends EventEmitter {
     const rebuilt = new Set<string>();
     const same = this.health.state === 'damaged' && this.health.problems.join('\n') === found.join('\n');
     let missingRows = 0;
-    const damaged = (detail: string, backup: string | null): DbHealth => {
+    const damaged = (detail: string, backup: string | null = null): DbHealth => {
       console.error(`[db] The database is damaged and was not repaired: ${detail} First finding: ${found[0]}`);
       return {
         state: 'damaged', checkedAt, problems: found, indexes: [...rebuilt], missingRows,
@@ -247,13 +249,13 @@ export class DatabaseHealth extends EventEmitter {
     };
 
     if (problems.some((p) => repairableIndex(p) === null)) {
-      return damaged('The damage is not limited to indexes, so a repair has to choose what to keep.', null);
+      return damaged('The damage is not limited to indexes, so a repair has to choose what to keep.');
     }
 
     try {
       missingRows = countMissingRows(db);
     } catch (err) {
-      return damaged(`Its indexes could not be compared with their tables: ${(err as Error).message}.`, null);
+      return damaged(`Its indexes could not be compared with their tables: ${(err as Error).message}.`);
     }
 
     let backup: string;
@@ -264,7 +266,7 @@ export class DatabaseHealth extends EventEmitter {
         ? kept
         : this.backup(this.opts.dbPath, checkedAt, { keep: kept, evidence: missingRows > 0 });
     } catch (err) {
-      return damaged(`Its indexes can be rebuilt, but the copy made first failed: ${(err as Error).message}.`, null);
+      return damaged(`Its indexes can be rebuilt, but the copy made first failed: ${(err as Error).message}.`);
     }
 
     for (let pass = 0; problems.length > 0; pass++) {
@@ -274,7 +276,7 @@ export class DatabaseHealth extends EventEmitter {
       }
       try {
         for (const name of new Set(names as string[])) {
-          db.exec(`REINDEX "${name.replace(/"/g, '""')}"`);
+          db.exec(`REINDEX ${quote(name)}`);
           rebuilt.add(name);
         }
       } catch (err) {
@@ -332,14 +334,15 @@ export function freeBytes(dir: string, stat: (dir: string) => { bavail: number; 
 
 /**
  * Copy the database into `backups/` beside it, keeping the newest `KEEP_BACKUPS` of the copies made
- * here (never a file of another name, nor evidence of lost records). The byte copy keeps the damage as evidence, which `VACUUM
- * INTO` would not. It is consistent because the caller holds the only connection that writes and is
- * outside a transaction. That is also why it is safe at all: closing any handle on the file drops
- * this process's POSIX locks on it, so this must never run inside a transaction.
+ * here (never a file of another name, nor evidence of lost records). The byte copy keeps the damage
+ * as evidence, which `VACUUM INTO` would not. It is consistent because the caller holds the only
+ * connection that writes and is outside a transaction. That is also why it is safe at all: closing
+ * any handle on the file drops this process's POSIX locks on it, so this must never run inside a
+ * transaction.
  */
 export function backupDatabase(dbPath: string, now: number, { keep, evidence }: BackupOptions): string {
   const dir = join(dirname(dbPath), 'backups');
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
 
   // Left by a copy that was killed part way.
   for (const f of readdirSync(dir)) if (BACKUP_TMP.test(f)) rmSync(join(dir, f), { force: true });
