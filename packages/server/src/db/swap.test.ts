@@ -50,14 +50,14 @@ describe('startEmpty and undoSwap', () => {
 
     write(dbPath, 'new');
     write(join(dir, 'db-health.json'), '{}');
-    const back = undoSwap(dbPath, { sessions: 2, events: 9 }, AT + 1000);
+    const back = undoSwap(dbPath, { counts: { sessions: 2, events: 9 } }, AT + 1000);
     expect(read(dbPath)).toBe('old');
     expect(read(`${dbPath}-journal`)).toBe('old journal');
     expect(existsSync(join(dir, 'db-health.json'))).toBe(false);
     expect(read(join(dir, 'backups', back.file))).toBe('new');
     expect(lastSwap(dbPath)).toMatchObject({ op: 'undo', counts: { sessions: 2, events: 9 } });
     expect(undoable(dbPath)).toBeNull();
-    expect(() => undoSwap(dbPath, null)).toThrow('nothing to undo');
+    expect(() => undoSwap(dbPath, { counts: null })).toThrow('nothing to undo');
   });
 
   it('leaves a real empty database, and offers no Undo once the old file is gone', () => {
@@ -144,7 +144,7 @@ describe('a swap cut short', () => {
         startEmpty(dbPath, AT);
         write(dbPath, 'new');
       },
-      () => undoSwap(dbPath, null, AT + 1000),
+      () => undoSwap(dbPath, { counts: null }, AT + 1000),
       () => {
         const begun = swapUnfinished(dbPath);
         finishPendingSwap(dbPath);
@@ -165,7 +165,7 @@ describe('a swap cut short', () => {
         mkdirSync(join(dir, 'backups'), { recursive: true });
         write(join(dir, 'backups', copy), 'backup');
       },
-      () => restoreBackup(dbPath, copy, null, AT),
+      () => restoreBackup(dbPath, copy, { counts: null }, AT),
       () => {
         const begun = swapUnfinished(dbPath);
         expect(finishPendingSwap(dbPath)).toBe(begun ? 'restore' : null);
@@ -173,7 +173,7 @@ describe('a swap cut short', () => {
         expect(existsSync(`${dbPath}-journal`)).toBe(!begun);
         expect(contents()).toEqual(['backup', 'old', 'old journal']);
         if (!begun) return;
-        undoSwap(dbPath, null, AT + 1000);
+        undoSwap(dbPath, { counts: null }, AT + 1000);
         expect(read(dbPath)).toBe('old');
         expect(read(`${dbPath}-journal`)).toBe('old journal');
       },
@@ -195,7 +195,7 @@ describe('a swap cut short', () => {
         realRename(from, to);
       });
       let failed = false;
-      try { undoSwap(dbPath, null, AT + 1000); } catch { failed = true; }
+      try { undoSwap(dbPath, { counts: null }, AT + 1000); } catch { failed = true; }
       if (!failed) break;
       expect(read(dbPath), `step ${step}`).toBe('new');
       expect(read(`${dbPath}-journal`), `step ${step}`).toBe('new journal');

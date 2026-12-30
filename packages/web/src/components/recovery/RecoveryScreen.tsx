@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useDbRecovery } from '../../hooks/useDbRecovery.js';
-import { fetchRecovery, missedWords, sizeNote, syncWarning, type DbRecoveryStatus } from '../../lib/db-recovery.js';
+import { fetchRecovery, TWICE, missedWords, sizeNote, syncWarning, type DbRecoveryStatus } from '../../lib/db-recovery.js';
 import { useDbBackups } from '../../hooks/useDbBackups.js';
 import { KIND_WORDS, fileWords, restoreSyncWarning } from '../../lib/db-backups.js';
 import { sp, rad } from '../../lib/density.js';
@@ -58,7 +58,7 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
   }, [running, opened, setStatus]);
 
   const sync = syncWarning(s.syncRole);
-  const restoreSync = restoreSyncWarning(s.syncRole);
+  const restoreSync = restoreSyncWarning(s.syncRole, true);
   // Undo has its own place above.
   const restorable = (kept?.files ?? []).filter((f) => f.restorable && !f.undo);
   const busy = running !== null;
@@ -90,6 +90,7 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
               Put back the database set aside on {new Date(s.undo.at).toLocaleString()}: <span style={PATH}>{s.undo.file}</span>{sizeNote(s.undo.bytes)}.
               The one that cannot be opened now is kept too.
             </p>
+            {s.syncRole === 'remote' && <p style={{ ...P, color: 'var(--warn)' }}>{TWICE}</p>}
             <button disabled={busy} onClick={() => void run('undo')} style={BUTTON}>Undo</button>
           </Choice>
         )}

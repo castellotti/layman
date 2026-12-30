@@ -205,19 +205,24 @@ and `…-manual.db`, and each takes as much room as the database.
 - The copy is SQLite's online backup, a few pages at a time, so agents and the page carry on and what is recorded
   meanwhile is in it. For 750 MB, copy and check took 3 s natively and 11 s in Docker on macOS; a hook sent
   meanwhile waited 0.2 s at worst.
-- Each copy is checked (`integrity_check`, in a worker thread) before it gets its name and before an older one is
+- Each copy is checked (`integrity_check`, in a process of its own) before it gets its name and before an older one is
   deleted. A copy that fails is thrown away and the database itself is checked. None is made while the database is
   known to be damaged.
 - Weekly backups from before the database was replaced (Start empty, a restore, Undo), or before records were
   found missing, are kept until you delete them: newer ones do not hold that history.
+- A backup or a restore that is cut short leaves an unfinished copy at most, which is removed at the next start,
+  and by a purge that deletes the backups.
 
 **Restore…** copies the backup, checks the copy, and puts it in the database's place in the running process. It
 needs free room for that copy. The backup stays, and the database in use until then moves to
-`…-before-restore.db`, where **Undo** finds it. What was recorded after the backup is not merged in. The
+`…-before-restore.db` (`…-damaged.db` when it could not be opened), where **Undo** finds it. What was recorded after the backup is not merged in. The
 recovery screen offers Restore too. On a sync **central**, the remotes believe that they already sent what came
-after the backup: use **Re-send everything** on each (and **Re-download mirror** if it mirrors). On a
-**remote**, central keeps the newer events under their own ids, so reading transcripts at startup stays off until
-an Undo, and **Import session history** should not be used there.
+after the backup: use **Re-send everything** on each (and **Re-download mirror** if it mirrors). Its sync tokens
+stay as they are now, so a revoked one stays revoked. When the database in use cannot be opened they are as old as
+the backup: revoke again what you revoked since, and give machines added since a new token. On a **remote**, central
+keeps the newer events under their own ids, so after any change of the database (Undo too) Layman no longer reads
+transcripts at startup there, and the pi and gloved Claude Code watchers skip what is older than the change. **Import
+session history** and recording recovery's **Scan now** should not be used there.
 
 **If the damage is so bad that the database cannot be opened**, Layman serves a recovery screen on the
 same address instead (`supervisor.ts`, `recovery-server.ts`). Every hook gets `{}`, which no harness

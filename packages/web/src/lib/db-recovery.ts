@@ -40,12 +40,15 @@ export function keptWords(last: NonNullable<DbRecoveryStatus['last']>): string {
   return last.counts ? `${plural(last.counts.sessions, 'session')} and ${plural(last.counts.events, 'event')}` : 'what was recorded in between';
 }
 
+/** For a sync remote whose database was replaced: central knows those events by other ids than a transcript gives them. */
+export const TWICE = 'Afterwards do not use “Import session history” or recording recovery’s “Scan now” here: both read old transcripts, and would store events there twice.';
+
 /** What starting empty does to sync, which a database's loss reaches on other machines too. */
 export function syncWarning(role: DbRecoveryStatus['syncRole']): string | null {
   if (role === 'standalone') return null;
   if (role === 'remote') {
     return 'This machine sends its history to a central one, which keeps what it has. But a session that goes on after this replaces '
-      + 'its earlier start time, name and model there, and “Import session history” would store its events there twice, so do not use it before you undo this.';
+      + 'its earlier start time, name and model there. ' + TWICE;
   }
   return 'This machine is the central one of a multi-host sync. Starting empty also forgets the other machines: '
     + 'give each a new token in Settings → Sync, then use “Re-send everything” on it (and “Re-download mirror”, if it mirrors), or central stays empty.';
@@ -69,11 +72,13 @@ export async function runRecovery(action: RecoveryAction, backup = ''): Promise<
     action === 'restore' ? `/api/db/backups/${encodeURIComponent(backup)}/restore` : `/api/db/recovery/${action}`, { method: 'POST' });
   const body = await res.json().catch(() => ({})) as { error?: string; instance?: number };
   if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
-  for (const until = Date.now() + WAIT_MS; Date.now() < until;) {
+  for (let until = Date.now() + WAIT_MS; Date.now() < until;) {
     await new Promise((r) => setTimeout(r, POLL_MS));
     // No answer while the server is down in between.
     const status = await fetchRecovery().catch(() => null);
     if (status && status.instance !== body.instance && !status.busy) return status;
+    // At work: checking a large backup may take longer than a server that is gone deserves.
+    if (status?.busy) until = Date.now() + WAIT_MS;
   }
   throw new Error('Layman did not come back. Its log says why.');
 }

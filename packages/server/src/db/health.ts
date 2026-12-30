@@ -54,7 +54,7 @@ const MAX_PASSES = 5;
 const KEEP_BACKUPS = 2;
 /** A failing timer can run every second; its log line need not. */
 const LOG_EVERY_MS = 10 * 60 * 1000;
-const BACKUP_TMP = /^layman-\d{8}T\d{6}Z-(before-repair|records-missing)\.db\.tmp$/;
+export const BACKUP_TMP = /^layman-\d{8}T\d{6}Z-(before-repair|records-missing)\.db\.tmp$/;
 const BACKUP_NAME = /^layman-\d{8}T\d{6}Z-before-repair\.db$/;
 
 /** SQLite says the file itself is wrong (SQLITE_CORRUPT and its extended codes, SQLITE_NOTADB). */

@@ -1244,10 +1244,15 @@ Four rules that must not be relaxed casually:
 - **A backup has its final name only once it passed `integrity_check`** (`db/backups.ts`), so `-scheduled` and `-manual` mean
   sound, and pruning happens only after that: a copy of a damaged database must never displace a good one. The copy is
   `db.backup()` on the one connection (a second connection would restart it at every write and hold a read lock); the
-  check is a worker started from text (`eval`), because the server is one bundled file. Pruning never touches a scheduled backup from before
-  the last swap or a `records-missing` copy (they hold the only history), nor any other kind. `stop()` awaits
+  check is a child process (`node -e`, because the server is one bundled file): a worker cannot be ended inside
+  `integrity_check`, so `stop()` would outlast Docker's grace. Pruning never touches a scheduled backup from before
+  the last swap or a `records-missing` copy (they hold the only history; the date outlives that copy, in `db-backups.json`), nor any
+  other kind, nor one dated in the future, which must not make a backup due every hour either. An unfinished copy is a whole
+  database that no list shows: every path that gives one up removes it, and `start()` and `deleteAll` sweep. `stop()` awaits
   `backups.stop()` before `db.close()`. Restore puts a *checked copy* (`-restoring`) in place through `swap.ts`, never the backup itself,
-  and prepares it while the old server still runs, so a bad backup costs no restart. Every route that changes a file
+  and prepares it while the old server still runs, so a bad backup costs no restart. The copy gets the sync tokens in use (`carryPeers`),
+  or a revoked one would work again. After any swap on a sync remote, what is older than it is never read from transcripts by itself
+  (`sentBefore` in `server.ts`): central holds it under other ids. Every route that changes a file
   goes through `fromOwnPage`; names come from `listBackups`, never from the request. `executePurge` needs `secure_delete`,
   or the purged text stays in free pages that every backup copies.
 

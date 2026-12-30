@@ -90,6 +90,8 @@ export function RecordingSection({
   const [kept, setKept] = useState<DatabaseFile[]>([]);
   /** Reads the list of backups again after a purge deleted them. */
   const [backupsChanged, setBackupsChanged] = useState(0);
+  /** Reads what Undo can put back again: its file may be the one deleted. */
+  const [backupsDeleted, setBackupsDeleted] = useState(0);
 
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [importState, setImportState] = useState<'idle' | 'scanning' | 'done' | 'error'>('idle');
@@ -248,8 +250,8 @@ export function RecordingSection({
       </CustomRow>
 
       <DatabaseRow />
-      <DatabaseBackups key={backupsChanged} config={config} onToggle={() => updateConfig({ databaseBackups: !config.databaseBackups })} />
-      <DatabaseUndo />
+      <DatabaseBackups key={backupsChanged} config={config} onToggle={() => updateConfig({ databaseBackups: !config.databaseBackups })} onDeleted={() => setBackupsDeleted((n) => n + 1)} />
+      <DatabaseUndo key={`undo-${backupsChanged}-${backupsDeleted}`} />
 
       {recoveryDialogOpen && (
         <RecoveryDialog

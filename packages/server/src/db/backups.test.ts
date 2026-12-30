@@ -174,12 +174,33 @@ describe('the schedule', () => {
 
   it('keeps the backups from before records went missing', async () => {
     const old = put('scheduled', now - 9 * DAY);
-    put('records-missing', now - DAY);
+    // Also once the user deleted the copy that says so.
+    deleteBackup(dbPath, put('records-missing', now - DAY));
     for (let week = 0; week < 4; week++) {
       await backups.runDue();
       now += BACKUP_INTERVAL_MS;
     }
     expect(files()).toContain(old);
+  });
+});
+
+describe('a clock that was ahead', () => {
+  it('does not make a backup every hour, nor delete the good ones', async () => {
+    const future = [put('scheduled', now + 60 * DAY), put('scheduled', now + 50 * DAY)];
+    for (let hour = 0; hour < 5; hour++) { await backups.runDue(); now += DAY / 24; }
+    expect(files().filter((f) => !future.includes(f))).toHaveLength(1);
+    expect(files()).toEqual(expect.arrayContaining(future));
+  });
+
+  it('does not make one every hour after a swap dated in the future', async () => {
+    await backups.stop();
+    db.close();
+    startEmpty(dbPath, now + 30 * DAY);
+    db = new BetterSqlite3(dbPath);
+    applyMigrations(db);
+    backups = make();
+    for (let hour = 0; hour < 5; hour++) { await backups.runDue(); now += DAY / 24; }
+    expect(kinds().filter((k) => k === 'scheduled')).toHaveLength(1);
   });
 });
 
@@ -203,6 +224,10 @@ describe('listBackups and deleteBackup', () => {
   });
 
   it('deletes all, and the one being made', async () => {
+    for (const left of ['restoring.db', 'scheduled.db.tmp', 'before-repair.db.tmp']) {
+      mkdirSync(join(dir, 'backups'), { recursive: true });
+      writeFileSync(join(dir, 'backups', `layman-${backupStamp(now)}-${left}`), 'a whole database');
+    }
     put('damaged', now);
     put('scheduled', now);
     const job = expect(backups.make('manual')).rejects.toThrow();
@@ -217,9 +242,18 @@ describe('listBackups and deleteBackup', () => {
 describe('prepareRestore', () => {
   it('makes a checked copy and leaves the backup', async () => {
     const { name } = await backups.make('manual');
-    const copy = await prepareRestore(dbPath, name, now);
+    const copy = await prepareRestore(dbPath, name, { now });
     expect(files()).toEqual([name, copy].sort());
     expect(await checkFile(join(dir, 'backups', copy))).toMatchObject({ problems: [], counts: { events: 600 } });
+  });
+
+  it('ends a check at once when asked to stop', async () => {
+    const { name } = await backups.make('manual');
+    const stop = new AbortController();
+    const job = prepareRestore(dbPath, name, { signal: stop.signal });
+    setTimeout(() => stop.abort(), 5);
+    await expect(job).rejects.toThrow('stopped');
+    expect(files()).toEqual([name]);
   });
 
   it('refuses a backup that went bad since, or is none', async () => {

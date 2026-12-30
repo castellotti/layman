@@ -246,7 +246,7 @@ export function PurgeDialog({
               <label style={{ display: 'flex', alignItems: 'flex-start', gap: sp(8), fontSize: 11, lineHeight: 1.5, color: 'var(--text)', marginBottom: sp(16) }}>
                 <input type="checkbox" checked={deleteBackups} onChange={(e) => setDeleteBackups(e.target.checked)} style={{ marginTop: sp(2) }} />
                 <span>
-                  Also delete {kept.length === 1 ? 'the database' : `all ${kept.length} databases`} in the backups folder ({formatBytes(totalBytes(kept))}).
+                  Also delete {kept.length === 1 ? 'the database' : `all ${kept.length} databases`} in the backups folder ({formatBytes(totalBytes(kept))}).{' '}
                   {kept.length === 1 ? 'It is not purged and holds' : 'They are not purged and hold'} everything as it was recorded. Without {kept.length === 1 ? 'it' : 'them'} nothing can be restored{kept.some((f) => f.undo) && ' or undone'}.
                 </span>
               </label>

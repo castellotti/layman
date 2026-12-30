@@ -1,6 +1,6 @@
 /** The databases kept in `backups/`: the calls, and what each one is, in words. */
 import { formatBytes } from './net-format.js';
-import { plural } from './db-recovery.js';
+import { TWICE, plural } from './db-recovery.js';
 
 /** Mirrors `BackupKind` and `DatabaseFile` in packages/server/src/db/backups.ts. */
 export type BackupKind =
@@ -54,19 +54,23 @@ export function deleteWords(f: DatabaseFile, files: DatabaseFile[]): string {
 /** What a restore leaves out. @param newer events recorded since, or null when they cannot be counted. */
 export function restoreWords(newer: number | null): string {
   const kept = 'The database in use now moves to the backups folder, and Undo puts it back.';
-  if (newer === 0) return `Nothing was recorded since. ${kept}`;
+  if (newer === 0) return `No event was recorded since, but bookmarks, highlights and notes made since are not in it. ${kept}`;
   return newer === null ? `What was recorded since is not in it. ${kept}`
     : `${plural(newer, 'event')} recorded since ${newer === 1 ? 'is' : 'are'} not in it. ${kept}`;
 }
 
-/** What restoring does to a multi-host sync. */
-export function restoreSyncWarning(role: 'standalone' | 'central' | 'remote'): string | null {
+/**
+ * What restoring does to a multi-host sync.
+ * @param unreadable the database in use cannot be opened, so its sync tokens cannot be carried over.
+ */
+export function restoreSyncWarning(role: 'standalone' | 'central' | 'remote', unreadable = false): string | null {
   if (role === 'central') {
     return 'This machine is the central one of a multi-host sync. The other machines believe they already sent what came after this backup: '
-      + 'use “Re-send everything” on each afterwards (and “Re-download mirror”, if it mirrors), or it stays missing here.';
+      + 'use “Re-send everything” on each afterwards (and “Re-download mirror”, if it mirrors), or it stays missing here.'
+      + (unreadable ? ' Sync tokens are as they were then: in Settings → Sync, revoke again any you revoked since, and give a new one to each machine added since.' : '');
   }
   if (role === 'remote') {
-    return 'The central machine keeps what came after this backup. Do not use “Import session history” here afterwards: it would store those events there twice.';
+    return 'The central machine keeps what came after this backup. ' + TWICE;
   }
   return null;
 }

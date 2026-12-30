@@ -35,6 +35,11 @@ export function useDbRecovery(initial: DbRecoveryStatus | null = null) {
     setRunning(null);
   }, []);
 
+  const clearProblem = useCallback(() => {
+    setError(null);
+    setStatus((s) => s && { ...s, actionError: null });
+  }, []);
+
   const problem = error ?? (status?.actionError ? `Nothing was changed: ${status.actionError}` : null);
-  return { status, setStatus, running, problem, run };
+  return { status, setStatus, running, problem, clearProblem, run };
 }

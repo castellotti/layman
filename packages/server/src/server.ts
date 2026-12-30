@@ -33,7 +33,7 @@ import { DatabaseHealth, isCorruption, requireCheck, type DbHealth } from './db/
 import { ensureHostIdentity } from './sync/identity.js';
 import { SyncJournal } from './sync/journal.js';
 import { SyncApplier } from './sync/applier.js';
-import { PeerStore } from './sync/tokens.js';
+import { PeerStore, readPeers, type RawPeer } from './sync/tokens.js';
 import { SyncPusher, createHttpSyncClient, type SyncClient } from './sync/pusher.js';
 import { SyncPuller } from './sync/puller.js';
 import { SyncState } from './sync/state.js';
@@ -113,6 +113,8 @@ export interface LaymanServer {
   getPort(): number;
   /** What the database holds, or null when it cannot be read. */
   recordedCounts(): RecordedCounts | null;
+  /** The sync tokens issued here, for a database about to take this one's place, or null when they cannot be read. */
+  syncPeers(): RawPeer[] | null;
 }
 
 /** How long a stopping server waits for requests in progress (a model's answer can take minutes). */
@@ -291,6 +293,8 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
     new NativeVibeSource(),
     gloveSource,
   ]);
+  /** On a sync remote whose database was replaced: when. Central may already hold anything from before that. */
+  const sentBefore = (): number | null => (getConfig().sync.role === 'remote' ? lastSwap(laymanDbPath())?.at ?? null : null);
   let recordedCursorStmt: BetterSqlite3.Statement<unknown[]> | null = null;
   // What a passive watcher's restart replay must skip: shared by the pi and gloved Claude Code watchers.
   const recordedCursor = (sessionId: string) => {
@@ -299,7 +303,9 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
     recordedCursorStmt ??= db.prepare(`SELECT json_extract(data_json, '$.transcriptEventId') AS tid, json_extract(data_json, '$.transcriptAt') AS tat
       FROM recorded_events WHERE session_id = ?`);
     const rows = recordedCursorStmt.all(sessionId) as Array<{ tid: string | null; tat: number | null }>;
-    return recordedCursorFrom(rows, (id) => redactString(id));
+    const cursor = recordedCursorFrom(rows, (id) => redactString(id));
+    const sent = sentBefore();
+    return sent === null ? cursor : { ...cursor, legacyThrough: Math.max(sent, cursor.legacyThrough ?? sent) };
   };
   const piWatcher = new PiSessionWatcher(eventStore, gate, getConfig, [
     new NativePiSource(),
@@ -876,9 +882,12 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
         getConfig,
         live: {
           backups,
-          eventsSince(at) {
+          eventsSince({ at, counts }) {
             try {
-              return (db.prepare('SELECT COUNT(*) AS n FROM recorded_events WHERE timestamp > ?').get(at) as { n: number }).n;
+              const count = (where: string, ...args: number[]) =>
+                (db.prepare(`SELECT COUNT(*) AS n FROM recorded_events ${where}`).get(...args) as { n: number }).n;
+              // Imported and synced events keep their old times: the difference in number shows those.
+              return Math.max(count('WHERE timestamp > ?', at), counts ? count('') - counts.events : 0);
             } catch (err) {
               dbHealth.report(err, 'Counting events');
               return null;
@@ -2265,8 +2274,8 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
 
       // Central already holds these sessions under the ids they were recorded with: reading them from their
       // transcripts into a remote that started empty, or from a backup, would send events a second time.
-      const swapped = lastSwap(laymanDbPath());
-      const holdImport = getConfig().sync.role === 'remote' && swapped !== null && swapped.op !== 'undo';
+      // After an Undo too: it brings back a database that lacks what was recorded in between.
+      const holdImport = sentBefore() !== null;
       if (holdImport && (getConfig().recordingRecovery || getConfig().historyImport)) {
         console.log('[import] Reading transcripts at startup is off since this sync remote\'s database was replaced');
       }
@@ -2331,6 +2340,14 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
       try {
         const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
         return { sessions: count('recorded_sessions'), events: count('recorded_events') };
+      } catch {
+        return null;
+      }
+    },
+
+    syncPeers() {
+      try {
+        return readPeers(db);
       } catch {
         return null;
       }

@@ -1,9 +1,9 @@
+import { execFile } from 'child_process';
 import { closeSync, constants, existsSync, fsyncSync, mkdirSync, openSync, promises as fsp, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'fs';
 import { createRequire } from 'module';
 import { dirname, join } from 'path';
-import { Worker } from 'worker_threads';
 import type { Database } from './database.js';
-import { backupsDirOf, backupStamp, freeBytes, type DatabaseHealth } from './health.js';
+import { BACKUP_TMP, backupsDirOf, backupStamp, freeBytes, type DatabaseHealth } from './health.js';
 import { lastSwap, undoable, type RecordedCounts } from './swap.js';
 
 /**
@@ -12,7 +12,7 @@ import { lastSwap, undoable, type RecordedCounts } from './swap.js';
  * The copy uses SQLite's online backup on Layman's one connection. It copies a few pages a turn, so
  * hooks are answered in between, and a write made meanwhile reaches the copy too. (On a connection of
  * its own, each write would start the copy again.) The check reads the copy, never the live file, in a
- * worker thread. A copy has its final name only once it passed, so the name says that it is sound.
+ * process of its own. A copy has its final name only once it passed, so the name says that it is sound.
  */
 
 /** Mirrored in packages/web/src/lib/db-backups.ts. */
@@ -52,16 +52,32 @@ const RESTORING = /^layman-\d{8}T\d{6}Z-restoring\.db/;
 const TMP = /^layman-\d{8}T\d{6}Z-(scheduled|manual)\.db\.tmp/;
 const RESTORABLE = new Set<BackupKind>(['scheduled', 'manual', 'before-undo', 'before-restore']);
 
-const countsPathOf = (dbPath: string) => join(dirname(dbPath), 'db-backups.json');
+const notesPathOf = (dbPath: string) => join(dirname(dbPath), 'db-backups.json');
 
-function loadCounts(dbPath: string): Record<string, RecordedCounts> {
+interface Notes {
+  /** What each backup holds, by its name. */
+  counts: Record<string, RecordedCounts>;
+  /** When records were last found missing. Outlives the copy that says so, which the user may delete. */
+  missingAt: number | null;
+}
+
+function loadNotes(dbPath: string): Notes {
   try {
-    const kept = JSON.parse(readFileSync(countsPathOf(dbPath), 'utf-8')) as Record<string, RecordedCounts> | null;
-    return Object.fromEntries(Object.entries(kept ?? {})
-      .filter(([, c]) => typeof c?.sessions === 'number' && typeof c.events === 'number'));
+    const kept = JSON.parse(readFileSync(notesPathOf(dbPath), 'utf-8')) as Partial<Notes> | null;
+    return {
+      counts: Object.fromEntries(Object.entries(kept?.counts ?? {})
+        .filter(([, c]) => typeof c?.sessions === 'number' && typeof c.events === 'number')),
+      missingAt: typeof kept?.missingAt === 'number' ? kept.missingAt : null,
+    };
   } catch {
-    return {};
+    return { counts: {}, missingAt: null };
   }
+}
+
+function saveNotes(dbPath: string, notes: Notes): void {
+  const path = notesPathOf(dbPath);
+  writeFileSync(`${path}.tmp`, JSON.stringify(notes, null, 2));
+  renameSync(`${path}.tmp`, path);
 }
 
 /** Every database kept in `backups/`, newest first. */
@@ -69,7 +85,7 @@ export function listBackups(dbPath: string): DatabaseFile[] {
   const dir = backupsDirOf(dbPath);
   if (!existsSync(dir)) return [];
   const names = new Set(readdirSync(dir));
-  const counts = loadCounts(dbPath);
+  const { counts } = loadNotes(dbPath);
   const last = lastSwap(dbPath);
   const undo = undoable(dbPath);
   const files: DatabaseFile[] = [];
@@ -98,7 +114,13 @@ export function listBackups(dbPath: string): DatabaseFile[] {
 
 /** Delete one of `listBackups`, by its name there. */
 export function deleteBackup(dbPath: string, name: string): void {
-  if (!listBackups(dbPath).some((f) => f.name === name)) throw new Error('there is no such backup');
+  const file = listBackups(dbPath).find((f) => f.name === name);
+  if (!file) throw new Error('there is no such backup');
+  if (file.kind === 'records-missing') {
+    // First: `prune` spares the backups from before this, also once the file is gone.
+    const notes = loadNotes(dbPath);
+    saveNotes(dbPath, { ...notes, missingAt: Math.max(file.at, notes.missingAt ?? file.at) });
+  }
   for (const part of PARTS) rmSync(join(backupsDirOf(dbPath), name + part), { force: true });
 }
 
@@ -109,39 +131,48 @@ function removeLeftovers(dbPath: string, name: RegExp): void {
   for (const f of readdirSync(dir)) if (name.test(f)) rmSync(join(dir, f), { force: true });
 }
 
-/** Runs as text: the server is bundled into one file, which a worker cannot be started from. */
+/** Remove the copy of a restore that did not happen: it holds a whole database, and no list shows it. Never throws. */
+export function discardRestoreCopy(dbPath: string): void {
+  try {
+    removeLeftovers(dbPath, RESTORING);
+  } catch (err) {
+    console.warn(`[db] Could not remove the copy made for a restore: ${(err as Error).message}`);
+  }
+}
+
+/** Runs as text: the server is bundled into one file, which has no second one to start. */
 const CHECK = `
-const { parentPort, workerData } = require('worker_threads');
-const Database = require(workerData.sqlite);
-const db = new Database(workerData.file, { readonly: true, fileMustExist: true });
+const [, sqlite, file] = process.argv;
+const Database = require(sqlite);
+const answer = (a) => process.stdout.write(JSON.stringify(a));
+const db = new Database(file, { readonly: true, fileMustExist: true });
 try {
   const problems = db.pragma('integrity_check(20)').map((r) => r.integrity_check).filter((m) => m !== 'ok');
   const count = (table) => db.prepare('SELECT COUNT(*) AS n FROM ' + table + ' NOT INDEXED').get().n;
-  parentPort.postMessage({ problems, counts: problems.length ? null : { sessions: count('recorded_sessions'), events: count('recorded_events') } });
+  answer({ problems, counts: problems.length ? null : { sessions: count('recorded_sessions'), events: count('recorded_events') } });
 } catch (err) {
-  parentPort.postMessage({ problems: [err.message], counts: null });
+  answer({ problems: [err.message], counts: null });
 } finally {
   db.close();
 }`;
 
 interface Checked { problems: string[]; counts: RecordedCounts | null }
 
-/** Check a database file that nothing has open. Rejects when aborted, or when no check could be made. */
+/**
+ * Check a database file that nothing has open. Rejects when aborted, or when no check could be made.
+ * A process and not a worker thread: a thread cannot be ended inside `integrity_check`, and a stop would
+ * wait for it past the 10 seconds that Docker gives.
+ */
 export function checkFile(file: string, signal?: AbortSignal): Promise<Checked> {
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new Error('stopped'));
     const sqlite = createRequire(import.meta.url).resolve('better-sqlite3');
-    const worker = new Worker(CHECK, { eval: true, workerData: { sqlite, file } });
-    let result: Checked | null = null;
-    const abort = () => void worker.terminate();
-    signal?.addEventListener('abort', abort, { once: true });
-    worker.once('message', (m: Checked) => { result = m; });
-    worker.once('error', reject);
-    // Not at the message: by now the worker has closed the file, which can be renamed or deleted.
-    worker.once('exit', () => {
-      signal?.removeEventListener('abort', abort);
-      if (result) resolve(result);
-      else reject(new Error(signal?.aborted ? 'stopped' : 'the check ended without an answer'));
+    execFile(process.execPath, ['-e', CHECK, sqlite, file], { signal, killSignal: 'SIGKILL' }, (err, stdout) => {
+      if (signal?.aborted) return reject(new Error('stopped'));
+      try {
+        resolve(JSON.parse(stdout) as Checked);
+      } catch {
+        reject(new Error(`the check ended without an answer${err ? `: ${err.message.trim().split('\n').pop()}` : ''}`));
+      }
     });
   });
 }
@@ -154,7 +185,7 @@ function requireRoom(dir: string, bytes: number): void {
  * A copy of a backup, checked, for `restoreBackup` to put in the database's place. The backup itself
  * stays: the restored database may be damaged again. Returns the copy's name in `backups/`.
  */
-export async function prepareRestore(dbPath: string, name: string, now = Date.now()): Promise<string> {
+export async function prepareRestore(dbPath: string, name: string, { now = Date.now(), signal }: { now?: number; signal?: AbortSignal } = {}): Promise<string> {
   const from = listBackups(dbPath).find((f) => f.name === name);
   if (!from?.restorable) throw new Error('there is no such backup to restore');
   const dir = backupsDirOf(dbPath);
@@ -165,7 +196,7 @@ export async function prepareRestore(dbPath: string, name: string, now = Date.no
   try {
     await fsp.copyFile(join(dir, name), path, constants.COPYFILE_FICLONE);
     await fsp.chmod(path, 0o600);
-    const { problems } = await checkFile(path);
+    const { problems } = await checkFile(path, signal);
     if (problems.length > 0) throw new Error(`that backup is damaged (${problems[0]}).`);
     const fd = openSync(path, 'r+');
     try { fsyncSync(fd); } finally { closeSync(fd); }
@@ -206,6 +237,11 @@ export class DatabaseBackups {
   }
 
   start(): void {
+    try {
+      this.sweep();
+    } catch (err) {
+      console.warn(`[db] Could not remove unfinished backups: ${(err as Error).message}`);
+    }
     const look = () => void this.runDue();
     this.timers = [setTimeout(look, FIRST_LOOK_MS), setInterval(look, LOOK_EVERY_MS)];
   }
@@ -227,10 +263,11 @@ export class DatabaseBackups {
     const now = this.now();
     if (now - this.failedAt < RETRY_MS) return;
     try {
-      const newest = listBackups(this.opts.dbPath).find((f) => f.kind === 'scheduled');
+      // A date in the future is from a clock that was wrong: going by it, one would be due every hour.
+      const newest = listBackups(this.opts.dbPath).find((f) => f.kind === 'scheduled' && f.at <= now);
       // One from before a change of the database says nothing about the one in use.
       const changedAt = lastSwap(this.opts.dbPath)?.at ?? -Infinity;
-      if (newest && newest.at > changedAt && newest.at <= now && now - newest.at < BACKUP_INTERVAL_MS) return;
+      if (newest && (newest.at > changedAt || changedAt > now) && now - newest.at < BACKUP_INTERVAL_MS) return;
       await this.make('scheduled');
     } catch {
       // Logged, and kept in `error`.
@@ -262,12 +299,18 @@ export class DatabaseBackups {
     return this.job;
   }
 
-  /** Delete every kept database, and end a backup in progress, which may hold what is to go. */
+  /** Delete every kept database and unfinished copy, and end a backup in progress: each may hold what is to go. */
   async deleteAll(): Promise<number> {
     await this.cancel();
     const files = listBackups(this.opts.dbPath);
     for (const f of files) deleteBackup(this.opts.dbPath, f.name);
+    this.sweep();
     return files.length;
+  }
+
+  /** Remove every copy that was never finished. Only while none is being made. */
+  private sweep(): void {
+    for (const name of [TMP, RESTORING, BACKUP_TMP]) removeLeftovers(this.opts.dbPath, name);
   }
 
   private async cancel(): Promise<void> {
@@ -313,23 +356,24 @@ export class DatabaseBackups {
   /**
    * Keep the newest scheduled backups. Those from before the database was changed, or was found to
    * have lost records, stay until the user deletes them: a backup of what came after is no
-   * replacement for the history they hold.
+   * replacement for the history they hold. After a clock that was ahead, a date in the future keeps
+   * more than two for a while, and never counts as one of them.
    */
   private prune(): void {
     const { dbPath } = this.opts;
     const files = listBackups(dbPath);
-    const since = Math.max(lastSwap(dbPath)?.at ?? -Infinity, ...files.filter((f) => f.kind === 'records-missing').map((f) => f.at));
-    for (const f of files.filter((b) => b.kind === 'scheduled' && b.at > since).slice(KEEP_SCHEDULED)) deleteBackup(dbPath, f.name);
+    const now = this.now();
+    const since = Math.max(lastSwap(dbPath)?.at ?? -Infinity, loadNotes(dbPath).missingAt ?? -Infinity, ...files.filter((f) => f.kind === 'records-missing').map((f) => f.at));
+    for (const f of files.filter((b) => b.kind === 'scheduled' && b.at > since && b.at <= now).slice(KEEP_SCHEDULED)) deleteBackup(dbPath, f.name);
   }
 
   private saveCounts(name: string, counts: RecordedCounts): void {
     const { dbPath } = this.opts;
     try {
       const here = new Set(listBackups(dbPath).map((f) => f.name));
-      const kept = Object.entries(loadCounts(dbPath)).filter(([n]) => here.has(n));
-      const path = countsPathOf(dbPath);
-      writeFileSync(`${path}.tmp`, JSON.stringify(Object.fromEntries([...kept, [name, counts]]), null, 2));
-      renameSync(`${path}.tmp`, path);
+      const notes = loadNotes(dbPath);
+      const kept = Object.entries(notes.counts).filter(([n]) => here.has(n));
+      saveNotes(dbPath, { ...notes, counts: Object.fromEntries([...kept, [name, counts]]) });
     } catch (err) {
       console.warn(`[db] Could not save what the backup holds: ${(err as Error).message}`);
     }

@@ -44,6 +44,21 @@ describe('runRecovery', () => {
     expect(fetch).toHaveBeenCalledTimes(5);
   });
 
+  it('waits for as long as the server says it is at work, and gives up on one that is gone', async () => {
+    vi.useFakeTimers();
+    let asked = 0;
+    vi.stubGlobal('fetch', async () => {
+      asked++;
+      if (asked === 1) return reply(202, { instance: 1 });
+      if (asked < 1000) return reply(200, { instance: 1, busy: true });
+      throw new TypeError('fetch failed');
+    });
+    const done = expect(runRecovery('restore', 'a.db')).rejects.toThrow(/did not come back/);
+    await vi.runAllTimersAsync();
+    await done;
+    expect(asked).toBeGreaterThan(1200);
+  });
+
   it('gives the server\'s reason when it refuses', async () => {
     vi.stubGlobal('fetch', async () => reply(409, { error: 'There is nothing to undo.' }));
     await expect(runRecovery('undo')).rejects.toThrow('There is nothing to undo.');

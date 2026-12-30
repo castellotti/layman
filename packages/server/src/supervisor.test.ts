@@ -140,7 +140,59 @@ describe('backups', () => {
     expect(s).toMatchObject({ mode: 'running', last: { op: 'restore', counts: null } });
     expect(events(dbPath)).toBe(1);
     expect(readFileSync(join(dir, 'backups', s.last!.file.split('/').pop()!)).equals(damaged)).toBe(true);
+    expect((await listed()).files.map((f) => [f.kind, f.restorable, f.undo]), 'not one to restore').toEqual(
+      expect.arrayContaining([['damaged', false, true], ['manual', true, false]]));
   });
+
+  it('leaves a file that is locked, or was mended meanwhile, in its place', async () => {
+    await start();
+    const name = await backUp();
+    await server!.stop();
+    const sound = readFileSync(dbPath);
+    writeFileSync(dbPath, Buffer.from(sound).fill(0xff, 100, 4096));
+    await start();
+    await vi.waitFor(async () => expect(await status()).toMatchObject({ mode: 'recovery', damaged: true }));
+    writeFileSync(dbPath, sound);
+    const other = new BetterSqlite3(dbPath);
+    other.exec('BEGIN EXCLUSIVE');
+    try {
+      expect(await change(`/api/db/backups/${name}/restore`)).toMatchObject({ mode: 'recovery', damaged: false, last: null });
+      expect((await post(`/api/db/backups/${name}/restore`)).status, 'known by now').toBe(409);
+    } finally {
+      other.close();
+    }
+    expect(readdirSync(join(dir, 'backups')), 'no copy left').toEqual([name]);
+    expect((await act('retry')).mode).toBe('running');
+  }, 30_000);
+
+  it('keeps sync tokens as they are now: revoked stays revoked, and new ones work', async () => {
+    await start();
+    const peer = (sql: string) => {
+      const db = new BetterSqlite3(dbPath);
+      try { return db.prepare(sql).all() as unknown[]; } finally { db.close(); }
+    };
+    const seed = (hash: string) => {
+      const db = new BetterSqlite3(dbPath);
+      db.prepare('INSERT INTO sync_peers (token_hash, name, created_at, last_push_seq) VALUES (?, ?, 1, 7)').run(hash, hash);
+      db.close();
+    };
+    for (const h of ['kept', 'revoked', 'removed']) seed(h);
+    const name = await backUp();
+    const db = new BetterSqlite3(dbPath);
+    db.exec("UPDATE sync_peers SET revoked_at = 5 WHERE token_hash = 'revoked'; DELETE FROM sync_peers WHERE token_hash = 'removed'; UPDATE sync_peers SET last_push_seq = 99");
+    db.close();
+    seed('new');
+    await change(`/api/db/backups/${name}/restore`);
+    const now = "SELECT token_hash AS t, revoked_at IS NULL AS works, last_push_seq AS seq FROM sync_peers ORDER BY t";
+    expect(peer(now)).toEqual([
+      { t: 'kept', works: 1, seq: 7 }, { t: 'new', works: 1, seq: null }, { t: 'removed', works: 0, seq: 7 }, { t: 'revoked', works: 0, seq: 7 },
+    ]);
+    const later = new BetterSqlite3(dbPath);
+    later.exec("UPDATE sync_peers SET revoked_at = 6 WHERE token_hash = 'kept'");
+    later.close();
+    await act('undo');
+    expect(peer(now)).toContainEqual({ t: 'kept', works: 0, seq: 99 });
+  }, 30_000);
 
   it('says why a backup was not restored, and goes on without a restart', async () => {
     await start();
@@ -346,6 +398,36 @@ describe('startSupervised', () => {
       process.off('unhandledRejection', thrown);
       central.close();
     }
+  }, 15_000);
+
+  it.each(['remote', 'standalone'] as const)('after a swap, does not read what central may hold from a transcript again: %s', async (role) => {
+    writeSound();
+    const at = (ago: number) => new Date(Date.now() - ago).toISOString();
+    // An Undo too: what was recorded in between is in the other file, and on central.
+    writeFileSync(join(dir, 'db-recovery.json'), JSON.stringify({
+      v: 1, pending: null, last: { op: 'undo', at: Date.now() - 30_000, file: 'layman-20260101T000000Z-before-undo.db', counts: null },
+    }));
+    const id = 'aaaaaaaa-0000-4000-8000-000000000000';
+    const project = join(dir, '.pi', 'agent', 'sessions', '--work--');
+    mkdirSync(project, { recursive: true });
+    const prompt = (key: string, ago: number, parentId: string | null) => ({
+      type: 'message', id: key, parentId, timestamp: at(ago), message: { role: 'user', content: [{ type: 'text', text: key }] },
+    });
+    writeFileSync(join(project, `2026-08-21T10-00-00_${id}.jsonl`), [
+      { type: 'session', version: 3, id, timestamp: at(60_000), cwd: '/work' }, prompt('sent', 50_000, null), prompt('fresh', 5_000, 'sent'),
+    ].map((l) => JSON.stringify(l) + '\n').join(''));
+    const config = getConfig();
+    setConfig({ ...config, historyImport: true, recordingRecovery: true, autoActivateClients: ['pi'], sync: { ...config.sync, role } });
+    await start();
+    const prompts = () => {
+      const db = new BetterSqlite3(dbPath, { readonly: true });
+      const rows = db.prepare("SELECT DISTINCT json_extract(data_json, '$.prompt') AS p FROM recorded_events WHERE type = 'user_prompt' ORDER BY p").all() as Array<{ p: string }>;
+      db.close();
+      return rows.map((r) => r.p);
+    };
+    await vi.waitFor(() => expect(prompts()).toContain('fresh'), 4000);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(prompts()).toEqual(role === 'remote' ? ['fresh'] : ['fresh', 'sent']);
   }, 15_000);
 
   it('is not fooled by a site that points its own name here', () => {

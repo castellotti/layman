@@ -23,12 +23,14 @@ describe('words', () => {
   });
 
   it('says what a restore leaves out', () => {
-    expect(restoreWords(0)).toMatch(/^Nothing was recorded since\./);
+    expect(restoreWords(0)).toMatch(/^No event was recorded since, but bookmarks/);
     expect(restoreWords(1)).toMatch(/^1 event recorded since is not in it\./);
     expect(restoreWords(20)).toMatch(/^20 events recorded since are not in it\./);
     expect(restoreWords(null)).toMatch(/^What was recorded since/);
     expect(restoreSyncWarning('standalone')).toBeNull();
     expect(restoreSyncWarning('central')).toMatch(/Re-send everything/);
+    expect(restoreSyncWarning('central')).not.toMatch(/tokens/);
+    expect(restoreSyncWarning('central', true)).toMatch(/revoke again/);
     expect(restoreSyncWarning('remote')).toMatch(/twice/);
   });
 });

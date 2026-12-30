@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useDbBackups } from '../../../hooks/useDbBackups.js';
 import { useDbRecovery } from '../../../hooks/useDbRecovery.js';
 import {
@@ -14,14 +14,17 @@ const BUTTONS: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignI
 type Asking = { name: string; what: 'delete' } | { name: string; what: 'restore'; newer: number | null };
 
 /** The weekly backup's switch, and every kept database with what can be done with it. */
-export function DatabaseBackups({ config, onToggle }: { config: LaymanConfig; onToggle: () => void }) {
+export function DatabaseBackups({ config, onToggle, onDeleted }: { config: LaymanConfig; onToggle: () => void; onDeleted: () => void }) {
   const { status, refresh } = useDbBackups();
-  const { running: restoring, problem, run } = useDbRecovery();
+  const { running: restoring, problem, clearProblem, run } = useDbRecovery();
   const [asking, setAsking] = useState<Asking | null>(null);
+  /** The last question asked: an answer to an earlier one must not take its place. */
+  const askedFor = useRef(0);
   const [error, setError] = useState<string | null>(null);
 
   const attempt = async (work: () => Promise<unknown>) => {
     setError(null);
+    clearProblem();
     try {
       await work();
     } catch (err) {
@@ -29,9 +32,14 @@ export function DatabaseBackups({ config, onToggle }: { config: LaymanConfig; on
     }
     refresh();
   };
+  const ask = (next: Asking | null) => {
+    askedFor.current++;
+    setAsking(next);
+  };
   const askRestore = async (f: DatabaseFile) => {
+    const mine = ++askedFor.current;
     const newer = await eventsSince(f.name).catch(() => null);
-    setAsking({ name: f.name, what: 'restore', newer });
+    if (mine === askedFor.current) setAsking({ name: f.name, what: 'restore', newer });
   };
 
   const files = status?.files ?? [];
@@ -73,7 +81,7 @@ export function DatabaseBackups({ config, onToggle }: { config: LaymanConfig; on
                       {f.restorable && (
                         <button disabled={busy} aria-label={`Restore the ${KIND_WORDS[f.kind]} of ${fileWords(f)}`} onClick={() => void askRestore(f)} style={ROW_BUTTON}>Restore…</button>
                       )}
-                      <button disabled={busy} aria-label={`Delete the ${KIND_WORDS[f.kind]} of ${fileWords(f)}`} onClick={() => setAsking({ name: f.name, what: 'delete' })} style={ROW_BUTTON}>Delete…</button>
+                      <button disabled={busy} aria-label={`Delete the ${KIND_WORDS[f.kind]} of ${fileWords(f)}`} onClick={() => ask({ name: f.name, what: 'delete' })} style={ROW_BUTTON}>Delete…</button>
                     </span>
                   )}
                 </div>
@@ -87,15 +95,15 @@ export function DatabaseBackups({ config, onToggle }: { config: LaymanConfig; on
                     </span>
                     <button
                       onClick={() => {
-                        setAsking(null);
+                        ask(null);
                         if (asking.what === 'restore') { setError(null); void run('restore', f.name).then(refresh); }
-                        else void attempt(() => removeBackup(f.name));
+                        else void attempt(() => removeBackup(f.name)).then(onDeleted);
                       }}
                       style={asking.what === 'delete' ? { ...ROW_BUTTON, borderColor: 'var(--error)', color: 'var(--error)' } : ROW_BUTTON}
                     >
                       {asking.what === 'delete' ? 'Delete it' : 'Restore it'}
                     </button>
-                    <button onClick={() => setAsking(null)} style={ROW_BUTTON}>Cancel</button>
+                    <button onClick={() => ask(null)} style={ROW_BUTTON}>Cancel</button>
                   </div>
                 )}
               </li>

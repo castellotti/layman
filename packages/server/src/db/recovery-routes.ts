@@ -128,7 +128,7 @@ export function registerDbBackupRoutes(
   control: RecoveryControl,
   { getConfig, live }: {
     getConfig: () => LaymanConfig;
-    live?: { backups: DatabaseBackups; eventsSince: (at: number) => number | null };
+    live?: { backups: DatabaseBackups; eventsSince: (file: DatabaseFile) => number | null };
   },
 ): void {
   const refusal = (request: FastifyRequest): { code: number; error: string } | null => {
@@ -148,6 +148,8 @@ export function registerDbBackupRoutes(
     const no = refusal(request);
     if (no) return reply.status(no.code).send({ error: no.error });
     if (!find(request.params.name)?.restorable) return reply.status(404).send(NOT_FOUND);
+    // Another program may be writing to a file that is only locked.
+    if (control.mode === 'recovery' && !control.damaged) return reply.status(409).send({ error: 'The database file is not damaged, so it stays in place.' });
     control.request('restore', request.params.name);
     return reply.status(202).send({ instance: control.instance });
   });
@@ -156,7 +158,7 @@ export function registerDbBackupRoutes(
 
   fastify.get<{ Params: { name: string } }>('/api/db/backups/:name/since', async (request, reply) => {
     const file = find(request.params.name);
-    return file ? { events: live.eventsSince(file.at) } : reply.status(404).send(NOT_FOUND);
+    return file ? { events: live.eventsSince(file) } : reply.status(404).send(NOT_FOUND);
   });
 
   /** Answers at once; `running` and `error` in the list say how it went. */

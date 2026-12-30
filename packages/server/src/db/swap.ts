@@ -22,6 +22,13 @@ export type SwapOp = 'start-empty' | 'restore' | 'undo';
 /** What the database moved away is called, by what took its place. */
 const ASIDE: Record<SwapOp, string> = { 'start-empty': 'damaged', restore: 'before-restore', undo: 'before-undo' };
 
+/** What is known of the database being moved away. */
+export interface Outgoing {
+  counts: RecordedCounts | null;
+  /** It could not be opened: it is named so, or it would be offered as one to restore. */
+  damaged?: boolean;
+}
+
 interface PendingSwap {
   op: SwapOp;
   at: number;
@@ -166,12 +173,12 @@ export function finishPendingSwap(dbPath: string): SwapOp | null {
   return state.pending.op;
 }
 
-function begin(dbPath: string, op: SwapOp, now: number, counts: RecordedCounts | null, incoming: string | null): LastSwap {
+function begin(dbPath: string, op: SwapOp, now: number, { counts, damaged }: Outgoing, incoming: string | null): LastSwap {
   const state = loadState(dbPath);
   if (state.pending) throw new Error('another change of the database is not finished');
   const dir = backupsDirOf(dbPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const name = `layman-${backupStamp(now)}-${ASIDE[op]}`;
+  const name = `layman-${backupStamp(now)}-${damaged ? 'damaged' : ASIDE[op]}`;
   let aside = `${name}.db`;
   for (let n = 2; PARTS.some((part) => existsSync(join(dir, aside + part))); n++) aside = `${name}-${n}.db`;
   const next: SwapState = { ...state, pending: { op, at: now, phase: 'aside', aside, incoming, counts } };
@@ -182,23 +189,23 @@ function begin(dbPath: string, op: SwapOp, now: number, counts: RecordedCounts |
 
 /** Keep the database in `backups/` and leave an empty one in its place. The database must be closed. */
 export function startEmpty(dbPath: string, now = Date.now()): LastSwap {
-  return begin(dbPath, 'start-empty', now, null, null);
+  return begin(dbPath, 'start-empty', now, { counts: null }, null);
 }
 
 /**
  * Put a backup in the database's place, keeping the database in `backups/`. Must be closed.
  * @param copy the name of a copy to use up (`prepareRestore`), so that the backup itself stays.
  */
-export function restoreBackup(dbPath: string, copy: string, counts: RecordedCounts | null, now = Date.now()): LastSwap {
+export function restoreBackup(dbPath: string, copy: string, outgoing: Outgoing, now = Date.now()): LastSwap {
   if (!FILE_NAME.test(copy) || !existsSync(join(backupsDirOf(dbPath), copy))) throw new Error('the backup is not there');
-  return begin(dbPath, 'restore', now, counts, copy);
+  return begin(dbPath, 'restore', now, outgoing, copy);
 }
 
 /** Put back the database that `startEmpty` or `restoreBackup` moved away, keeping the one used since. Must be closed. */
-export function undoSwap(dbPath: string, counts: RecordedCounts | null, now = Date.now()): LastSwap {
+export function undoSwap(dbPath: string, outgoing: Outgoing, now = Date.now()): LastSwap {
   const undo = undoable(dbPath);
   if (!undo) throw new Error('there is nothing to undo');
-  return begin(dbPath, 'undo', now, counts, undo.file);
+  return begin(dbPath, 'undo', now, outgoing, undo.file);
 }
 
 export function lastSwap(dbPath: string): LastSwap | null {

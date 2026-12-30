@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useDbRecovery } from '../../../hooks/useDbRecovery.js';
-import { keptWords, sizeNote } from '../../../lib/db-recovery.js';
+import { TWICE, keptWords, sizeNote } from '../../../lib/db-recovery.js';
 import { sp } from '../../../lib/density.js';
 import { CustomRow, ROW_BUTTON } from './primitives.js';
 
@@ -36,6 +36,7 @@ export function DatabaseUndo() {
           <span style={{ ...FAINT, color: 'var(--text)' }}>
             Put the earlier database back? What was recorded since is kept in a file of its own, not merged.
             {last.op === 'start-empty' && ' Layman will probably show the recovery screen again.'}
+            {status.syncRole === 'remote' && <span style={{ color: 'var(--warn)' }}> {TWICE}</span>}
           </span>
           <button onClick={() => { setConfirming(false); void run('undo'); }} style={ROW_BUTTON}>Put it back</button>
           <button onClick={() => setConfirming(false)} style={ROW_BUTTON}>Cancel</button>
