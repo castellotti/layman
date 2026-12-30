@@ -42,7 +42,8 @@ export function recordedActivityProbe(db: Database): (sessionId: string) => bool
   const stmt = db.prepare(
     `SELECT 1 FROM recorded_events WHERE session_id = ? AND type NOT IN (${quiet.map(() => '?').join(', ')}) LIMIT 1`,
   );
-  return (sessionId) => stmt.get(sessionId, ...quiet) !== undefined;
+  // A watcher's late event must not throw from its timer because the server has stopped.
+  return (sessionId) => db.open && stmt.get(sessionId, ...quiet) !== undefined;
 }
 
 /**
@@ -57,7 +58,7 @@ export function recordedSubagentsProbe(db: Database): (sessionId: string) => str
       WHERE session_id = ? AND json_extract(data_json, '$.subagentId') IS NOT NULL
       GROUP BY sid ORDER BY first`,
   );
-  return (sessionId) => (stmt.all(sessionId) as { sid: string }[]).map((r) => r.sid);
+  return (sessionId) => (db.open ? (stmt.all(sessionId) as { sid: string }[]).map((r) => r.sid) : []);
 }
 
 export class SessionRecorder {

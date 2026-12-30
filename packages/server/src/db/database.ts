@@ -39,11 +39,17 @@ export function openDatabase(onOpen?: (db: Database) => void): Database {
    * be safe and faster. Detect that before changing it back; do not simply
    * assume WAL is the better default.
    */
-  db.pragma('journal_mode = DELETE');
-  db.pragma('foreign_keys = ON');
+  try {
+    db.pragma('journal_mode = DELETE');
+    db.pragma('foreign_keys = ON');
 
-  onOpen?.(db);
-  applyMigrations(db);
+    onOpen?.(db);
+    applyMigrations(db);
+  } catch (err) {
+    // The recovery server may move this file next: no handle may be left on it.
+    db.close();
+    throw err;
+  }
   return db;
 }
 

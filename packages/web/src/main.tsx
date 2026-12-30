@@ -1,6 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App.js';
+import { Root } from './components/recovery/Root.js';
 import './index.css';
 import { applyTheme, rememberedAppearance } from './lib/theme-runtime.js';
 import { DEFAULT_APPEARANCE } from './lib/themes.js';
@@ -17,4 +17,4 @@ if ('Notification' in window && Notification.permission === 'default') {
 const rootEl = document.getElementById('root');
 if (!rootEl) throw new Error('Root element not found');
 
-createRoot(rootEl).render(<App />);
+createRoot(rootEl).render(<Root />);

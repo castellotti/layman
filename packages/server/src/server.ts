@@ -1,7 +1,6 @@
 import Fastify from 'fastify';
 import { leanEvent } from './events/lean.js';
 import cors from '@fastify/cors';
-import staticPlugin from '@fastify/static';
 import websocket from '@fastify/websocket';
 import { existsSync, readFileSync } from 'fs';
 import { join, dirname, resolve } from 'path';
@@ -24,7 +23,11 @@ import { filterPii, filterEventPii, IP_CATEGORIES, redactValue, redactString } f
 import { PII_CATEGORIES, PII_GROUPS } from './pii/categories.js';
 import { scanPii, executePurge } from './pii/purge.js';
 import { updateConfig, saveConfig, resolveHookUrl } from './config/config.js';
-import { openDatabase } from './db/database.js';
+import { openDatabase, type Database } from './db/database.js';
+import { closeWithin } from './http-close.js';
+import { registerWebUi } from './web-ui.js';
+import { registerDbRecoveryRoutes, type RecoveryControl } from './db/recovery-routes.js';
+import { lastSwap, type RecordedCounts } from './db/swap.js';
 import { DatabaseHealth, isCorruption, requireCheck, type DbHealth } from './db/health.js';
 import { ensureHostIdentity } from './sync/identity.js';
 import { SyncJournal } from './sync/journal.js';
@@ -102,10 +105,17 @@ function mergeRecordedCounts(status: SetupStatus, counts: Record<string, number>
 }
 
 export interface LaymanServer {
-  start(): Promise<void>;
+  /** @param port the first port to try, instead of the config's: a restart keeps the one it had. */
+  start(port?: number): Promise<void>;
+  /** Stops everything and closes the database, so its file can be moved. */
   stop(): Promise<void>;
   getPort(): number;
+  /** What the database holds, or null when it cannot be read. */
+  recordedCounts(): RecordedCounts | null;
 }
+
+/** How long a stopping server waits for requests in progress (a model's answer can take minutes). */
+const STOP_GRACE_MS = 5_000;
 
 /**
  * Create and start the server. When start-up itself meets a damaged database (the migrations, the
@@ -113,23 +123,38 @@ export interface LaymanServer {
  * it: require one and start again, once. Without this every restart would fail the same way until
  * the next check is due.
  */
-export async function startServerRepairing(config: LaymanConfig): Promise<LaymanServer> {
+export async function startServerRepairing(
+  config: LaymanConfig,
+  opts: { port?: number; recovery?: RecoveryControl } = {},
+): Promise<LaymanServer> {
   for (let retried = false; ; retried = true) {
     let server: LaymanServer | null = null;
     try {
-      server = createServer(config);
-      await server.start();
+      server = createServer(config, opts.recovery);
+      await server.start(opts.port);
       return server;
     } catch (err) {
+      await server?.stop().catch(() => {});
       if (retried || !isCorruption(err)) throw err;
       console.error(`[db] Starting met a damaged database: ${(err as Error).message}. Checking it and starting again.`);
-      await server?.stop().catch(() => {});
       requireCheck(laymanDbPath());
     }
   }
 }
 
-export function createServer(config: LaymanConfig): LaymanServer {
+/** @param recovery puts back a database that was set aside (`supervisor.ts`); without it there is no such route. */
+export function createServer(config: LaymanConfig, recovery?: RecoveryControl): LaymanServer {
+  const dbHealth = new DatabaseHealth({ dbPath: laymanDbPath() });
+  const db = openDatabase((opened) => dbHealth.attach(opened));
+  try {
+    return buildServer(config, db, dbHealth, recovery);
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+}
+
+function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealth, recovery?: RecoveryControl): LaymanServer {
   const fastify = Fastify({
     logger: {
       level: 'warn',
@@ -138,6 +163,10 @@ export function createServer(config: LaymanConfig): LaymanServer {
     // embed full tool output (large file reads, command stdout, etc.).
     bodyLimit: 10 * 1024 * 1024,
   });
+  const closeFastify = closeWithin(fastify, STOP_GRACE_MS, () => {
+    for (const ws of wsClients) (ws as { terminate?: () => void }).terminate?.();
+  });
+  let stopping = false;
 
   const eventStore = new EventStore();
   const pendingManager = new PendingApprovalManager(config.hookTimeout);
@@ -247,7 +276,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     },
     getVpnDomains: () => getConfig().glove.network.vpnDomains ?? [],
     // Rollups kept across restarts (netobs/persist.ts), only while recording is on,
-    // never synced. `db` is opened below; the history is first used when polling starts.
+    // never synced. The history is first used when polling starts.
     history: {
       enabled: () => getConfig().sessionRecording,
       load: () => netHistory().load(),
@@ -279,8 +308,6 @@ export function createServer(config: LaymanConfig): LaymanServer {
   const claudeCodeWatcher = new ClaudeCodeSessionWatcher(eventStore, gate, getConfig, [gloveSource], recordedCursor);
 
   // Persistent storage
-  const dbHealth = new DatabaseHealth({ dbPath: laymanDbPath() });
-  const db = openDatabase((opened) => dbHealth.attach(opened));
   // Establish this host's identity before any recorded-data write, so the sync
   // journal triggers can stamp rows with the local host id (see sync/identity.ts).
   ensureHostIdentity(config, db);
@@ -336,6 +363,8 @@ export function createServer(config: LaymanConfig): LaymanServer {
   let makeSyncClient: (() => SyncClient) | null = null;
 
   function reconcileSync(): void {
+    // A settings change that arrives while stopping must not start it again.
+    if (stopping) return;
     const wantRemote = getConfig().sync.role === 'remote'
       && !!getConfig().sync.centralUrl
       && !!getConfig().sync.token
@@ -398,6 +427,16 @@ export function createServer(config: LaymanConfig): LaymanServer {
     process.exit(1);
   }
 
+  /**
+   * Work nothing waits for. `stop()` closes the database under it, which ends it at its next
+   * statement: an import or a scan is repeated at the next start. That must not end the process.
+   */
+  function detached(where: string, work: Promise<unknown>): void {
+    work.catch((err: unknown) => {
+      if (db.open && !dbHealth.report(err, where)) console.error(`[layman] ${where} failed:`, err);
+    });
+  }
+
   // Now that broadcast exists, create the DriftMonitor
   driftMonitor = new DriftMonitor(eventStore, analysisEngine, pendingManager, getConfig, broadcast);
 
@@ -408,7 +447,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     if (syncStatusTimer) return;
     syncStatusTimer = setTimeout(() => {
       syncStatusTimer = null;
-      if (!syncPusher) return;
+      if (!syncPusher || !db.open) return;
       const pull = syncPuller?.status();
       broadcast({ type: 'sync:status', status: { ...syncPusher.status(), ...(pull ? { pull } : {}) } });
     }, 1000);
@@ -418,7 +457,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     if (syncHostsTimer) return;
     syncHostsTimer = setTimeout(() => {
       syncHostsTimer = null;
-      broadcast({ type: 'sync:hosts', hosts: hostsWithStats(db) });
+      if (db.open) broadcast({ type: 'sync:hosts', hosts: hostsWithStats(db) });
     }, 5000);
   }
   // The push apply defers per-batch stats (deferStats) to avoid an O(n²) recompute
@@ -429,6 +468,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
     if (hostStatsTimers.has(hostId)) return;
     hostStatsTimers.set(hostId, setTimeout(() => {
       hostStatsTimers.delete(hostId);
+      if (!db.open) return;
       try { updateHostStats(db, hostId); } catch (err) { dbHealth.report(err, 'Host statistics'); }
       broadcastSyncHosts();
     }, 3000));
@@ -683,39 +723,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
       laymanVersion: SERVER_VERSION,
     });
 
-    // Serve static web UI
-    const webDistPath = join(__dirname, '..', '..', '..', 'web-dist');
-    const fallbackPath = join(__dirname, '..', 'web-dist');
-
-    const staticPath = existsSync(webDistPath)
-      ? webDistPath
-      : existsSync(fallbackPath)
-        ? fallbackPath
-        : null;
-
-    if (staticPath) {
-      await fastify.register(staticPlugin, {
-        root: staticPath,
-        prefix: '/',
-        decorateReply: true,
-      });
-
-      // SPA fallback: deep links like /s/<id>/t/<id> are client-side routes, so
-      // any unmatched GET that isn't an API/hook/ws path serves index.html and
-      // lets the app resolve it. Without this, reloading a deep link 404s.
-      fastify.setNotFoundHandler((request, reply) => {
-        const path = request.url.split('?')[0];
-        const isAppRoute =
-          request.method === 'GET' &&
-          !path.startsWith('/api/') &&
-          !path.startsWith('/hooks/') &&
-          !path.startsWith('/styx/') &&
-          path !== '/ws';
-
-        if (isAppRoute) return reply.sendFile('index.html');
-        return reply.status(404).send({ error: 'Not found' });
-      });
-    }
+    await registerWebUi(fastify);
   }
 
   function registerRoutes(): void {
@@ -855,6 +863,8 @@ export function createServer(config: LaymanConfig): LaymanServer {
       if (typeof checkedAt !== 'number') return reply.status(400).send({ error: 'checkedAt is required' });
       return dbHealthDto(dbHealth.dismiss(checkedAt));
     });
+
+    if (recovery) registerDbRecoveryRoutes(fastify, recovery, { getConfig });
 
     // Health check
     fastify.get('/api/health', async () => ({ status: 'ok', version: SERVER_VERSION }));
@@ -2215,7 +2225,7 @@ export function createServer(config: LaymanConfig): LaymanServer {
   let resolvedPort = config.port;
 
   return {
-    async start() {
+    async start(firstPort = config.port) {
       process.on('uncaughtException', onUncaught);
       await registerPlugins();
       registerRoutes();
@@ -2227,49 +2237,71 @@ export function createServer(config: LaymanConfig): LaymanServer {
       syncMaintenanceTimer = setInterval(() => dbHealth.guard('Sync log maintenance', runSyncMaintenance), SYNC_MAINTENANCE_MS);
 
       if (getConfig().recordingRecovery && getConfig().sessionRecording) {
-        void recoverSessionGaps(db, eventStore).then(({ events, sessions }) => {
+        detached('The recording recovery scan', recoverSessionGaps(db, eventStore).then(({ events, sessions }) => {
           if (events > 0) console.log(`[recovery] Startup scan filled ${events} events across ${sessions} session${sessions === 1 ? '' : 's'}`);
-        });
+        }));
       }
 
-      if (getConfig().historyImport) {
-        void importHistoricalSessions(db, eventStore, recorder, { gloveRoots: gloveSource.roots() }).then(({ discovered, totalEvents }) => {
+      // Central already holds these sessions under the ids they were recorded with: importing them into a
+      // remote that started empty would send every event a second time, under the transcript's ids.
+      const heldImport = getConfig().sync.role === 'remote' && lastSwap(laymanDbPath())?.op === 'start-empty';
+      if (getConfig().historyImport && heldImport) {
+        console.log('[import] Automatic history import is off since this sync remote started with an empty database');
+      } else if (getConfig().historyImport) {
+        detached('The history import', importHistoricalSessions(db, eventStore, recorder, { gloveRoots: gloveSource.roots() }).then(({ discovered, totalEvents }) => {
           if (discovered > 0) console.log(`[import] Discovered ${discovered} historical sessions (${totalEvents} events)`);
-        });
+        }));
       }
 
       // Try ports sequentially if default is taken
-      for (let portAttempt = config.port; portAttempt <= config.port + 9; portAttempt++) {
+      for (let portAttempt = firstPort; portAttempt <= firstPort + 9; portAttempt++) {
         try {
           await fastify.listen({ port: portAttempt, host: config.host });
           resolvedPort = portAttempt;
-          if (portAttempt !== config.port) {
-            console.log(`Port ${config.port} in use, using port ${portAttempt}`);
+          if (portAttempt !== firstPort) {
+            console.log(`Port ${firstPort} in use, using port ${portAttempt}`);
           }
           break;
         } catch (err) {
-          if (portAttempt === config.port + 9) throw err;
+          if (portAttempt === firstPort + 9) throw err;
           await fastify.close();
         }
       }
     },
 
     async stop() {
-      process.off('uncaughtException', onUncaught);
+      stopping = true;
       vibeWatcher.stop();
       piWatcher.stop();
       claudeCodeWatcher.stop();
-      netObs.stop();
       liveStreams.stop();
       syncPusher?.stop();
       syncPuller?.stop();
       if (syncMaintenanceTimer) clearInterval(syncMaintenanceTimer);
-      if (syncStatusTimer) { clearTimeout(syncStatusTimer); syncStatusTimer = null; }
-      if (syncHostsTimer) { clearTimeout(syncHostsTimer); syncHostsTimer = null; }
-      if (remotePresenceTimer) { clearTimeout(remotePresenceTimer); remotePresenceTimer = null; }
-      for (const t of hostStatsTimers.values()) clearTimeout(t);
-      hostStatsTimers.clear();
-      await fastify.close();
+      try {
+        // A waiting agent holds its request open for up to `hookTimeout`, and closing waits for it.
+        pendingManager.close();
+        await closeFastify();
+      } finally {
+        // The last requests are answered, so nothing starts these timers again. It saves the network history.
+        dbHealth.guard('Network history', () => netObs.stop());
+        if (syncStatusTimer) { clearTimeout(syncStatusTimer); syncStatusTimer = null; }
+        if (syncHostsTimer) { clearTimeout(syncHostsTimer); syncHostsTimer = null; }
+        if (remotePresenceTimer) { clearTimeout(remotePresenceTimer); remotePresenceTimer = null; }
+        for (const t of hostStatsTimers.values()) clearTimeout(t);
+        hostStatsTimers.clear();
+        db.close();
+        process.off('uncaughtException', onUncaught);
+      }
+    },
+
+    recordedCounts() {
+      try {
+        const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+        return { sessions: count('recorded_sessions'), events: count('recorded_events') };
+      } catch {
+        return null;
+      }
     },
 
     getPort() {
