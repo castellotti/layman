@@ -9,6 +9,10 @@ import { SyncJournal } from '../sync/journal.js';
 import { loadConfig, setConfig } from '../config/config.js';
 import { createServer, startServerRepairing } from '../server.js';
 
+// A test worker's homedir() ignores a stubbed HOME, and a started server's watchers would read the real one.
+const home = vi.hoisted(() => ({ dir: '/nonexistent' }));
+vi.mock('os', async (original) => ({ ...await original<typeof import('os')>(), homedir: () => home.dir }));
+
 let dir: string;
 let dbPath: string;
 let db: Database;
@@ -255,7 +259,7 @@ describe('DatabaseHealth', () => {
 describe('startServerRepairing', () => {
   it('repairs damage that start-up itself meets, though the last check is recent', async () => {
     vi.stubEnv('LAYMAN_DATA_DIR', dir);
-    vi.stubEnv('HOME', dir);
+    home.dir = dir;
     health().attach(db);
     db.exec(`INSERT INTO recorded_sessions(session_id, started_at, last_seen, host_id) VALUES ('s1', 1, 1, 'h'), ('s2', 1, 1, 'h');
       INSERT INTO recorded_events(id, session_id, type, timestamp, data_json) VALUES ('e1', 's1', 'user_prompt', 1, '{}')`);

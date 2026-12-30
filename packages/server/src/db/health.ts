@@ -140,6 +140,11 @@ export function requireCheck(dbPath: string): void {
   if (kept.state !== 'unchecked') writeState(path, { ...kept, checkedAt: 0 });
 }
 
+/** Forget the last check: another file is in the database's place. */
+export function resetHealth(dbPath: string): void {
+  rmSync(statePathOf(dbPath), { force: true });
+}
+
 /** Emits `changed` with the new `DbHealth`. */
 export class DatabaseHealth extends EventEmitter {
   private db: Database | null = null;

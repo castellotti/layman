@@ -1,0 +1,69 @@
+/** Recovering a database that cannot be opened: the server's status, the calls, and the words. */
+import { formatBytes } from './net-format.js';
+
+export type RecoveryAction = 'start-empty' | 'undo' | 'retry';
+
+/** Mirrors `DbRecoveryStatus` in packages/server/src/db/recovery-routes.ts. */
+export interface DbRecoveryStatus {
+  mode: 'running' | 'recovery';
+  /** Changes at each start of a server. */
+  instance: number;
+  busy: boolean;
+  /** Why the database could not be opened. */
+  error: string | null;
+  /** Why the last action did not happen. */
+  actionError: string | null;
+  missedHooks: number;
+  file: string;
+  bytes: number | null;
+  syncRole: 'standalone' | 'central' | 'remote';
+  undo: { file: string; bytes: number | null; at: number } | null;
+  last: { op: 'start-empty' | 'undo'; at: number; file: string; counts: { sessions: number; events: number } | null } | null;
+}
+
+const plural = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
+
+/** The size in brackets, or nothing when the file is not there. */
+export const sizeNote = (bytes: number | null): string => (bytes === null ? '' : ` (${formatBytes(bytes)})`);
+
+/** What is not recorded while the recovery screen is up. */
+export function missedWords(n: number): string {
+  return n === 0
+    ? 'Your agents carry on as usual, but nothing they do is recorded until this is settled.'
+    : `Your agents carry on as usual, but nothing they do is recorded until this is settled: ${plural(n, 'event')} so far.`;
+}
+
+/** What the database set aside by an Undo held. */
+export function keptWords(last: NonNullable<DbRecoveryStatus['last']>): string {
+  return last.counts ? `${plural(last.counts.sessions, 'session')} and ${plural(last.counts.events, 'event')}` : 'what was recorded in between';
+}
+
+/** What starting empty does to sync, which a database's loss reaches on other machines too. */
+export function syncWarning(role: DbRecoveryStatus['syncRole']): string | null {
+  if (role !== 'central') return null;
+  return 'This machine is the central one of a multi-host sync. Starting empty also forgets the other machines: '
+    + 'give each a new token in Settings → Sync, then use “Re-send everything” on it (and “Re-download mirror”, if it mirrors), or central stays empty.';
+}
+
+export async function fetchRecovery(signal?: AbortSignal): Promise<DbRecoveryStatus> {
+  const res = await fetch('/api/db/recovery', { signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return await res.json() as DbRecoveryStatus;
+}
+
+const WAIT_MS = 120_000;
+const POLL_MS = 500;
+
+/** Ask for a change, then wait for the server that starts after it. Throws when it was refused or never came. */
+export async function runRecovery(action: RecoveryAction): Promise<DbRecoveryStatus> {
+  const res = await fetch(`/api/db/recovery/${action}`, { method: 'POST' });
+  const body = await res.json().catch(() => ({})) as { error?: string; instance?: number };
+  if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+  for (const until = Date.now() + WAIT_MS; Date.now() < until;) {
+    await new Promise((r) => setTimeout(r, POLL_MS));
+    // No answer while the server is down in between.
+    const status = await fetchRecovery().catch(() => null);
+    if (status && status.instance !== body.instance && !status.busy) return status;
+  }
+  throw new Error('Layman did not come back. Its log says why.');
+}

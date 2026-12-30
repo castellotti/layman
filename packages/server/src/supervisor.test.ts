@@ -1,0 +1,193 @@
+import BetterSqlite3 from 'better-sqlite3';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs';
+import { createServer as createHttpServer } from 'http';
+import type { AddressInfo } from 'net';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DbRecoveryStatus } from './db/recovery-routes.js';
+import { applyMigrations } from './db/database.js';
+import { loadConfig, setConfig } from './config/config.js';
+import { startSupervised, type Supervised } from './supervisor.js';
+
+// A test worker's homedir() ignores a stubbed HOME, and the watchers would read the real one.
+const home = vi.hoisted(() => ({ dir: '/nonexistent' }));
+vi.mock('os', async (original) => ({ ...await original<typeof import('os')>(), homedir: () => home.dir }));
+
+let dir: string;
+let dbPath: string;
+let server: Supervised | null;
+const onFatal = vi.fn();
+
+const freePort = () => new Promise<number>((resolve) => {
+  const s = createHttpServer().listen(0, '127.0.0.1', () => {
+    const { port } = s.address() as AddressInfo;
+    s.close(() => resolve(port));
+  });
+});
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'layman-supervisor-'));
+  home.dir = dir;
+  dbPath = join(dir, 'layman.db');
+  vi.stubEnv('LAYMAN_DATA_DIR', dir);
+  for (const m of ['log', 'warn', 'error'] as const) vi.spyOn(console, m).mockImplementation(() => {});
+  const config = await loadConfig({ port: await freePort(), host: '127.0.0.1', open: false });
+  setConfig({ ...config, sessionRecording: true, autoActivateClients: ['claude-code'] });
+  server = null;
+  onFatal.mockReset();
+});
+afterEach(async () => {
+  await server?.stop();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const start = async () => { server = await startSupervised({ version: '1.0.0', onFatal }); };
+const url = (path: string) => `http://127.0.0.1:${server!.getPort()}${path}`;
+const status = async () => (await fetch(url('/api/db/recovery'))).json() as Promise<DbRecoveryStatus>;
+const post = (path: string, body = '{}', headers: Record<string, string> = {}) =>
+  fetch(url(path), { method: 'POST', body, headers: { 'content-type': 'application/json', ...headers } });
+
+/** Ask for a change and wait for the server that comes after it. */
+async function act(action: string): Promise<DbRecoveryStatus> {
+  const res = await post(`/api/db/recovery/${action}`);
+  expect(res.status, await res.clone().text()).toBe(202);
+  const { instance } = await res.json() as { instance: number };
+  for (let i = 0; i < 200; i++) {
+    const s = await status().catch(() => null);
+    if (s && s.instance !== instance && !s.busy) return s;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error('no new server');
+}
+
+/** A database whose schema page is garbage: nothing in it can be opened. */
+function writeUnopenable(): Buffer {
+  const db = new BetterSqlite3(dbPath);
+  applyMigrations(db);
+  db.close();
+  const bytes = readFileSync(dbPath);
+  bytes.fill(0xff, 100, 4096);
+  writeFileSync(dbPath, bytes);
+  return bytes;
+}
+const record = () => post('/hooks/UserPromptSubmit', JSON.stringify({
+  session_id: 's1', cwd: dir, hook_event_name: 'UserPromptSubmit', prompt: 'hello', transcript_path: join(dir, 'none.jsonl'),
+}));
+
+describe('startSupervised', () => {
+  it('runs the full server, which refuses to give up a database that opens', async () => {
+    await start();
+    expect(await status()).toMatchObject({ mode: 'running', undo: null, last: null, actionError: null });
+    for (const action of ['start-empty', 'retry', 'undo']) expect((await post(`/api/db/recovery/${action}`)).status).toBe(409);
+    expect((await post('/api/db/recovery/other')).status).toBe(404);
+  });
+
+  it.each([
+    ['garbage inside', writeUnopenable],
+    ['not a database at all', () => { writeFileSync(dbPath, Buffer.alloc(8192, 0x41)); }],
+  ])('starts a recovery server instead of failing: %s', async (_name, damage) => {
+    damage();
+    const before = readFileSync(dbPath);
+    await start();
+    const s = await status();
+    expect(s).toMatchObject({ mode: 'recovery', bytes: before.length, undo: null });
+    expect(s.error).toBeTruthy();
+    expect((await fetch(url('/api/health'))).status, 'containers wait for this').toBe(200);
+    expect((await fetch(url('/api/sessions'))).status).toBe(503);
+    expect(readFileSync(dbPath).equals(before), 'untouched').toBe(true);
+  });
+
+  it('answers every harness at once in recovery mode, whatever it sends, and counts it', async () => {
+    writeUnopenable();
+    await start();
+    const big = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', out: 'x'.repeat(12 * 1024 * 1024) });
+    const sent: Array<[string, string, string]> = [
+      ['/hooks/PreToolUse', big, 'application/json'],
+      ['/hooks/PermissionRequest', 'not json', 'application/json'],
+      ['/hooks/cline/PreToolUse', '{}', 'text/plain'],
+      ['/hooks/openwebui', '', 'application/json'],
+      ['/hooks/StreamDelta', '{}', 'application/x-www-form-urlencoded'],
+    ];
+    for (const [path, body, type] of sent) {
+      const res = await post(path, body, { 'content-type': type });
+      expect(res.status, path).toBe(200);
+      expect(await res.json(), path).toEqual({});
+    }
+    expect((await status()).missedHooks).toBe(sent.length);
+  });
+
+  it('starts empty on the same address, and Undo brings the old file back whole', async () => {
+    const damaged = writeUnopenable();
+    await start();
+    const port = server!.getPort();
+
+    const empty = await act('start-empty');
+    expect(empty).toMatchObject({ mode: 'running', actionError: null, last: { op: 'start-empty' } });
+    expect(empty.undo?.bytes).toBe(damaged.length);
+    expect(server!.getPort()).toBe(port);
+    expect((await record()).status).toBe(200);
+
+    const undone = await act('undo');
+    expect(undone).toMatchObject({ mode: 'recovery', undo: null, last: { op: 'undo', counts: { sessions: 1, events: 1 } } });
+    expect(readFileSync(dbPath).equals(damaged)).toBe(true);
+    // What was recorded meanwhile is kept, and readable.
+    const kept = readdirSync(join(dir, 'backups')).filter((f) => f.endsWith('before-undo.db'));
+    expect(kept).toHaveLength(1);
+    const db = new BetterSqlite3(join(dir, 'backups', kept[0]), { readonly: true });
+    expect(db.prepare('SELECT type FROM recorded_events').all()).toEqual([{ type: 'user_prompt' }]);
+    db.close();
+
+    expect((await act('start-empty')).mode).toBe('running');
+    expect(onFatal).not.toHaveBeenCalled();
+  });
+
+  it('tries the file again after the user mended it', async () => {
+    writeUnopenable();
+    await start();
+    expect((await act('retry')).mode).toBe('recovery');
+    rmSync(dbPath);
+    const db = new BetterSqlite3(dbPath);
+    applyMigrations(db);
+    db.close();
+    expect((await act('retry')).mode).toBe('running');
+    expect(existsSync(join(dir, 'backups'))).toBe(false);
+  });
+
+  it('says why nothing changed when the file could not be moved', async () => {
+    const damaged = writeUnopenable();
+    writeFileSync(join(dir, 'backups'), 'a file where the folder belongs');
+    await start();
+    const s = await act('start-empty');
+    expect(s.mode).toBe('recovery');
+    expect(s.actionError).toMatch(/EEXIST|ENOTDIR/);
+    expect(readFileSync(dbPath).equals(damaged)).toBe(true);
+  });
+
+  it('takes a change only from its own page', async () => {
+    writeUnopenable();
+    await start();
+    const from = (origin: string) => post('/api/db/recovery/undo', '{}', { origin }).then((r) => r.status);
+    expect(await from('https://evil.example')).toBe(403);
+    expect(await from('null')).toBe(403);
+    expect(await from(url(''))).toBe(409); // allowed, but there is nothing to undo
+  });
+
+  it('stops without waiting for an agent that waits for approval', async () => {
+    await start();
+    const hook = post('/hooks/PermissionRequest', JSON.stringify({
+      session_id: 's1', cwd: dir, hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm -rf /x' },
+    }));
+    await vi.waitFor(async () => {
+      const { pendingCount } = await (await fetch(url('/api/status'))).json() as { pendingCount: number };
+      expect(pendingCount).toBe(1);
+    });
+    const began = Date.now();
+    await server!.stop();
+    server = null;
+    expect(Date.now() - began).toBeLessThan(3000);
+    expect((await hook).status).toBe(200);
+  });
+});

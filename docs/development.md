@@ -197,8 +197,27 @@ result is in `~/.local/share/layman/db-health.json`.
 - **Anything else** (a table's pages, duplicates under a unique index, no room for the copy): it
   changes nothing and the banner says the database is damaged. Recover it by hand as below.
 
-If the damage is so bad that the migrations cannot run, the server still fails to start and there is
-no banner; the reason is in the log (`make docker-logs`).
+**If the damage is so bad that the database cannot be opened**, Layman serves a recovery screen on the
+same address instead (`supervisor.ts`, `recovery-server.ts`). Every hook gets `{}`, which no harness
+acts on, so agents carry on; nothing they do is recorded, and the screen counts it. It offers:
+
+- **Try again**, for a file you repaired or replaced yourself.
+- **Start empty**: the damaged file, with its journal, moves to `backups/layman-<time>-damaged.db` and
+  Layman goes on with a new database. Settings are kept. **Undo** (Settings → Data → Recording &
+  import) puts it back, and keeps the database used in between as `…-before-undo.db`, not merged.
+  Layman deletes neither file, and **Purge all PII** does not reach them.
+
+It is not offered while the database still opens, because its history can still be read then. Sessions
+that were already running need `/layman` again afterwards, unless their harness activates by itself,
+as after any restart.
+
+On a **central** sync instance, starting empty also forgets the remotes' tokens, and the remotes believe
+that everything was already sent. Give each a new token, then use **Re-send everything** on it (and
+**Re-download mirror** if it mirrors).
+
+The change is a few renames, written first to `db-recovery.json` beside the database, so one that is
+cut short is finished at the next start, before anything else touches the file (`db/swap.ts`). If you
+move a database by hand, move `layman.db-journal` with it when there is one.
 
 The recovery by hand is non-destructive and lost nothing in August:
 
@@ -206,7 +225,7 @@ The recovery by hand is non-destructive and lost nothing in August:
 make docker-stop                                  # stop writes first
 cd ~/.local/share/layman
 mkdir -p layman-backup-$(date +%Y%m%d-%H%M%S)
-cp -p layman.db layman.db-wal layman.db-shm layman-backup-*/   # -wal/-shm may not exist
+cp -p layman.db layman.db-journal layman.db-wal layman.db-shm layman-backup-*/   # only the first always exists
 
 sqlite3 layman.db "PRAGMA integrity_check;"       # confirm the damage
 sqlite3 layman.db ".recover" | sqlite3 layman-recovered.db

@@ -6,6 +6,7 @@ import { RecoveryDialog, ImportDialog, PurgeDialog } from './RecordingDialogs.js
 import { tokenColor } from '../../../lib/tokens.js';
 import { sp, rad } from '../../../lib/density.js';
 import { DatabaseRow } from './DatabaseRow.js';
+import { DatabaseUndo } from './DatabaseUndo.js';
 
 interface PiiCategory {
   id: string;
@@ -236,6 +237,7 @@ export function RecordingSection({
       </CustomRow>
 
       <DatabaseRow />
+      <DatabaseUndo />
 
       {recoveryDialogOpen && (
         <RecoveryDialog

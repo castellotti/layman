@@ -32,6 +32,7 @@ export interface PendingApprovalDTO {
 export class PendingApprovalManager extends EventEmitter {
   private pending = new Map<string, PendingApproval>();
   private hookTimeout: number;
+  private closed = false;
 
   constructor(hookTimeout = 300) {
     super();
@@ -43,6 +44,7 @@ export class PendingApprovalManager extends EventEmitter {
     timeoutOverride?: number,
     options?: { isDriftBlock?: boolean }
   ): Promise<ApprovalDecision> {
+    if (this.closed) return { decision: 'ask' };
     const id = randomUUID();
     let resolve!: (d: ApprovalDecision) => void;
     const promise = new Promise<ApprovalDecision>((r) => {
@@ -121,6 +123,12 @@ export class PendingApprovalManager extends EventEmitter {
       }
     }
     return released;
+  }
+
+  /** The server is stopping: answer every waiting agent, and any that still asks, as the timeout would. */
+  close(): void {
+    this.closed = true;
+    for (const id of [...this.pending.keys()]) this.resolveApproval(id, { decision: 'ask' });
   }
 
   get size(): number {

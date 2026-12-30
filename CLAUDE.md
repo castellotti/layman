@@ -1227,6 +1227,27 @@ Four rules that must not be relaxed casually:
   `startServerRepairing` checks and retries once when start-up itself meets damage (the daily check may not be
   due); `onUncaught` in `server.ts` is the last net, for `SQLITE_CORRUPT*` and `SQLITE_NOTADB` only.
 
+- **One supervisor owns the server's address** (`supervisor.ts`): the full server, or `recovery-server.ts` when
+  opening the database fails with corruption that `startServerRepairing`'s retry did not mend. Changing the database
+  file is always stop, rename, start in the same process (native installs have no restart policy), and the server is
+  rebuilt, never handed another `db`. So `stop()` must really end everything: it answers held approvals
+  (`PendingApprovalManager.close`), cuts off slow requests after 5 s, and closes `db` last. Work nothing awaits goes through
+  `detached()`, and a timer that touches `db` and can fire late checks `db.open`: a throw there would end the process.
+  Restart with the config module's `getConfig()`, not the config the process started with.
+  The recovery server never opens the database, reads no body (nothing may be refused for its size or syntax) and answers
+  every `/hooks/*` with `{}`; never the hook handler's error answer, `ask`, which would interrupt the user. Its
+  `/api/health` is 200, because the Silica container waits for it.
+
+- **The database file is moved only by `db/swap.ts`**, with its `-journal` (`-wal`, `-shm`): kept without it, a half-written
+  transaction reads as real data and `integrity_check` says ok. The step is written to `db-recovery.json` before each half,
+  because the files alone cannot say whose journal lies at the path; `finishPendingSwap` runs before `migrateLegacyData`,
+  which would copy an old `~/.claude/layman.db` into the gap. Nothing is deleted or renamed onto an existing file, and the
+  swap forgets `db-health.json`, which is about the other file. Start empty is refused while the database opens (its history
+  can still be read); the routes (`db/recovery-routes.ts`, `/api/db/recovery*`) take a POST only from Layman's own page,
+  since the main server's CORS allows any origin. The web decides between `App` and `RecoveryScreen` in
+  `components/recovery/Root.tsx`, before `App` mounts and again at each lost connection; the status is fetched, never a
+  WebSocket frame, because the recovery server has no `/ws`.
+
 - **TTS goes through a Layman proxy, not straight to speaches**: speaches only installs
   `CORSMiddleware` when `allow_origins` is configured (`main.py:182`), so a browser `fetch()` from
   the Layman origin to `http://localhost:8000/v1/audio/speech` is blocked out of the box. The proxy

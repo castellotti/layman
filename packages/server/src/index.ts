@@ -6,18 +6,34 @@ import { join, dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { tmpdir } from 'os';
 
-import { startServerRepairing, type LaymanServer } from './server.js';
+import { startSupervised, type Supervised } from './supervisor.js';
+import { finishPendingSwap, swapUnfinished } from './db/swap.js';
 import { HookInstaller, findOrphanedProjectHooks, removeRetiredHooks, repairOrphanedProjectHooks } from './hooks/installer.js';
 import { loadConfig, resolveHookUrl, setConfig } from './config/config.js';
 import { migrateLegacyData, laymanDbPath } from './config/paths.js';
 import type { LaymanConfig } from './config/schema.js';
+
+/** Finish a change of the database file that was cut short (db/swap.ts). */
+function finishDatabaseSwap(): void {
+  const dbPath = laymanDbPath();
+  try {
+    const op = finishPendingSwap(dbPath);
+    if (op) console.log(`[db] Finished a change of the database that was interrupted (${op}).`);
+  } catch (err) {
+    console.error(`[db] A change of the database was interrupted and could not be finished: ${(err as Error).message}`);
+    // Put back as it was: carry on with it. Otherwise nothing may open or create a database there.
+    if (swapUnfinished(dbPath)) process.exit(1);
+  }
+}
 
 /**
  * Move Layman's data/config out of the legacy ~/.claude location on first
  * launch (non-destructive copy). Runs before loadConfig/openDatabase so both
  * read from the new path. No-op once migrated. See config/paths.ts.
  */
-function runDataMigration(): void {
+function prepareData(): void {
+  // First, or the migration would copy an old database into the gap a cut-short swap left.
+  finishDatabaseSwap();
   for (const msg of migrateLegacyData()) console.log(`[layman] ${msg}`);
 }
 
@@ -68,7 +84,7 @@ program
       ...(Object.keys(analysisFlags).length > 0 ? { analysis: analysisFlags as LaymanConfig['analysis'] } : {}),
     };
 
-    runDataMigration();
+    prepareData();
     const config = await loadConfig(cliFlags);
     setConfig(config);
 
@@ -136,7 +152,7 @@ program
       ...(Object.keys(analysisFlags).length > 0 ? { analysis: analysisFlags as LaymanConfig['analysis'] } : {}),
     };
 
-    runDataMigration();
+    prepareData();
     const config = await loadConfig(cliFlags);
     setConfig(config);
 
@@ -198,7 +214,8 @@ program
         console.log(`  Hooks installed: ${setupStatus.hooksInstalled ? 'yes' : 'no'}`);
         console.log(`  Command installed: ${setupStatus.commandInstalled ? 'yes' : 'no'}`);
       } else {
-        console.log('Layman server responded with an error.');
+        const { error } = await response.json().catch(() => ({})) as { error?: string };
+        console.log(error ?? 'Layman server responded with an error.');
       }
     } catch {
       console.log(`Layman is not running at ${url}`);
@@ -219,10 +236,16 @@ program
 async function startServer(
   config: LaymanConfig,
   opts: { noExit?: boolean } = {}
-): Promise<LaymanServer> {
-  let server: LaymanServer;
+): Promise<Supervised> {
+  let server: Supervised;
   try {
-    server = await startServerRepairing(config);
+    server = await startSupervised({
+      version: VERSION,
+      onFatal: (err) => {
+        console.error('Failed to start Layman server again:', err);
+        process.exit(1);
+      },
+    });
   } catch (err) {
     console.error('Failed to start Layman server:', err);
     process.exit(1);
@@ -244,7 +267,9 @@ async function startServer(
   const url = `http://${config.host}:${port}`;
 
   console.log(`\nLayman v${VERSION} running at ${url}`);
-  console.log(`Use /layman in your AI agent to activate monitoring for a session\n`);
+  console.log(server.mode() === 'recovery'
+    ? 'Its database is damaged and cannot be opened: open the address above to recover it.\n'
+    : 'Use /layman in your AI agent to activate monitoring for a session\n');
 
   if (config.open) {
     void openBrowser(url);
@@ -337,6 +362,7 @@ program
   .action(async (options: { apply?: boolean }) => {
     const { openDatabase } = await import('./db/database.js');
     const { findPiReplayDuplicates, deleteEvents } = await import('./db/dedupe.js');
+    finishDatabaseSwap();
     const db = openDatabase();
     try {
       const plan = findPiReplayDuplicates(db);
