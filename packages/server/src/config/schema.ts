@@ -370,6 +370,8 @@ export const LaymanConfigSchema = z.object({
   sessionRecording: z.boolean().default(false),
   recordingRecovery: z.boolean().default(false),
   historyImport: z.boolean().default(false),
+  /** Back the database up once a week while recording is on (`db/backups.ts`). */
+  databaseBackups: z.boolean().default(true),
   piiFilter: z.boolean().default(true),
   showFullCommand: z.boolean().default(false),
   switchToNewestSession: z.boolean().default(false),

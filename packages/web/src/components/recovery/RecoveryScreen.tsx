@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useDbRecovery } from '../../hooks/useDbRecovery.js';
 import { fetchRecovery, missedWords, sizeNote, syncWarning, type DbRecoveryStatus } from '../../lib/db-recovery.js';
+import { useDbBackups } from '../../hooks/useDbBackups.js';
+import { KIND_WORDS, fileWords, restoreSyncWarning } from '../../lib/db-backups.js';
 import { sp, rad } from '../../lib/density.js';
 
 const POLL_MS = 3000;
@@ -37,6 +39,7 @@ function Choice({ title, children }: { title: string; children: React.ReactNode 
 /** All of Layman while its database cannot be opened: what happened, and the ways on. */
 export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
   const { status, setStatus, running, problem, run } = useDbRecovery(initial);
+  const { status: kept } = useDbBackups();
   const [confirming, setConfirming] = useState(false);
   const s = status ?? initial;
   // Only after an action that turned out not to be needed; anything else leaves this screen by itself.
@@ -55,6 +58,9 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
   }, [running, opened, setStatus]);
 
   const sync = syncWarning(s.syncRole);
+  const restoreSync = restoreSyncWarning(s.syncRole);
+  // Undo has its own place above.
+  const restorable = (kept?.files ?? []).filter((f) => f.restorable && !f.undo);
   const busy = running !== null;
 
   if (opened) {
@@ -75,7 +81,7 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
       {s.error && <p style={{ ...P, color: 'var(--text-muted)' }}>SQLite says: <span style={PATH}>{s.error}</span></p>}
 
       {problem && <p role="alert" style={{ ...P, color: 'var(--error)' }}>{problem}</p>}
-      {busy && <p role="status" style={{ ...P, color: 'var(--text-muted)' }}>Restarting Layman…</p>}
+      {busy && <p role="status" style={{ ...P, color: 'var(--text-muted)' }}>{running === 'restore' ? 'Checking the backup, then restarting Layman…' : 'Restarting Layman…'}</p>}
 
       <div>
         {s.undo && (
@@ -91,8 +97,26 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
           <p style={P}>{s.damaged ? 'If you have repaired or replaced the file yourself, open it again.' : 'Once that is settled, open it again.'}</p>
           <button disabled={busy} onClick={() => void run('retry')} style={BUTTON}>Try again</button>
         </Choice>
+        {s.damaged && restorable.length > 0 && (
+          <Choice title="Restore a backup">
+            <p style={P}>
+              Go on from an earlier copy of the database, which is checked first. What was recorded after it is not in it.
+              The damaged file is kept, and Undo in Settings → Recording &amp; import puts it back.
+            </p>
+            {restoreSync && <p style={{ ...P, color: 'var(--warn)' }}>{restoreSync}</p>}
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0, width: '100%', display: 'flex', flexDirection: 'column', gap: sp(8) }}>
+              {restorable.map((f) => (
+                <li key={f.name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: sp(12) }}>
+                  <span title={f.name} style={P}>{KIND_WORDS[f.kind]}<br /><span style={{ color: 'var(--text-muted)' }}>{fileWords(f)}</span></span>
+                  <button disabled={busy} aria-label={`Restore the ${KIND_WORDS[f.kind]} of ${fileWords(f)}`} onClick={() => void run('restore', f.name)} style={{ ...BUTTON, flexShrink: 0 }}>Restore</button>
+                </li>
+              ))}
+            </ul>
+          </Choice>
+        )}
         {s.damaged && <Choice title="Start empty">
           <p style={P}>
+            {restorable.length > 0 && 'Only if no backup will do. '}
             Go on with a new, empty database. Your settings stay. The damaged file is moved to the <span style={PATH}>backups</span> folder
             beside it, never deleted, and <strong style={{ fontWeight: 600 }}>Undo</strong> in Settings → Recording &amp; import puts it back.
             Sessions already running are recorded again once you use <span style={PATH}>/layman</span> in them, or at once where a harness activates automatically.

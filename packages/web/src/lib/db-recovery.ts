@@ -1,12 +1,12 @@
 /** Recovering a database that cannot be opened: the server's status, the calls, and the words. */
 import { formatBytes } from './net-format.js';
 
-export type RecoveryAction = 'start-empty' | 'undo' | 'retry';
+export type RecoveryAction = 'start-empty' | 'restore' | 'undo' | 'retry';
 
 /** Mirrors `DbRecoveryStatus` in packages/server/src/db/recovery-routes.ts. */
 export interface DbRecoveryStatus {
   mode: 'running' | 'recovery';
-  /** Changes at each start of a server. */
+  /** Changes when an action is over. */
   instance: number;
   busy: boolean;
   /** Why the database could not be opened. */
@@ -20,10 +20,10 @@ export interface DbRecoveryStatus {
   bytes: number | null;
   syncRole: 'standalone' | 'central' | 'remote';
   undo: { file: string; bytes: number | null; at: number } | null;
-  last: { op: 'start-empty' | 'undo'; at: number; file: string; counts: { sessions: number; events: number } | null } | null;
+  last: { op: 'start-empty' | 'restore' | 'undo'; at: number; file: string; counts: { sessions: number; events: number } | null } | null;
 }
 
-const plural = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
+export const plural = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
 
 /** The size in brackets, or nothing when the file is not there. */
 export const sizeNote = (bytes: number | null): string => (bytes === null ? '' : ` (${formatBytes(bytes)})`);
@@ -35,7 +35,7 @@ export function missedWords(n: number): string {
     : `Your agents carry on as usual, but nothing they do is recorded until this is settled: ${plural(n, 'event')} so far.`;
 }
 
-/** What the database set aside by an Undo held. */
+/** What the database that a restore or an Undo set aside held. */
 export function keptWords(last: NonNullable<DbRecoveryStatus['last']>): string {
   return last.counts ? `${plural(last.counts.sessions, 'session')} and ${plural(last.counts.events, 'event')}` : 'what was recorded in between';
 }
@@ -60,9 +60,13 @@ export async function fetchRecovery(signal?: AbortSignal): Promise<DbRecoverySta
 const WAIT_MS = 120_000;
 const POLL_MS = 500;
 
-/** Ask for a change, then wait for the server that starts after it. Throws when it was refused or never came. */
-export async function runRecovery(action: RecoveryAction): Promise<DbRecoveryStatus> {
-  const res = await fetch(`/api/db/recovery/${action}`, { method: 'POST' });
+/**
+ * Ask for a change, then wait until it is over. Throws when it was refused or Layman never came back.
+ * @param backup the name of the one to restore.
+ */
+export async function runRecovery(action: RecoveryAction, backup = ''): Promise<DbRecoveryStatus> {
+  const res = await fetch(
+    action === 'restore' ? `/api/db/backups/${encodeURIComponent(backup)}/restore` : `/api/db/recovery/${action}`, { method: 'POST' });
   const body = await res.json().catch(() => ({})) as { error?: string; instance?: number };
   if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
   for (const until = Date.now() + WAIT_MS; Date.now() < until;) {

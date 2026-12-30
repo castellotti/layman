@@ -1241,6 +1241,16 @@ Four rules that must not be relaxed casually:
   every `/hooks/*` with `{}`; never the hook handler's error answer, `ask`, which would interrupt the user. Its
   `/api/health` is 200, because the Silica container waits for it.
 
+- **A backup has its final name only once it passed `integrity_check`** (`db/backups.ts`), so `-scheduled` and `-manual` mean
+  sound, and pruning happens only after that: a copy of a damaged database must never displace a good one. The copy is
+  `db.backup()` on the one connection (a second connection would restart it at every write and hold a read lock); the
+  check is a worker started from text (`eval`), because the server is one bundled file. Pruning never touches a scheduled backup from before
+  the last swap or a `records-missing` copy (they hold the only history), nor any other kind. `stop()` awaits
+  `backups.stop()` before `db.close()`. Restore puts a *checked copy* (`-restoring`) in place through `swap.ts`, never the backup itself,
+  and prepares it while the old server still runs, so a bad backup costs no restart. Every route that changes a file
+  goes through `fromOwnPage`; names come from `listBackups`, never from the request. `executePurge` needs `secure_delete`,
+  or the purged text stays in free pages that every backup copies.
+
 - **The database file is moved only by `db/swap.ts`**, with its `-journal` (`-wal`, `-shm`): kept without it, a half-written
   transaction reads as real data and `integrity_check` says ok. The step is written to `db-recovery.json` before each half,
   because the files alone cannot say whose journal lies at the path; `finishPendingSwap` runs before `migrateLegacyData`,

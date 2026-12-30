@@ -264,6 +264,13 @@ export function executePurge(db: Database): PiiPurgeResult {
     }
   });
 
-  tx();
+  // Without this SQLite leaves the old text in the file's free space, which every later backup copies.
+  const secure = db.pragma('secure_delete', { simple: true });
+  db.pragma('secure_delete = ON');
+  try {
+    tx();
+  } finally {
+    db.pragma(`secure_delete = ${secure}`);
+  }
   return { redacted };
 }

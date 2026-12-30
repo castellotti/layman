@@ -192,10 +192,32 @@ result is in `~/.local/share/layman/db-health.json`.
   `REINDEX` on those indexes, checks again, and says so in a banner. The newest two of these copies
   are kept. If an index listed rows its table no longer has, those records may have been lost before
   the repair: the banner gives the number, and that copy (`…-records-missing.db`) is never deleted.
-  The copies hold everything the database held, and a later **Purge all PII** does not reach them:
-  delete them by hand if that matters.
+  The copies hold everything the database held: **Purge all PII** leaves them alone unless you tick
+  “Also delete … in the backups folder”.
 - **Anything else** (a table's pages, duplicates under a unique index, no room for the copy): it
   changes nothing and the banner says the database is damaged. Recover it by hand as below.
+
+**Backups** (`db/backups.ts`; Settings → Data → Recording & import → **Database backups**). While recording is
+on, Layman backs the database up once a week and keeps the newest two (`databaseBackups: false` turns it off).
+**Back up now** makes one that is never deleted by itself. They lie in `backups/` as `layman-<time>-scheduled.db`
+and `…-manual.db`, and each takes as much room as the database.
+
+- The copy is SQLite's online backup, a few pages at a time, so agents and the page carry on and what is recorded
+  meanwhile is in it. For 750 MB, copy and check took 3 s natively and 11 s in Docker on macOS; a hook sent
+  meanwhile waited 0.2 s at worst.
+- Each copy is checked (`integrity_check`, in a worker thread) before it gets its name and before an older one is
+  deleted. A copy that fails is thrown away and the database itself is checked. None is made while the database is
+  known to be damaged.
+- Weekly backups from before the database was replaced (Start empty, a restore, Undo), or before records were
+  found missing, are kept until you delete them: newer ones do not hold that history.
+
+**Restore…** copies the backup, checks the copy, and puts it in the database's place in the running process. It
+needs free room for that copy. The backup stays, and the database in use until then moves to
+`…-before-restore.db`, where **Undo** finds it. What was recorded after the backup is not merged in. The
+recovery screen offers Restore too. On a sync **central**, the remotes believe that they already sent what came
+after the backup: use **Re-send everything** on each (and **Re-download mirror** if it mirrors). On a
+**remote**, central keeps the newer events under their own ids, so reading transcripts at startup stays off until
+an Undo, and **Import session history** should not be used there.
 
 **If the damage is so bad that the database cannot be opened**, Layman serves a recovery screen on the
 same address instead (`supervisor.ts`, `recovery-server.ts`). Every hook gets `{}`, which no harness
@@ -205,7 +227,8 @@ acts on, so agents carry on; nothing they do is recorded, and the screen counts 
 - **Start empty**: the damaged file, with its journal, moves to `backups/layman-<time>-damaged.db` and
   Layman goes on with a new database. Settings are kept. **Undo** (Settings → Data → Recording &
   import) puts it back, and keeps the database used in between as `…-before-undo.db`, not merged.
-  Layman deletes neither file, and **Purge all PII** does not reach them.
+  Layman deletes neither file by itself.
+- **Restore a backup**, when there is one.
 
 It is not offered while the database still opens, because its history can still be read then, nor for a file
 that is locked or not readable rather than damaged. Sessions

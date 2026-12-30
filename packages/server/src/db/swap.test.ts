@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { finishPendingSwap, lastSwap, startEmpty, swapUnfinished, undoStartEmpty, undoable } from './swap.js';
+import { finishPendingSwap, lastSwap, restoreBackup, startEmpty, swapUnfinished, undoSwap, undoable } from './swap.js';
 
 vi.mock('fs', async (original) => {
   const real = await original<typeof import('fs')>();
@@ -36,7 +36,7 @@ const contents = () => {
   return all.filter((t) => t !== '').sort();
 };
 
-describe('startEmpty and undoStartEmpty', () => {
+describe('startEmpty and undoSwap', () => {
   it('moves the database and its journal away together, and back', () => {
     write(dbPath, 'old');
     write(`${dbPath}-journal`, 'old journal');
@@ -50,14 +50,14 @@ describe('startEmpty and undoStartEmpty', () => {
 
     write(dbPath, 'new');
     write(join(dir, 'db-health.json'), '{}');
-    const back = undoStartEmpty(dbPath, { sessions: 2, events: 9 }, AT + 1000);
+    const back = undoSwap(dbPath, { sessions: 2, events: 9 }, AT + 1000);
     expect(read(dbPath)).toBe('old');
     expect(read(`${dbPath}-journal`)).toBe('old journal');
     expect(existsSync(join(dir, 'db-health.json'))).toBe(false);
     expect(read(join(dir, 'backups', back.file))).toBe('new');
     expect(lastSwap(dbPath)).toMatchObject({ op: 'undo', counts: { sessions: 2, events: 9 } });
     expect(undoable(dbPath)).toBeNull();
-    expect(() => undoStartEmpty(dbPath, null)).toThrow('nothing to undo');
+    expect(() => undoSwap(dbPath, null)).toThrow('nothing to undo');
   });
 
   it('leaves a real empty database, and offers no Undo once the old file is gone', () => {
@@ -144,7 +144,7 @@ describe('a swap cut short', () => {
         startEmpty(dbPath, AT);
         write(dbPath, 'new');
       },
-      () => undoStartEmpty(dbPath, null, AT + 1000),
+      () => undoSwap(dbPath, null, AT + 1000),
       () => {
         const begun = swapUnfinished(dbPath);
         finishPendingSwap(dbPath);
@@ -152,6 +152,30 @@ describe('a swap cut short', () => {
         expect(existsSync(`${dbPath}-journal`)).toBe(begun);
         expect(contents()).toEqual(['new', 'old', 'old journal']);
         if (begun) expect(existsSync(join(dir, 'backups', `${lastSwap(dbPath)!.file}-journal`))).toBe(false);
+      },
+    );
+    expect(steps).toBeGreaterThanOrEqual(6);
+  });
+
+  it('finishes a restore, and Undo brings back what it replaced', () => {
+    const copy = 'layman-20260101T000000Z-restoring.db';
+    const steps = atEveryStep(
+      () => {
+        write(dbPath, 'old'); write(`${dbPath}-journal`, 'old journal');
+        mkdirSync(join(dir, 'backups'), { recursive: true });
+        write(join(dir, 'backups', copy), 'backup');
+      },
+      () => restoreBackup(dbPath, copy, null, AT),
+      () => {
+        const begun = swapUnfinished(dbPath);
+        expect(finishPendingSwap(dbPath)).toBe(begun ? 'restore' : null);
+        expect(read(dbPath)).toBe(begun ? 'backup' : 'old');
+        expect(existsSync(`${dbPath}-journal`)).toBe(!begun);
+        expect(contents()).toEqual(['backup', 'old', 'old journal']);
+        if (!begun) return;
+        undoSwap(dbPath, null, AT + 1000);
+        expect(read(dbPath)).toBe('old');
+        expect(read(`${dbPath}-journal`)).toBe('old journal');
       },
     );
     expect(steps).toBeGreaterThanOrEqual(6);
@@ -171,7 +195,7 @@ describe('a swap cut short', () => {
         realRename(from, to);
       });
       let failed = false;
-      try { undoStartEmpty(dbPath, null, AT + 1000); } catch { failed = true; }
+      try { undoSwap(dbPath, null, AT + 1000); } catch { failed = true; }
       if (!failed) break;
       expect(read(dbPath), `step ${step}`).toBe('new');
       expect(read(`${dbPath}-journal`), `step ${step}`).toBe('new journal');

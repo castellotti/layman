@@ -1,9 +1,10 @@
 import { existsSync } from 'fs';
 import { getConfig } from './config/config.js';
 import { laymanDbPath } from './config/paths.js';
+import { prepareRestore } from './db/backups.js';
 import { isCorruption } from './db/health.js';
 import type { RecoveryAction, RecoveryControl } from './db/recovery-routes.js';
-import { startEmpty, swapUnfinished, undoStartEmpty } from './db/swap.js';
+import { restoreBackup, startEmpty, swapUnfinished, undoSwap } from './db/swap.js';
 import { startRecoveryServer } from './recovery-server.js';
 import { startServerRepairing, type LaymanServer } from './server.js';
 
@@ -42,10 +43,10 @@ export async function startSupervised({ version, onFatal }: {
     damaged: isCorruption(cause), missedHooks: 0,
     instance: ++instance,
     busy: () => change !== null,
-    request(action) {
+    request(action, backup) {
       // Next turn, so that the reply to the request leaves before its server stops.
       change = new Promise<void>((done) => setImmediate(done))
-        .then(() => apply(action))
+        .then(() => apply(action, backup))
         .catch(onFatal)
         .finally(() => { change = null; });
     },
@@ -69,9 +70,22 @@ export async function startSupervised({ version, onFatal }: {
     running = await startRecoveryServer(getConfig, control, { port, version });
   }
 
-  async function apply(action: RecoveryAction): Promise<void> {
+  async function apply(action: RecoveryAction, backup = ''): Promise<void> {
     if (stopping) return;
     const dbPath = laymanDbPath();
+    let copy = '';
+    if (action === 'restore') {
+      // While this server still runs: it takes seconds, and may find that the backup cannot be used.
+      try {
+        copy = await prepareRestore(dbPath, backup);
+      } catch (err) {
+        console.error(`[db] ${backup} was not restored: ${(err as Error).message}`);
+        control.actionError = (err as Error).message;
+        control.instance = ++instance;
+        return;
+      }
+      if (stopping) return;
+    }
     const port = running.getPort();
     const counts = running.recordedCounts?.() ?? null;
     await running.stop();
@@ -86,7 +100,8 @@ export async function startSupervised({ version, onFatal }: {
     let failed: string | null = null;
     try {
       if (action === 'start-empty') startEmpty(dbPath);
-      else if (action === 'undo') undoStartEmpty(dbPath, counts);
+      else if (action === 'restore') restoreBackup(dbPath, copy, counts);
+      else if (action === 'undo') undoSwap(dbPath, counts);
     } catch (err) {
       failed = (err as Error).message;
       console.error(`[db] The database was not changed: ${failed}`);

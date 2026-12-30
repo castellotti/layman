@@ -354,6 +354,8 @@ export interface LaymanConfig {
   sessionRecording: boolean;
   recordingRecovery: boolean;
   historyImport: boolean;
+  /** Back the database up once a week while recording is on. */
+  databaseBackups: boolean;
   piiFilter: boolean;
   showFullCommand: boolean;
   switchToNewestSession: boolean;
