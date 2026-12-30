@@ -10,6 +10,12 @@ export const ROW_STYLE: React.CSSProperties = {
   borderBottom: 'var(--stroke) solid var(--border-subtle)',
 };
 
+/** The small button at the end of a row, or inside a `CustomRow`. */
+export const ROW_BUTTON: React.CSSProperties = {
+  padding: sp('4px 10px'), fontSize: 10.5, fontWeight: 500, borderRadius: rad(5), background: 'var(--bg-card)',
+  border: 'var(--stroke) solid var(--border-strong)', color: 'var(--text)', cursor: 'pointer',
+};
+
 export function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
     <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', paddingBottom: sp(4) }}>

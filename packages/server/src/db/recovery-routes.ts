@@ -4,7 +4,8 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { laymanDbPath } from '../config/paths.js';
 import type { LaymanConfig } from '../config/schema.js';
 import { tildeHostPath } from '../netobs/discovery.js';
-import { backupsDirOf, lastSwap, undoable, type LastSwap, type RecordedCounts, type SwapOp } from './swap.js';
+import { backupsDirOf } from './health.js';
+import { lastSwap, undoable, type LastSwap, type SwapOp } from './swap.js';
 
 /** `retry`: open the database again as it is, for a user who mended the file themselves. */
 export type RecoveryAction = SwapOp | 'retry';
@@ -43,7 +44,7 @@ export interface DbRecoveryStatus {
   /** The database an Undo would put back. */
   undo: { file: string; bytes: number | null; at: number } | null;
   /** The last change made: what was moved away, and when. */
-  last: { op: SwapOp; at: number; file: string; counts: RecordedCounts | null } | null;
+  last: LastSwap | null;
 }
 
 const sizeOf = (path: string): number | null => {
@@ -71,7 +72,7 @@ function status(control: RecoveryControl, config: LaymanConfig): DbRecoveryStatu
     bytes: sizeOf(dbPath),
     syncRole: config.sync.role,
     undo: undo && { file: tildeHostPath(kept(undo)), bytes: sizeOf(kept(undo)), at: undo.at },
-    last: last && { op: last.op, at: last.at, file: tildeHostPath(kept(last)), counts: last.counts },
+    last: last && { ...last, file: tildeHostPath(kept(last)) },
   };
 }
 

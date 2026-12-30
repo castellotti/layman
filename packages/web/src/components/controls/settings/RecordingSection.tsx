@@ -1,7 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import type { ClientMessage } from '../../../lib/ws-protocol.js';
 import type { LaymanConfig } from '../../../lib/types.js';
-import { SectionTitle, SectionIntro, ToggleRow, CustomRow } from './primitives.js';
+import { SectionTitle, SectionIntro, ToggleRow, CustomRow, ROW_BUTTON } from './primitives.js';
 import { RecoveryDialog, ImportDialog, PurgeDialog } from './RecordingDialogs.js';
 import { tokenColor } from '../../../lib/tokens.js';
 import { sp, rad } from '../../../lib/density.js';
@@ -162,7 +162,7 @@ export function RecordingSection({
           <span style={{ fontSize: 12, color: 'var(--text)' }}>Import session history</span>
           <button
             onClick={() => setImportDialogOpen(true)}
-            style={{ padding: sp('4px 10px'), fontSize: 10.5, fontWeight: 500, borderRadius: rad(5), background: 'var(--bg-card)', border: 'var(--stroke) solid var(--border-strong)', color: 'var(--text)', cursor: 'pointer' }}
+            style={ROW_BUTTON}
           >
             Scan
           </button>

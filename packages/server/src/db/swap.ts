@@ -1,6 +1,6 @@
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'fs';
 import { dirname, join } from 'path';
-import { resetHealth } from './health.js';
+import { backupsDirOf, backupStamp, resetHealth } from './health.js';
 
 /**
  * Putting another file in the database's place, and putting the old one back.
@@ -56,7 +56,6 @@ const NONE: SwapState = { v: 1, pending: null, last: null };
 const FILE_NAME = /^layman-[\w-]+\.db$/;
 
 const statePathOf = (dbPath: string) => join(dirname(dbPath), 'db-recovery.json');
-export const backupsDirOf = (dbPath: string) => join(dirname(dbPath), 'backups');
 
 function loadState(dbPath: string): SwapState {
   let kept: Partial<SwapState>;
@@ -169,10 +168,9 @@ function begin(dbPath: string, op: SwapOp, now: number, counts: RecordedCounts |
   if (state.pending) throw new Error('another change of the database is not finished');
   const dir = backupsDirOf(dbPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const stamp = new Date(now).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
-  const kind = op === 'undo' ? 'before-undo' : 'damaged';
-  let aside = `layman-${stamp}-${kind}.db`;
-  for (let n = 2; PARTS.some((part) => existsSync(join(dir, aside + part))); n++) aside = `layman-${stamp}-${kind}-${n}.db`;
+  const name = `layman-${backupStamp(now)}-${op === 'undo' ? 'before-undo' : 'damaged'}`;
+  let aside = `${name}.db`;
+  for (let n = 2; PARTS.some((part) => existsSync(join(dir, aside + part))); n++) aside = `${name}-${n}.db`;
   const next: SwapState = { ...state, pending: { op, at: now, phase: 'aside', aside, incoming, counts } };
   saveState(dbPath, next);
   run(dbPath, next);

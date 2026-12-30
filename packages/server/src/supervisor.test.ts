@@ -63,11 +63,17 @@ async function act(action: string): Promise<DbRecoveryStatus> {
   throw new Error('no new server');
 }
 
-/** A database whose schema page is garbage: nothing in it can be opened. */
-function writeUnopenable(): Buffer {
+/** A database that opens, in place of whatever is there. */
+function writeSound(): void {
+  rmSync(dbPath, { force: true });
   const db = new BetterSqlite3(dbPath);
   applyMigrations(db);
   db.close();
+}
+
+/** A database whose schema page is garbage: nothing in it can be opened. */
+function writeUnopenable(): Buffer {
+  writeSound();
   const bytes = readFileSync(dbPath);
   bytes.fill(0xff, 100, 4096);
   writeFileSync(dbPath, bytes);
@@ -149,10 +155,7 @@ describe('startSupervised', () => {
     writeUnopenable();
     await start();
     expect((await act('retry')).mode).toBe('recovery');
-    rmSync(dbPath);
-    const db = new BetterSqlite3(dbPath);
-    applyMigrations(db);
-    db.close();
+    writeSound();
     expect((await act('retry')).mode).toBe('running');
     expect(existsSync(join(dir, 'backups'))).toBe(false);
   });
@@ -192,10 +195,7 @@ describe('startSupervised', () => {
   it('keeps a file that can be opened again, even when asked to start empty', async () => {
     writeUnopenable();
     await start();
-    rmSync(dbPath);
-    const db = new BetterSqlite3(dbPath);
-    applyMigrations(db);
-    db.close();
+    writeSound();
     const s = await act('start-empty');
     expect(s).toMatchObject({ mode: 'running', last: null });
     expect(s.actionError).toMatch(/opened again/);

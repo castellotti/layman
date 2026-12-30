@@ -14,6 +14,17 @@ const MAIN: React.CSSProperties = { minHeight: '100vh', boxSizing: 'border-box',
 const P: React.CSSProperties = { margin: 0, fontSize: 12, lineHeight: 1.6, color: 'var(--text-body)' };
 const PATH: React.CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 11, overflowWrap: 'anywhere' };
 
+function Page({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <main style={MAIN}>
+      <div style={{ maxWidth: 620, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: sp(14) }}>
+        <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>{title}</h1>
+        {children}
+      </div>
+    </main>
+  );
+}
+
 function Choice({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: sp(8), padding: sp('14px 0'), borderTop: 'var(--stroke) solid var(--border-subtle)' }}>
@@ -48,62 +59,56 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
 
   if (opened) {
     return (
-      <main style={MAIN}>
-        <div style={{ maxWidth: 620, margin: '0 auto', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: sp(14) }}>
-          <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Layman is running again</h1>
-          {problem && <p role="status" style={P}>{problem}</p>}
-          <button onClick={() => window.location.reload()} style={BUTTON}>Open Layman</button>
-        </div>
-      </main>
+      <Page title="Layman is running again">
+        {problem && <p role="status" style={P}>{problem}</p>}
+        <button onClick={() => window.location.reload()} style={{ ...BUTTON, alignSelf: 'flex-start' }}>Open Layman</button>
+      </Page>
     );
   }
 
   return (
-    <main style={MAIN}>
-      <div style={{ maxWidth: 620, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: sp(14) }}>
-        <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Layman cannot open its database</h1>
-        <p style={P}>
-          {s.damaged ? 'The file is damaged' : 'Something keeps it from being opened, such as another program using it or its permissions'}: <span style={PATH}>{s.file}</span>{sizeNote(s.bytes)}. Nothing in it has been changed.
-          {' '}{missedWords(s.missedHooks)}
-        </p>
-        {s.error && <p style={{ ...P, color: 'var(--text-muted)' }}>SQLite says: <span style={PATH}>{s.error}</span></p>}
+    <Page title="Layman cannot open its database">
+      <p style={P}>
+        {s.damaged ? 'The file is damaged' : 'Something keeps it from being opened, such as another program using it or its permissions'}: <span style={PATH}>{s.file}</span>{sizeNote(s.bytes)}. Nothing in it has been changed.
+        {' '}{missedWords(s.missedHooks)}
+      </p>
+      {s.error && <p style={{ ...P, color: 'var(--text-muted)' }}>SQLite says: <span style={PATH}>{s.error}</span></p>}
 
-        {problem && <p role="alert" style={{ ...P, color: 'var(--error)' }}>{problem}</p>}
-        {busy && <p role="status" style={{ ...P, color: 'var(--text-muted)' }}>Restarting Layman…</p>}
+      {problem && <p role="alert" style={{ ...P, color: 'var(--error)' }}>{problem}</p>}
+      {busy && <p role="status" style={{ ...P, color: 'var(--text-muted)' }}>Restarting Layman…</p>}
 
-        <div>
-          {s.undo && (
-            <Choice title="Undo">
-              <p style={P}>
-                Put back the database set aside on {new Date(s.undo.at).toLocaleString()}: <span style={PATH}>{s.undo.file}</span>{sizeNote(s.undo.bytes)}.
-                The one that cannot be opened now is kept too.
-              </p>
-              <button disabled={busy} onClick={() => void run('undo')} style={BUTTON}>Undo</button>
-            </Choice>
-          )}
-          <Choice title="Try again">
-            <p style={P}>{s.damaged ? 'If you have repaired or replaced the file yourself, open it again.' : 'Once that is settled, open it again.'}</p>
-            <button disabled={busy} onClick={() => void run('retry')} style={BUTTON}>Try again</button>
-          </Choice>
-          {s.damaged && <Choice title="Start empty">
+      <div>
+        {s.undo && (
+          <Choice title="Undo">
             <p style={P}>
-              Go on with a new, empty database. Your settings stay. The damaged file is moved to the <span style={PATH}>backups</span> folder
-              beside it, never deleted, and <strong style={{ fontWeight: 600 }}>Undo</strong> in Settings → Recording &amp; import puts it back.
-              Sessions already running are recorded again once you use <span style={PATH}>/layman</span> in them, or at once where a harness activates automatically.
+              Put back the database set aside on {new Date(s.undo.at).toLocaleString()}: <span style={PATH}>{s.undo.file}</span>{sizeNote(s.undo.bytes)}.
+              The one that cannot be opened now is kept too.
             </p>
-            {sync && <p style={{ ...P, color: 'var(--warn)' }}>{sync}</p>}
-            {confirming ? (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: sp(8), alignItems: 'center' }}>
-                <span style={{ fontSize: 12 }}>Your recorded history will not be shown until you undo this.</span>
-                <button disabled={busy} onClick={() => { setConfirming(false); void run('start-empty'); }} style={DANGER}>Start empty</button>
-                <button disabled={busy} onClick={() => setConfirming(false)} style={BUTTON}>Cancel</button>
-              </div>
-            ) : (
-              <button disabled={busy} onClick={() => setConfirming(true)} style={BUTTON}>Start empty…</button>
-            )}
-          </Choice>}
-        </div>
+            <button disabled={busy} onClick={() => void run('undo')} style={BUTTON}>Undo</button>
+          </Choice>
+        )}
+        <Choice title="Try again">
+          <p style={P}>{s.damaged ? 'If you have repaired or replaced the file yourself, open it again.' : 'Once that is settled, open it again.'}</p>
+          <button disabled={busy} onClick={() => void run('retry')} style={BUTTON}>Try again</button>
+        </Choice>
+        {s.damaged && <Choice title="Start empty">
+          <p style={P}>
+            Go on with a new, empty database. Your settings stay. The damaged file is moved to the <span style={PATH}>backups</span> folder
+            beside it, never deleted, and <strong style={{ fontWeight: 600 }}>Undo</strong> in Settings → Recording &amp; import puts it back.
+            Sessions already running are recorded again once you use <span style={PATH}>/layman</span> in them, or at once where a harness activates automatically.
+          </p>
+          {sync && <p style={{ ...P, color: 'var(--warn)' }}>{sync}</p>}
+          {confirming ? (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: sp(8), alignItems: 'center' }}>
+              <span style={{ fontSize: 12 }}>Your recorded history will not be shown until you undo this.</span>
+              <button disabled={busy} onClick={() => { setConfirming(false); void run('start-empty'); }} style={DANGER}>Start empty</button>
+              <button disabled={busy} onClick={() => setConfirming(false)} style={BUTTON}>Cancel</button>
+            </div>
+          ) : (
+            <button disabled={busy} onClick={() => setConfirming(true)} style={BUTTON}>Start empty…</button>
+          )}
+        </Choice>}
       </div>
-    </main>
+    </Page>
   );
 }

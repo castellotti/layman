@@ -185,7 +185,7 @@ describe('a swap cut short', () => {
     write(join(dir, 'db-recovery.json'), JSON.stringify({
       v: 1, last: null, pending: { op: 'start-empty', phase: 'aside', aside: 'layman-a.db', incoming: null, counts: {} },
     }));
-    fs.mkdirSync(join(dir, 'backups'), { recursive: true });
+    mkdirSync(join(dir, 'backups'));
     expect(finishPendingSwap(dbPath)).toBe('start-empty');
     expect(undoable(dbPath)).toMatchObject({ file: 'layman-a.db', counts: null });
   });

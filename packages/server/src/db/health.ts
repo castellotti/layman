@@ -127,6 +127,11 @@ export interface DatabaseHealthOptions {
 // A file of its own: the database is the one place this must not depend on.
 const statePathOf = (dbPath: string) => join(dirname(dbPath), 'db-health.json');
 
+/** Where copies made before a repair and databases set aside (`swap.ts`) are kept. */
+export const backupsDirOf = (dbPath: string) => join(dirname(dbPath), 'backups');
+/** The time in their names: `20260102T030405Z`. */
+export const backupStamp = (now: number) => new Date(now).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+
 function writeState(path: string, health: DbHealth): void {
   const tmp = `${path}.tmp`;
   writeFileSync(tmp, JSON.stringify(health, null, 2));
@@ -346,7 +351,7 @@ export function freeBytes(dir: string, stat: (dir: string) => { bavail: number; 
  * transaction.
  */
 export function backupDatabase(dbPath: string, now: number, { keep, evidence }: BackupOptions): string {
-  const dir = join(dirname(dbPath), 'backups');
+  const dir = backupsDirOf(dbPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
 
   // Left by a copy that was killed part way.
@@ -355,7 +360,7 @@ export function backupDatabase(dbPath: string, now: number, { keep, evidence }: 
   const { size } = statSync(dbPath);
   if (freeBytes(dir) < size * 1.5) throw new Error('not enough free disk space');
 
-  const stamp = new Date(now).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  const stamp = backupStamp(now);
   const dest = join(dir, `layman-${stamp}-${evidence ? 'records-missing' : 'before-repair'}.db`);
   const tmp = `${dest}.tmp`;
   try {

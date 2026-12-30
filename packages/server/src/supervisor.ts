@@ -3,9 +3,9 @@ import { getConfig } from './config/config.js';
 import { laymanDbPath } from './config/paths.js';
 import { isCorruption } from './db/health.js';
 import type { RecoveryAction, RecoveryControl } from './db/recovery-routes.js';
-import { startEmpty, swapUnfinished, undoStartEmpty, type RecordedCounts } from './db/swap.js';
+import { startEmpty, swapUnfinished, undoStartEmpty } from './db/swap.js';
 import { startRecoveryServer } from './recovery-server.js';
-import { startServerRepairing } from './server.js';
+import { startServerRepairing, type LaymanServer } from './server.js';
 
 export interface Supervised {
   stop(): Promise<void>;
@@ -15,11 +15,8 @@ export interface Supervised {
 
 const isSqlite = (err: unknown): boolean => String((err as { code?: unknown } | null)?.code).startsWith('SQLITE_');
 
-interface Running {
-  stop(): Promise<void>;
-  getPort(): number;
-  recordedCounts?(): RecordedCounts | null;
-}
+/** The full server, or the recovery server, which has no database to count. */
+type Running = Pick<LaymanServer, 'stop' | 'getPort'> & Partial<Pick<LaymanServer, 'recordedCounts'>>;
 
 /**
  * Keeps one server on Layman's address: the full one, or the recovery server when the database is too
@@ -79,7 +76,6 @@ export async function startSupervised({ version, onFatal }: {
     const counts = running.recordedCounts?.() ?? null;
     await running.stop();
 
-    let failed: string | null = null;
     if (action === 'start-empty') {
       // The file may have been mended, or locked, since the recovery server started.
       const kept = existsSync(dbPath) ? 'the database can be opened again.' : null;
@@ -87,6 +83,7 @@ export async function startSupervised({ version, onFatal }: {
       if (cause === null) return;
       if (!isCorruption(cause)) return startRecovery(port, cause, 'the file is not damaged, so it was left in place.');
     }
+    let failed: string | null = null;
     try {
       if (action === 'start-empty') startEmpty(dbPath);
       else if (action === 'undo') undoStartEmpty(dbPath, counts);
@@ -104,8 +101,10 @@ export async function startSupervised({ version, onFatal }: {
 
   // At the first start only damage is for the recovery screen: a lock or a permission is for the log.
   const cause = await startFull(getConfig().port, null);
-  if (cause !== null && !isCorruption(cause)) throw cause;
-  if (cause !== null) await startRecovery(getConfig().port, cause, null);
+  if (cause !== null) {
+    if (!isCorruption(cause)) throw cause;
+    await startRecovery(getConfig().port, cause, null);
+  }
   return {
     getPort: () => running.getPort(),
     mode: () => control.mode,
