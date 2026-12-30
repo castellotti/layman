@@ -11,6 +11,8 @@ export interface DbRecoveryStatus {
   busy: boolean;
   /** Why the database could not be opened. */
   error: string | null;
+  /** The file itself is wrong, rather than locked or not readable. */
+  damaged: boolean;
   /** Why the last action did not happen. */
   actionError: string | null;
   missedHooks: number;
@@ -40,7 +42,11 @@ export function keptWords(last: NonNullable<DbRecoveryStatus['last']>): string {
 
 /** What starting empty does to sync, which a database's loss reaches on other machines too. */
 export function syncWarning(role: DbRecoveryStatus['syncRole']): string | null {
-  if (role !== 'central') return null;
+  if (role === 'standalone') return null;
+  if (role === 'remote') {
+    return 'This machine sends its history to a central one, which keeps what it has. But a session that goes on after this replaces '
+      + 'its earlier start time, name and model there, and “Import session history” would store its events there twice, so do not use it before you undo this.';
+  }
   return 'This machine is the central one of a multi-host sync. Starting empty also forgets the other machines: '
     + 'give each a new token in Settings → Sync, then use “Re-send everything” on it (and “Re-download mirror”, if it mirrors), or central stays empty.';
 }

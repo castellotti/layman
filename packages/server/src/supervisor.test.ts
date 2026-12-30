@@ -1,13 +1,13 @@
 import BetterSqlite3 from 'better-sqlite3';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs';
-import { createServer as createHttpServer } from 'http';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs';
+import { createServer as createHttpServer, request } from 'http';
 import type { AddressInfo } from 'net';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DbRecoveryStatus } from './db/recovery-routes.js';
+import { fromOwnPage, type DbRecoveryStatus } from './db/recovery-routes.js';
 import { applyMigrations } from './db/database.js';
-import { loadConfig, setConfig } from './config/config.js';
+import { getConfig, loadConfig, setConfig } from './config/config.js';
 import { startSupervised, type Supervised } from './supervisor.js';
 
 // A test worker's homedir() ignores a stubbed HOME, and the watchers would read the real one.
@@ -116,7 +116,8 @@ describe('startSupervised', () => {
       expect(res.status, path).toBe(200);
       expect(await res.json(), path).toEqual({});
     }
-    expect((await status()).missedHooks).toBe(sent.length);
+    // A stream delta is no event.
+    expect((await status()).missedHooks).toBe(sent.length - 1);
   });
 
   it('starts empty on the same address, and Undo brings the old file back whole', async () => {
@@ -173,6 +174,85 @@ describe('startSupervised', () => {
     expect(await from('https://evil.example')).toBe(403);
     expect(await from('null')).toBe(403);
     expect(await from(url(''))).toBe(409); // allowed, but there is nothing to undo
+  });
+
+  it('does not wait for a request that never ends', async () => {
+    writeUnopenable();
+    await start();
+    const stuck = request(url('/hooks/PreToolUse'), { method: 'POST', headers: { 'content-length': 1000 } });
+    stuck.on('error', () => {});
+    stuck.write('{');
+    await new Promise((r) => setTimeout(r, 100));
+    const began = Date.now();
+    expect((await act('start-empty')).mode).toBe('running');
+    expect(Date.now() - began).toBeLessThan(4000);
+    stuck.destroy();
+  });
+
+  it('keeps a file that can be opened again, even when asked to start empty', async () => {
+    writeUnopenable();
+    await start();
+    rmSync(dbPath);
+    const db = new BetterSqlite3(dbPath);
+    applyMigrations(db);
+    db.close();
+    const s = await act('start-empty');
+    expect(s).toMatchObject({ mode: 'running', last: null });
+    expect(s.actionError).toMatch(/opened again/);
+    expect(existsSync(join(dir, 'backups'))).toBe(false);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('goes back to the recovery screen when the file is not damaged but cannot be opened', async () => {
+    writeUnopenable();
+    await start();
+    chmodSync(dbPath, 0);
+    for (const action of ['retry', 'start-empty']) {
+      expect(await act(action), action).toMatchObject({ mode: 'recovery', damaged: false, last: null });
+    }
+    chmodSync(dbPath, 0o600);
+    expect(await act('retry')).toMatchObject({ mode: 'recovery', damaged: true });
+    expect(onFatal).not.toHaveBeenCalled();
+  });
+
+  it('survives an Undo while a sync call and a new Vibe session are under way', async () => {
+    writeUnopenable();
+    const central = createHttpServer((_req, res) => { setTimeout(() => { res.statusCode = 500; res.end(); }, 700); });
+    await new Promise<void>((r) => central.listen(0, '127.0.0.1', r));
+    await start();
+    const logs = join(dir, '.vibe', 'logs', 'session');
+    mkdirSync(logs, { recursive: true });
+    const config = getConfig();
+    setConfig({ ...config, sync: {
+      ...config.sync, role: 'remote', token: 't', centralUrl: `http://127.0.0.1:${(central.address() as AddressInfo).port}`,
+    } });
+    const thrown = vi.fn();
+    process.on('uncaughtException', thrown);
+    process.on('unhandledRejection', thrown);
+    try {
+      await act('start-empty');
+      await new Promise((r) => setTimeout(r, 100));
+      mkdirSync(join(logs, 'one'));
+      writeFileSync(join(logs, 'one', 'meta.json'), JSON.stringify({ session_id: 'v1', start_time: new Date().toISOString() }));
+      await new Promise((r) => setTimeout(r, 50));
+      expect((await act('undo')).mode).toBe('recovery');
+      await new Promise((r) => setTimeout(r, 2200));
+      expect(thrown.mock.calls).toEqual([]);
+    } finally {
+      process.off('uncaughtException', thrown);
+      process.off('unhandledRejection', thrown);
+      central.close();
+    }
+  }, 15_000);
+
+  it('is not fooled by a site that points its own name here', () => {
+    const config = { host: 'localhost', publicUrl: 'https://layman.example.com', hookUrl: undefined };
+    const from = (origin: string, host: string) => fromOwnPage({ headers: { origin, host } }, config);
+    expect(from('http://rebind.evil.example:8880', 'rebind.evil.example:8880')).toBe(false);
+    expect(from('http://1.evil.example', '1.evil.example')).toBe(false);
+    for (const host of ['localhost:8880', '192.168.1.5:8880', '[::1]:8880', 'mymac:8880', 'mymac.local:8880', 'layman.example.com:8880']) {
+      expect(from(`http://${host}`, host), host).toBe(true);
+    }
+    expect(from('https://layman.example.com', 'internal:80')).toBe(true); // behind a proxy
   });
 
   it('stops without waiting for an agent that waits for approval', async () => {

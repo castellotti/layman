@@ -224,6 +224,11 @@ export class SyncPuller {
     this.timer = setTimeout(() => void this.tick(), ms);
   }
 
+  /** A pass may end after `stop()`, when the database `status()` reads can be closed. */
+  private changed(): void {
+    if (this.running) this.opts.onStatus?.();
+  }
+
   private async tick(): Promise<void> {
     if (!this.running || this.paused || this.draining) return;
     if (!this.getConfig().sync.mirror) { this.schedule(5000); return; }
@@ -231,7 +236,7 @@ export class SyncPuller {
     try {
       await this.drain();
       this.backoffMs = BACKOFF_MIN_MS;
-      this.opts.onStatus?.();
+      this.changed();
       this.schedule(Math.max(15, this.getConfig().sync.mirrorIntervalSeconds) * 1000);
     } catch (err) {
       this.opts.onError?.(err);
@@ -246,7 +251,7 @@ export class SyncPuller {
         this.schedule(Math.floor(this.backoffMs * jitter));
         this.backoffMs = Math.min(this.backoffMs * 2, BACKOFF_MAX_MS);
       }
-      this.opts.onStatus?.();
+      this.changed();
     } finally {
       this.draining = false;
     }

@@ -180,6 +180,16 @@ describe('a swap cut short', () => {
     }
   });
 
+  it('finishes a swap whose record lost its time, and drops counts that are no numbers', () => {
+    write(dbPath, 'old');
+    write(join(dir, 'db-recovery.json'), JSON.stringify({
+      v: 1, last: null, pending: { op: 'start-empty', phase: 'aside', aside: 'layman-a.db', incoming: null, counts: {} },
+    }));
+    fs.mkdirSync(join(dir, 'backups'), { recursive: true });
+    expect(finishPendingSwap(dbPath)).toBe('start-empty');
+    expect(undoable(dbPath)).toMatchObject({ file: 'layman-a.db', counts: null });
+  });
+
   it('ignores a state file that names paths, or cannot be read', () => {
     write(dbPath, 'old');
     const pending = { op: 'undo', at: 1, phase: 'incoming', aside: 'layman-a.db', incoming: '../../evil.db', counts: null };

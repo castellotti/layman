@@ -10,6 +10,7 @@ const BUTTON: React.CSSProperties = {
   background: 'var(--bg-card)', border: 'var(--stroke) solid var(--border-strong)', color: 'var(--text)',
 };
 const DANGER: React.CSSProperties = { ...BUTTON, background: 'var(--error)', borderColor: 'var(--error)', color: 'var(--text-on-fill)' };
+const MAIN: React.CSSProperties = { minHeight: '100vh', boxSizing: 'border-box', padding: sp('48px 16px'), background: 'var(--bg)', color: 'var(--text)', fontFamily: 'var(--font-ui)' };
 const P: React.CSSProperties = { margin: 0, fontSize: 12, lineHeight: 1.6, color: 'var(--text-body)' };
 const PATH: React.CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 11, overflowWrap: 'anywhere' };
 
@@ -27,10 +28,12 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
   const { status, setStatus, running, problem, run } = useDbRecovery(initial);
   const [confirming, setConfirming] = useState(false);
   const s = status ?? initial;
+  // Only after an action that turned out not to be needed; anything else leaves this screen by itself.
+  const opened = s.mode === 'running';
 
   // Counts the unrecorded events, and leaves when another tab, or a restart, settled it.
   useEffect(() => {
-    if (running) return;
+    if (running || opened) return;
     const timer = setInterval(() => {
       fetchRecovery().then((next) => {
         if (next.mode === 'running') window.location.reload();
@@ -38,17 +41,29 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
       }, () => {});
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [running, setStatus]);
+  }, [running, opened, setStatus]);
 
   const sync = syncWarning(s.syncRole);
   const busy = running !== null;
 
+  if (opened) {
+    return (
+      <main style={MAIN}>
+        <div style={{ maxWidth: 620, margin: '0 auto', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: sp(14) }}>
+          <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Layman is running again</h1>
+          {problem && <p role="status" style={P}>{problem}</p>}
+          <button onClick={() => window.location.reload()} style={BUTTON}>Open Layman</button>
+        </div>
+      </main>
+    );
+  }
+
   return (
-    <main style={{ minHeight: '100vh', boxSizing: 'border-box', padding: sp('48px 16px'), background: 'var(--bg)', color: 'var(--text)', fontFamily: 'var(--font-ui)' }}>
+    <main style={MAIN}>
       <div style={{ maxWidth: 620, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: sp(14) }}>
         <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Layman cannot open its database</h1>
         <p style={P}>
-          The file is damaged: <span style={PATH}>{s.file}</span>{sizeNote(s.bytes)}. Nothing in it has been changed.
+          {s.damaged ? 'The file is damaged' : 'Something keeps it from being opened, such as another program using it or its permissions'}: <span style={PATH}>{s.file}</span>{sizeNote(s.bytes)}. Nothing in it has been changed.
           {' '}{missedWords(s.missedHooks)}
         </p>
         {s.error && <p style={{ ...P, color: 'var(--text-muted)' }}>SQLite says: <span style={PATH}>{s.error}</span></p>}
@@ -67,10 +82,10 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
             </Choice>
           )}
           <Choice title="Try again">
-            <p style={P}>If you have repaired or replaced the file yourself, open it again.</p>
+            <p style={P}>{s.damaged ? 'If you have repaired or replaced the file yourself, open it again.' : 'Once that is settled, open it again.'}</p>
             <button disabled={busy} onClick={() => void run('retry')} style={BUTTON}>Try again</button>
           </Choice>
-          <Choice title="Start empty">
+          {s.damaged && <Choice title="Start empty">
             <p style={P}>
               Go on with a new, empty database. Your settings stay. The damaged file is moved to the <span style={PATH}>backups</span> folder
               beside it, never deleted, and <strong style={{ fontWeight: 600 }}>Undo</strong> in Settings → Recording &amp; import puts it back.
@@ -86,7 +101,7 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
             ) : (
               <button disabled={busy} onClick={() => setConfirming(true)} style={BUTTON}>Start empty…</button>
             )}
-          </Choice>
+          </Choice>}
         </div>
       </div>
     </main>

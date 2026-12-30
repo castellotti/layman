@@ -67,14 +67,18 @@ function loadState(dbPath: string): SwapState {
   }
   // Names, never paths: a file that was edited must not make a swap move something elsewhere.
   const named = (name: unknown): name is string => typeof name === 'string' && FILE_NAME.test(name);
+  const counted = (c: RecordedCounts | null | undefined): RecordedCounts | null =>
+    (typeof c?.sessions === 'number' && typeof c.events === 'number' ? c : null);
   const isOp = (op: unknown) => op === 'start-empty' || op === 'undo';
   const p = kept?.pending;
   const l = kept?.last;
   return {
     v: 1,
     pending: p && isOp(p.op) && (p.phase === 'aside' || p.phase === 'incoming') && named(p.aside)
-      && (p.incoming === null || named(p.incoming)) ? p : null,
-    last: l && isOp(l.op) && named(l.file) && typeof l.at === 'number' ? l : null,
+      && (p.incoming === null || named(p.incoming))
+      // The time only dates the swap: without it the files must still be put in place.
+      ? { ...p, at: typeof p.at === 'number' ? p.at : Date.now(), counts: counted(p.counts) } : null,
+    last: l && isOp(l.op) && named(l.file) && typeof l.at === 'number' ? { ...l, counts: counted(l.counts) } : null,
   };
 }
 

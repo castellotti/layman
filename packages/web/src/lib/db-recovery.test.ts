@@ -19,9 +19,9 @@ describe('words', () => {
     expect(sizeNote(750_000_000)).toBe(' (750 MB)');
   });
 
-  it('warns of sync only where starting empty breaks it', () => {
+  it('warns of sync where starting empty reaches other machines', () => {
     expect(syncWarning('central')).toMatch(/Re-send everything/);
-    expect(syncWarning('remote')).toBeNull();
+    expect(syncWarning('remote')).toMatch(/twice/);
     expect(syncWarning('standalone')).toBeNull();
   });
 });

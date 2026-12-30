@@ -207,13 +207,23 @@ acts on, so agents carry on; nothing they do is recorded, and the screen counts 
   import) puts it back, and keeps the database used in between as `…-before-undo.db`, not merged.
   Layman deletes neither file, and **Purge all PII** does not reach them.
 
-It is not offered while the database still opens, because its history can still be read then. Sessions
+It is not offered while the database still opens, because its history can still be read then, nor for a file
+that is locked or not readable rather than damaged. Sessions
 that were already running need `/layman` again afterwards, unless their harness activates by itself,
 as after any restart.
 
 On a **central** sync instance, starting empty also forgets the remotes' tokens, and the remotes believe
 that everything was already sent. Give each a new token, then use **Re-send everything** on it (and
 **Re-download mirror** if it mirrors).
+
+On a sync **remote**, central keeps what it has, under the ids it was recorded with. A session that goes on
+after starting empty replaces its start time, name and model there, and importing history would send its events
+a second time under the transcript's ids. So the automatic import stays off until an Undo, and **Import session
+history** should not be used on that machine.
+
+The recovery buttons work only on Layman's own page, opened at `localhost`, an IP address, a local name
+(`mymac`, `mymac.local`), or the address in `publicUrl`, `hookUrl` or `host`: any other name could be a web site
+that points it at your machine.
 
 The change is a few renames, written first to `db-recovery.json` beside the database, so one that is
 cut short is finished at the next start, before anything else touches the file (`db/swap.ts`). If you

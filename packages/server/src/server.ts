@@ -24,9 +24,10 @@ import { PII_CATEGORIES, PII_GROUPS } from './pii/categories.js';
 import { scanPii, executePurge } from './pii/purge.js';
 import { updateConfig, saveConfig, resolveHookUrl } from './config/config.js';
 import { openDatabase, type Database } from './db/database.js';
+import { closeWithin } from './http-close.js';
 import { registerWebUi } from './web-ui.js';
 import { registerDbRecoveryRoutes, type RecoveryControl } from './db/recovery-routes.js';
-import type { RecordedCounts } from './db/swap.js';
+import { lastSwap, type RecordedCounts } from './db/swap.js';
 import { DatabaseHealth, isCorruption, requireCheck, type DbHealth } from './db/health.js';
 import { ensureHostIdentity } from './sync/identity.js';
 import { SyncJournal } from './sync/journal.js';
@@ -162,6 +163,10 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
     // embed full tool output (large file reads, command stdout, etc.).
     bodyLimit: 10 * 1024 * 1024,
   });
+  const closeFastify = closeWithin(fastify, STOP_GRACE_MS, () => {
+    for (const ws of wsClients) (ws as { terminate?: () => void }).terminate?.();
+  });
+  let stopping = false;
 
   const eventStore = new EventStore();
   const pendingManager = new PendingApprovalManager(config.hookTimeout);
@@ -358,6 +363,8 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
   let makeSyncClient: (() => SyncClient) | null = null;
 
   function reconcileSync(): void {
+    // A settings change that arrives while stopping must not start it again.
+    if (stopping) return;
     const wantRemote = getConfig().sync.role === 'remote'
       && !!getConfig().sync.centralUrl
       && !!getConfig().sync.token
@@ -440,7 +447,7 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
     if (syncStatusTimer) return;
     syncStatusTimer = setTimeout(() => {
       syncStatusTimer = null;
-      if (!syncPusher) return;
+      if (!syncPusher || !db.open) return;
       const pull = syncPuller?.status();
       broadcast({ type: 'sync:status', status: { ...syncPusher.status(), ...(pull ? { pull } : {}) } });
     }, 1000);
@@ -2235,7 +2242,12 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
         }));
       }
 
-      if (getConfig().historyImport) {
+      // Central already holds these sessions under the ids they were recorded with: importing them into a
+      // remote that started empty would send every event a second time, under the transcript's ids.
+      const heldImport = getConfig().sync.role === 'remote' && lastSwap(laymanDbPath())?.op === 'start-empty';
+      if (getConfig().historyImport && heldImport) {
+        console.log('[import] Automatic history import is off since this sync remote started with an empty database');
+      } else if (getConfig().historyImport) {
         detached('The history import', importHistoricalSessions(db, eventStore, recorder, { gloveRoots: gloveSource.roots() }).then(({ discovered, totalEvents }) => {
           if (discovered > 0) console.log(`[import] Discovered ${discovered} historical sessions (${totalEvents} events)`);
         }));
@@ -2258,6 +2270,7 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
     },
 
     async stop() {
+      stopping = true;
       vibeWatcher.stop();
       piWatcher.stop();
       claudeCodeWatcher.stop();
@@ -2268,11 +2281,7 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
       try {
         // A waiting agent holds its request open for up to `hookTimeout`, and closing waits for it.
         pendingManager.close();
-        const cutOff = setTimeout(() => {
-          fastify.server.closeAllConnections();
-          for (const ws of wsClients) (ws as { terminate?: () => void }).terminate?.();
-        }, STOP_GRACE_MS);
-        await fastify.close().finally(() => clearTimeout(cutOff));
+        await closeFastify();
       } finally {
         // The last requests are answered, so nothing starts these timers again. It saves the network history.
         dbHealth.guard('Network history', () => netObs.stop());

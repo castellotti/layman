@@ -1,3 +1,4 @@
+import { existsSync } from 'fs';
 import { getConfig } from './config/config.js';
 import { laymanDbPath } from './config/paths.js';
 import { isCorruption } from './db/health.js';
@@ -11,6 +12,8 @@ export interface Supervised {
   getPort(): number;
   mode(): RecoveryControl['mode'];
 }
+
+const isSqlite = (err: unknown): boolean => String((err as { code?: unknown } | null)?.code).startsWith('SQLITE_');
 
 interface Running {
   stop(): Promise<void>;
@@ -31,12 +34,15 @@ export async function startSupervised({ version, onFatal }: {
 }): Promise<Supervised> {
   let running: Running;
   let control: RecoveryControl;
-  let instance = 0;
+  // Not from 0: a page must tell this process's servers from those of one that was restarted.
+  let instance = Date.now();
   let change: Promise<void> | null = null;
   let stopping = false;
 
-  const controlFor = (mode: RecoveryControl['mode'], error: string | null, actionError: string | null): RecoveryControl => ({
-    mode, error, actionError, missedHooks: 0,
+  const controlFor = (mode: RecoveryControl['mode'], cause: unknown, actionError: string | null): RecoveryControl => ({
+    mode, actionError,
+    error: cause === null ? null : (cause as Error).message,
+    damaged: isCorruption(cause), missedHooks: 0,
     instance: ++instance,
     busy: () => change !== null,
     request(action) {
@@ -48,16 +54,22 @@ export async function startSupervised({ version, onFatal }: {
     },
   });
 
-  async function start(port: number, actionError: string | null): Promise<void> {
+  /** Start the full server. Returns why the database could not be opened, or null; throws anything else. */
+  async function startFull(port: number, actionError: string | null): Promise<unknown> {
     control = controlFor('running', null, actionError);
     try {
       running = await startServerRepairing(getConfig(), { port, recovery: control });
+      return null;
     } catch (err) {
-      if (!isCorruption(err)) throw err;
-      console.error(`[db] The database cannot be opened: ${(err as Error).message}. Open Layman in a browser to recover it. Until then nothing is recorded.`);
-      control = controlFor('recovery', (err as Error).message, actionError);
-      running = await startRecoveryServer(getConfig, control, { port, version });
+      if (!isSqlite(err)) throw err;
+      return err;
     }
+  }
+
+  async function startRecovery(port: number, cause: unknown, actionError: string | null): Promise<void> {
+    console.error(`[db] The database cannot be opened: ${(cause as Error).message}. Open Layman in a browser to recover it. Until then nothing is recorded.`);
+    control = controlFor('recovery', cause, actionError);
+    running = await startRecoveryServer(getConfig, control, { port, version });
   }
 
   async function apply(action: RecoveryAction): Promise<void> {
@@ -65,8 +77,16 @@ export async function startSupervised({ version, onFatal }: {
     const dbPath = laymanDbPath();
     const port = running.getPort();
     const counts = running.recordedCounts?.() ?? null;
-    let failed: string | null = null;
     await running.stop();
+
+    let failed: string | null = null;
+    if (action === 'start-empty') {
+      // The file may have been mended, or locked, since the recovery server started.
+      const kept = existsSync(dbPath) ? 'the database can be opened again.' : null;
+      const cause = await startFull(port, kept);
+      if (cause === null) return;
+      if (!isCorruption(cause)) return startRecovery(port, cause, 'the file is not damaged, so it was left in place.');
+    }
     try {
       if (action === 'start-empty') startEmpty(dbPath);
       else if (action === 'undo') undoStartEmpty(dbPath, counts);
@@ -76,10 +96,16 @@ export async function startSupervised({ version, onFatal }: {
       // Starting now could create a new database where the old one belongs.
       if (swapUnfinished(dbPath)) throw err;
     }
-    if (!stopping) await start(port, failed);
+    if (stopping) return;
+    // Whatever keeps it from opening now, a lock or its permissions too, the user is there to be told.
+    const cause = await startFull(port, failed);
+    if (cause !== null) await startRecovery(port, cause, failed);
   }
 
-  await start(getConfig().port, null);
+  // At the first start only damage is for the recovery screen: a lock or a permission is for the log.
+  const cause = await startFull(getConfig().port, null);
+  if (cause !== null && !isCorruption(cause)) throw cause;
+  if (cause !== null) await startRecovery(getConfig().port, cause, null);
   return {
     getPort: () => running.getPort(),
     mode: () => control.mode,

@@ -158,6 +158,8 @@ export class VibeSessionWatcher {
   /** Synthetic placeholder sessions keyed by PID, active before real meta.json appears */
   private pendingSessions = new Map<number, PendingSession>();
   private vibeCheckInProgress = false;
+  /** Set by `stop()`: a check or a delayed look that ends later must track nothing (the database is closed). */
+  private stopped = false;
 
   constructor(
     eventStore: EventStore,
@@ -172,6 +174,7 @@ export class VibeSessionWatcher {
   }
 
   start(): void {
+    this.stopped = false;
     void this.checkVibeProcesses();
 
     this.reconcileRoots();
@@ -243,6 +246,7 @@ export class VibeSessionWatcher {
   }
 
   stop(): void {
+    this.stopped = true;
     for (const active of this.activeRoots.values()) {
       if (active.watcher) active.watcher.close();
     }
@@ -285,6 +289,7 @@ export class VibeSessionWatcher {
     const newPidCwds = await Promise.all(
       newPids.map(pid => getProcessCwd(pid).then(cwd => ({ pid, cwd })))
     );
+    if (this.stopped) return;
 
     for (const { pid, cwd } of newPidCwds) {
       if (this.cwdCovered(cwd)) continue;
@@ -354,7 +359,7 @@ export class VibeSessionWatcher {
   }
 
   private tryAddSession(dirPath: string, root: ActiveRoot): void {
-    if (this.sessions.has(dirPath)) return;
+    if (this.stopped || this.sessions.has(dirPath)) return;
 
     const metaPath = join(dirPath, 'meta.json');
     if (!existsSync(metaPath)) return;

@@ -1,7 +1,14 @@
 import Fastify from 'fastify';
 import type { LaymanConfig } from './config/schema.js';
+import { closeWithin } from './http-close.js';
 import { registerDbRecoveryRoutes, type RecoveryControl } from './db/recovery-routes.js';
 import { registerWebUi } from './web-ui.js';
+
+/** Nothing asked of this server takes long, and the server that replaces it is waited for. */
+const STOP_GRACE_MS = 1_000;
+
+/** Posts that are never a recorded event: a model's partial output, and the status line. */
+const NOT_EVENTS = new Set(['StreamDelta', 'StatusLine']);
 
 /**
  * The server for a database that cannot be opened: the web app, which shows only the recovery screen,
@@ -19,6 +26,7 @@ export async function startRecoveryServer(
   { port: firstPort, version }: { port: number; version: string },
 ): Promise<{ stop(): Promise<void>; getPort(): number }> {
   const fastify = Fastify({ logger: { level: 'warn' } });
+  const close = closeWithin(fastify, STOP_GRACE_MS);
 
   // No body is read, so none may be refused: a tool's output can be of any size, and need not parse.
   fastify.removeAllContentTypeParsers();
@@ -28,8 +36,8 @@ export async function startRecoveryServer(
     payload.on('error', done);
   });
 
-  fastify.post('/hooks/*', async () => {
-    control.missedHooks++;
+  fastify.post<{ Params: { '*': string } }>('/hooks/*', async (request) => {
+    if (!NOT_EVENTS.has(request.params['*'])) control.missedHooks++;
     return {};
   });
 
@@ -49,7 +57,7 @@ export async function startRecoveryServer(
   for (let port = firstPort; ; port++) {
     try {
       await fastify.listen({ port, host });
-      return { stop: () => fastify.close(), getPort: () => port };
+      return { stop: close, getPort: () => port };
     } catch (err) {
       if ((err as { code?: string }).code !== 'EADDRINUSE' || port >= firstPort + 9) throw err;
     }
