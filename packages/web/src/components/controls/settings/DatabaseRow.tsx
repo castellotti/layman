@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useDbHealth, checkDatabase } from '../../../hooks/useDbHealth.js';
 import { dbHealthWords } from '../../../lib/db-health.js';
-import { sp, rad } from '../../../lib/density.js';
 import { openRecoverDialog } from '../../recovery/RecoverDialog.js';
 import { CustomRow, ROW_BUTTON } from './primitives.js';
 
@@ -33,7 +32,7 @@ export function DatabaseRow() {
         <button
           onClick={() => void check()}
           disabled={checking}
-          style={{ padding: sp('4px 10px'), fontSize: 10.5, fontWeight: 500, borderRadius: rad(5), background: 'var(--bg-card)', border: 'var(--stroke) solid var(--border-strong)', color: 'var(--text)', cursor: 'pointer', opacity: checking ? 0.5 : 1 }}
+          style={{ ...ROW_BUTTON, opacity: checking ? 0.5 : 1 }}
         >
           {checking ? 'Checking…' : 'Check now'}
         </button>

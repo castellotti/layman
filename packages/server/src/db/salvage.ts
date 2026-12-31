@@ -34,19 +34,6 @@ export interface TableShape {
 /** Rowids that could not be read, both ends included. */
 export type Range = [bigint, bigint];
 
-export interface TableRead {
-  /** Part of its tree could not be followed, or a row on it not read. */
-  broken: boolean;
-  /** Where rows may be missing. Rows found later without the tree may lie in them. */
-  gaps: Range[];
-}
-
-export interface Salvage {
-  tables: Map<string, TableRead>;
-  /** Rows of pages that fit no table, or more than one. */
-  unplaced: number;
-}
-
 export interface SalvageOptions {
   tables: TableShape[];
   /** Each table's first page, or null when the schema could not be read. */
@@ -294,13 +281,16 @@ function freePages(file: PageFile): Uint8Array {
   return free;
 }
 
-export function salvage(path: string, { tables, roots, onRow, onAmbiguous, onProgress }: SalvageOptions): Salvage {
+/** @returns where each table may lack rows. Those found without the tree may lie in there. */
+export function salvage(path: string, { tables, roots, onRow, onAmbiguous, onProgress }: SalvageOptions): Map<string, Range[]> {
   const fd = openSync(path, 'r');
   try {
     const file = new PageFile(fd);
     const used = new Uint8Array(file.pages + 1);
     const free = freePages(file);
-    const result: Salvage = { tables: new Map(), unplaced: 0 };
+    const gaps = new Map<string, Range[]>();
+    /** Part of their tree could not be followed, or a row on it not read. */
+    const broken = new Set<TableShape>();
     let seen = 0;
     const progress = (pages: number) => {
       if (Math.floor((seen + pages) / 4096) > Math.floor(seen / 4096)) onProgress?.(Math.min(1, (seen + pages) / file.pages));
@@ -319,12 +309,12 @@ export function salvage(path: string, { tables, roots, onRow, onAmbiguous, onPro
       && tables.some((o) => rows.every((r) => fits(o, r.values)));
 
     for (const t of tables) {
-      const read: TableRead = { broken: false, gaps: [] };
-      result.tables.set(t.name, read);
+      const own: Range[] = [];
+      gaps.set(t.name, own);
       const root = roots?.get(t.name);
       if (root === undefined) {
-        read.broken = true;
-        read.gaps.push([MIN_ROWID, MAX_ROWID]);
+        broken.add(t);
+        own.push([MIN_ROWID, MAX_ROWID]);
         continue;
       }
       // In rowid order, so that what lies between two readable pages is known.
@@ -334,8 +324,8 @@ export function salvage(path: string, { tables, roots, onRow, onAmbiguous, onPro
       let last = MIN_ROWID;
       let missing = false;
       const lose = (from: bigint, to: bigint) => {
-        read.broken = true;
-        if (from <= to) read.gaps.push([from, to]);
+        broken.add(t);
+        if (from <= to) own.push([from, to]);
       };
       while (queue.length > 0) {
         const n = queue.pop()!;
@@ -357,7 +347,7 @@ export function salvage(path: string, { tables, roots, onRow, onAmbiguous, onPro
         const leaf = page && readLeaf(file, page, head);
         if (!leaf || foreign(t, leaf)) {
           missing = true;
-          read.broken = true;
+          broken.add(t);
           continue;
         }
         used[n] = 1;
@@ -379,8 +369,8 @@ export function salvage(path: string, { tables, roots, onRow, onAmbiguous, onPro
       if (missing) lose(last === MIN_ROWID ? last : last + 1n, MAX_ROWID);
     }
 
-    const broken = tables.filter((t) => result.tables.get(t.name)!.broken);
-    if (broken.length > 0) {
+    if (broken.size > 0) {
+      const lacking = [...broken];
       const chunk = Buffer.allocUnsafe(CHUNK_PAGES * file.pageSize);
       for (let first = 1; first <= file.pages; first += CHUNK_PAGES) {
         const got = file.readInto(chunk, first);
@@ -392,18 +382,17 @@ export function salvage(path: string, { tables, roots, onRow, onAmbiguous, onPro
           const leaf = readLeaf(file, chunk.subarray(at, at + file.pageSize));
           if (!leaf || leaf.rows.length === 0) continue;
           progress(1);
-          let candidates = broken.filter((t) => leaf.rows.every((r) => fits(t, r.values)));
+          let candidates = lacking.filter((t) => leaf.rows.every((r) => fits(t, r.values)));
           // A row is shorter than its table only when it is older than the last column.
           const exact = candidates.filter((t) => leaf.rows.some((r) => r.values.length === t.columns.length));
           if (exact.length > 0) candidates = exact;
           if (candidates.length === 1) for (const { rowid, values } of leaf.rows) give(candidates[0], rowid, values, true);
-          else if (candidates.length > 1 && onAmbiguous) onAmbiguous(candidates, leaf.rows);
-          else result.unplaced += leaf.rows.length;
+          else if (candidates.length > 1) onAmbiguous?.(candidates, leaf.rows);
         }
       }
     }
     onProgress?.(1);
-    return result;
+    return gaps;
   } finally {
     closeSync(fd);
   }

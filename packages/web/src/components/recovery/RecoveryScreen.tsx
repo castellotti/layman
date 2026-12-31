@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useDbRecovery } from '../../hooks/useDbRecovery.js';
-import { fetchRecovery, TWICE, missedWords, sizeNote, syncWarning, type DbRecoveryStatus } from '../../lib/db-recovery.js';
+import { fetchRecovery, TWICE, missedWords, sizeNote, syncWarning, workingWords, type DbRecoveryStatus } from '../../lib/db-recovery.js';
 import { useDbBackups } from '../../hooks/useDbBackups.js';
 import { KIND_WORDS, fileLabel, fileWords, restoreSyncWarning } from '../../lib/db-backups.js';
 import { sp } from '../../lib/density.js';
@@ -68,7 +68,7 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
       {s.error && <p style={{ ...P, color: 'var(--text-muted)' }}>SQLite says: <span style={PATH}>{s.error}</span></p>}
 
       {problem && <p role="alert" style={{ ...P, color: 'var(--error)' }}>{problem}</p>}
-      {busy && <p role="status" style={{ ...P, color: 'var(--text-muted)' }}>{running === 'restore' ? 'Checking the backup, then restarting Layman…' : 'Restarting Layman…'}</p>}
+      {running && <p role="status" style={{ ...P, color: 'var(--text-muted)' }}>{workingWords(running)}</p>}
 
       <div>
         {s.undo && (

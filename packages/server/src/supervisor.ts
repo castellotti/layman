@@ -75,6 +75,12 @@ export async function startSupervised({ version, onFatal }: {
     running = await startRecoveryServer(getConfig, control, { port, version });
   }
 
+  /** The change does not happen, and the server that runs goes on: the page that asked is told why. */
+  function decline(why: string): void {
+    control.actionError = why;
+    control.instance = ++instance;
+  }
+
   async function apply(action: RecoveryAction, backup = ''): Promise<void> {
     if (stopping) return;
     const dbPath = laymanDbPath();
@@ -85,20 +91,14 @@ export async function startSupervised({ version, onFatal }: {
         copy = await prepareRestore(dbPath, backup, { signal: stopped.signal });
       } catch (err) {
         console.error(`[db] ${backup} was not restored: ${(err as Error).message}`);
-        control.actionError = (err as Error).message;
-        control.instance = ++instance;
-        return;
+        return decline((err as Error).message);
       }
       if (stopping) return discardRestoreCopy(dbPath);
     }
     const rebuilt = action === 'rebuild' ? rebuild.ready() : null;
     // It is of the database that is about to go, and the copy it may be making needs this server.
     if (!rebuilt) await rebuild.cancel();
-    if (action === 'rebuild' && !rebuilt) {
-      control.actionError = 'the rebuilt database is not there any more. Read the database again.';
-      control.instance = ++instance;
-      return;
-    }
+    if (action === 'rebuild' && !rebuilt) return decline('the rebuilt database is not there any more. Read the database again.');
     const port = running.getPort();
     const counts = running.recordedCounts?.() ?? null;
     const peers = running.syncPeers?.() ?? null;

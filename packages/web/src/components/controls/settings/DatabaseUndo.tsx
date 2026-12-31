@@ -9,22 +9,21 @@ const CHANGED = { 'start-empty': 'Layman started with an empty database', restor
 
 /** For sessions a rebuild could not save at all: their agent may still have a transcript. */
 function ImportMissing() {
-  const [state, setState] = useState<'idle' | 'busy' | string>('idle');
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<string | null>(null);
   const start = () => {
-    setState('busy');
+    setBusy(true);
     importMissingSessions().then(
-      ({ discovered, totalEvents }) => setState(discovered === 0 ? 'No session was missing.' : `Added ${plural(discovered, 'session')} with ${plural(totalEvents, 'event')}.`),
-      (err: Error) => setState(`The import failed: ${err.message}`),
+      ({ discovered, totalEvents }) => setOutcome(discovered === 0 ? 'No session was missing.' : `Added ${plural(discovered, 'session')} with ${plural(totalEvents, 'event')}.`),
+      (err: Error) => setOutcome(`The import failed: ${err.message}`),
     );
   };
   return (
     <div style={CONFIRM_ROW}>
       <span role="status" style={FINE_PRINT}>
-        {state === 'idle' || state === 'busy'
-          ? 'Sessions that were lost completely can be read from the agents’ transcripts. This also adds any session Layman never recorded, or that you deleted.'
-          : state}
+        {outcome ?? 'Sessions that were lost completely can be read from the agents’ transcripts. This also adds any session Layman never recorded, or that you deleted.'}
       </span>
-      {(state === 'idle' || state === 'busy') && <button disabled={state === 'busy'} onClick={start} style={ROW_BUTTON}>{state === 'busy' ? 'Reading…' : 'Import missing sessions'}</button>}
+      {outcome === null && <button disabled={busy} onClick={start} style={ROW_BUTTON}>{busy ? 'Reading…' : 'Import missing sessions'}</button>}
     </div>
   );
 }

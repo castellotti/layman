@@ -187,7 +187,7 @@ export function registerDbBackupRoutes(
 
 /**
  * Reading a damaged database into a new one (`rebuild.ts`), and choosing the result.
- * @param source how to copy the database, and whether it is known to be damaged.
+ * @param options whether the database is known to be damaged, and how to copy it.
  */
 export function registerDbRebuildRoutes(
   fastify: FastifyInstance,

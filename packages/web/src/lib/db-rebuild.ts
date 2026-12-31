@@ -2,13 +2,14 @@
 import type { BackupKind } from './db-backups.js';
 import { TWICE, dbCall, plural, type DbRecoveryStatus } from './db-recovery.js';
 
-/** Mirrors packages/server/src/db/rebuild-process.ts. */
+/** Mirrors packages/server/src/db/swap.ts. */
 export interface Lost {
   rows: number;
   /** There may be more: nothing readable lists what was there. */
   atLeast: boolean;
 }
 
+/** Mirrors packages/server/src/db/rebuild-process.ts. */
 export interface RebuildResult {
   counts: { sessions: number; events: number };
   /** Of those, from the backup. */
@@ -44,10 +45,10 @@ export function filledWords({ result, backup }: Pick<RebuildStatus, 'result' | '
   if (!result) return null;
   if (!backup) return 'No backup was used to fill gaps: there is none from after the database was last replaced.';
   const { sessions, events } = result.fromBackup;
-  const from = `the backup of ${new Date(backup.at).toLocaleString()}`;
-  if (sessions + events === 0) return null;
+  const total = sessions + events;
+  if (total === 0) return null;
   const parts = [events > 0 && plural(events, 'event'), sessions > 0 && plural(sessions, 'session')].filter(Boolean);
-  return `${parts.join(' and ')} of these ${sessions + events === 1 ? 'comes' : 'come'} from ${from}, because ${sessions + events === 1 ? 'it' : 'they'} could not be read here.`;
+  return `${parts.join(' and ')} of these ${total === 1 ? 'comes' : 'come'} from the backup of ${new Date(backup.at).toLocaleString()}, because ${total === 1 ? 'it' : 'they'} could not be read here.`;
 }
 
 export const lostAnything = ({ lost }: RebuildResult): boolean => Object.values(lost).some((l) => l.rows > 0 || l.atLeast);

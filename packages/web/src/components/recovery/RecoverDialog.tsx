@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { useDbBackups } from '../../hooks/useDbBackups.js';
 import { useDbRecovery } from '../../hooks/useDbRecovery.js';
 import { KIND_WORDS, eventsSince, fileWords, restoreSyncWarning, restoreWords } from '../../lib/db-backups.js';
+import { workingWords } from '../../lib/db-recovery.js';
 import { sp, rad } from '../../lib/density.js';
 import { RebuildChoice } from './RebuildChoice.js';
 import { BUTTON, Choice, P } from './pieces.js';
@@ -66,7 +67,7 @@ function Dialog({ onClose }: { onClose: () => void }) {
             <button disabled={busy} onClick={() => void run('restore', backup.name)} style={BUTTON}>Restore it</button>
           </> : <p style={P}>There is none to restore.</p>}
         </Choice>
-        {busy && <p role="status" style={{ ...P, color: 'var(--text-muted)' }}>{running === 'restore' ? 'Checking the backup, then restarting Layman…' : 'Restarting Layman…'}</p>}
+        {running && <p role="status" style={{ ...P, color: 'var(--text-muted)' }}>{workingWords(running)}</p>}
         {problem && <p role="alert" style={{ ...P, color: 'var(--error)' }}>{problem}</p>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: sp(8) }}>
           <button disabled={busy} onClick={onClose} style={BUTTON}>Close</button>

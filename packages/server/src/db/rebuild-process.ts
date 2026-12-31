@@ -2,7 +2,9 @@ import BetterSqlite3 from 'better-sqlite3';
 import { filterPii, redactString, redactValue } from '../pii/filter.js';
 import type { EventData } from '../events/types.js';
 import { applyMigrations, type Database } from './database.js';
+import { findProblems, quote } from './health.js';
 import { salvage, type Column, type Range, type TableShape, type Value } from './salvage.js';
+import type { Lost, RecordedCounts } from './swap.js';
 
 /**
  * Makes a new database from a copy of a damaged one. A program of its own, started by `rebuild.ts`: it
@@ -24,16 +26,10 @@ export interface RebuildRequest {
   redact: boolean;
 }
 
-export interface Lost {
-  rows: number;
-  /** Nothing readable lists what was there, so there may be more. */
-  atLeast: boolean;
-}
-
 export interface RebuildResult {
-  counts: { sessions: number; events: number };
+  counts: RecordedCounts;
   /** Of those, taken from the backup. */
-  fromBackup: { sessions: number; events: number };
+  fromBackup: RecordedCounts;
   lost: { sessions: Lost; events: Lost; /** Bookmarks, highlights, questions, notes, network totals. */ other: Lost };
   /** The highest number the sync journal had given when the copy was made. What came later is added at the swap. */
   journalSeq: number;
@@ -42,8 +38,6 @@ export interface RebuildResult {
 export type RebuildStage = 'reading' | 'filling' | 'checking';
 /** One JSON line each on stdout. */
 export type RebuildMessage = { stage: RebuildStage; done: number } | { result: RebuildResult } | { error: string };
-
-const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
 
 /**
  * Never filled from a backup: a journal line would be in the wrong place, and a revoked sync token would
@@ -80,15 +74,16 @@ export function shapeOf(db: Database, table: string): TableShape {
   return { name: table, columns, alias };
 }
 
-const tableNames = (db: Database, schema = 'main') =>
+export const tableNames = (db: Database, schema = 'main') =>
   db.prepare(`SELECT name FROM ${schema}.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).pluck().all() as string[];
 
 /** Runs `fn` with no trigger on the database, and puts them back. */
-export function withoutTriggers(db: Database, fn: () => void): void {
+export function withoutTriggers<T>(db: Database, fn: () => T): T {
   const triggers = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string; sql: string }>;
   for (const t of triggers) db.exec(`DROP TRIGGER ${quote(t.name)}`);
-  fn();
+  const result = fn();
   for (const t of triggers) db.exec(t.sql);
+  return result;
 }
 
 interface Source {
@@ -281,7 +276,7 @@ function redactRow(table: string, row: Record<string, Value>): void {
   }
 }
 
-const inRanges = (id: number, ranges: Range[]) => ranges.some(([from, to]) => BigInt(id) >= from && BigInt(id) <= to);
+const inRanges = (id: bigint, ranges: Range[]) => ranges.some(([from, to]) => id >= from && id <= to);
 
 /**
  * Take from the backup the rows that could not be read, and no others: a row that is simply not there
@@ -307,13 +302,11 @@ function fill(
       const ids = new Set(list.rowids);
       if (!list.complete) {
         for (const id of db.prepare(`SELECT rowid FROM backup.${quote(table)} EXCEPT SELECT rowid FROM main.${quote(table)}`).pluck().iterate() as Iterable<number>) {
-          if (inRanges(id, ranges)) ids.add(id);
+          if (inRanges(BigInt(id), ranges)) ids.add(id);
         }
       }
       const read = db.prepare(`SELECT ${columns} FROM backup.${quote(table)} WHERE rowid = ?`).raw();
-      const alias = shape.alias >= 0;
-      const insert = db.prepare(`INSERT OR IGNORE INTO main.${quote(table)} (${columns}${alias ? '' : ', rowid'})
-        VALUES (${[...shared, ...(alias ? [] : ['rowid'])].map(() => '?').join(', ')})`);
+      const put = inserter(db, { ...shape, columns: shared });
       let n = 0;
       for (const id of ids) {
         const values = read.get(id) as Value[] | undefined;
@@ -323,9 +316,9 @@ function fill(
         const name = list.keys.get(id);
         if ((name !== undefined && name !== keyOf(key, row)) || wasDeleted(table, row)) continue;
         if (redact) redactRow(table, row);
-        const added = insert.run(...shared.map((c) => row[c.name]), ...(alias ? [] : [BigInt(id)])).changes;
-        n += added;
-        if (added) list.rowids.delete(id);
+        if (put(BigInt(id), shared.map((c) => row[c.name])) !== 'added') continue;
+        n++;
+        list.rowids.delete(id);
       }
       if (n > 0) filled.set(table, n);
     }
@@ -372,12 +365,7 @@ export function rebuild({ source, out, backup, redact }: RebuildRequest, tell: (
     if (said) widen(db, said);
 
     const shapes = said?.shapes ?? tableNames(db).map((t) => shapeOf(db, t));
-    const gaps = new Map<string, Range[]>();
-    const filled = new Map<string, number>();
-    const missing = new Map<string, Missing>();
-    const count = (table: string) => db.prepare(`SELECT COUNT(*) FROM ${quote(table)}`).pluck().get() as number;
-
-    withoutTriggers(db, () => {
+    const { gaps, missing, filled } = withoutTriggers(db, () => {
       // Made again at the end, which is faster than keeping them. A unique one is what refuses a row found twice.
       const indexes = db.prepare(`SELECT m.name, m.sql FROM sqlite_master m WHERE m.type = 'index' AND m.sql IS NOT NULL AND m.sql NOT LIKE 'CREATE UNIQUE%'`).all() as Array<{ name: string; sql: string }>;
       for (const i of indexes) db.exec(`DROP INDEX ${quote(i.name)}`);
@@ -392,7 +380,7 @@ export function rebuild({ source, out, backup, redact }: RebuildRequest, tell: (
         return Boolean(done);
       };
       const unsure: Array<{ tables: TableShape[]; rows: Array<{ rowid: bigint; values: Value[] }> }> = [];
-      const read = salvage(source, {
+      const gaps = salvage(source, {
         tables: shapes, roots: said?.roots ?? null, onRow: give,
         onAmbiguous: (tables, rows) => unsure.push({ tables, rows }),
         onProgress: (done) => tell('reading', done),
@@ -406,10 +394,9 @@ export function rebuild({ source, out, backup, redact }: RebuildRequest, tell: (
         for (const { rowid, values } of rows) give(t, rowid, [...values, ...t.columns.slice(values.length).map(() => null)], true);
       }
       db.exec('COMMIT');
-      for (const [name, t] of read.tables) gaps.set(name, t.gaps);
 
       tell('filling', 0);
-      for (const [t, m] of compareWithIndexes(db, source, shapes.map((s) => s.name), strays)) missing.set(t, m);
+      const missing = compareWithIndexes(db, source, shapes.map((s) => s.name), strays);
       const wasDeleted = deletions(db);
       for (const { table, key } of Object.values(JOURNALED)) {
         const ids = strays.get(table);
@@ -417,12 +404,11 @@ export function rebuild({ source, out, backup, redact }: RebuildRequest, tell: (
         const read = db.prepare(`SELECT rowid AS _rowid, ${key}${table === 'recorded_events' || table === 'recorded_qa' ? ', session_id' : ''} FROM ${table}`);
         removeRows(db, table, (read.all() as Array<Record<string, unknown>>).filter((r) => ids.has(r._rowid as number) && wasDeleted(table, r)).map((r) => r._rowid as number));
       }
-      if (backup) {
-        // ATTACH cannot be done inside a transaction, so each table's rows are written as they come: no journal, no wait.
-        for (const [t, n] of fill(db, backup, redact, missing, gaps, wasDeleted)) filled.set(t, n);
-      }
+      // ATTACH cannot be done inside a transaction, so each table's rows are written as they come: no journal, no wait.
+      const filled = backup ? fill(db, backup, redact, missing, gaps, wasDeleted) : new Map<string, number>();
       mendReferences(db, (gaps.get('recorded_sessions')?.length ?? 0) > 0 || (missing.get('recorded_sessions')?.rowids.size ?? 0) > 0);
       for (const i of indexes) db.exec(i.sql);
+      return { gaps, missing, filled };
     });
     applyMigrations(db);
 
@@ -431,9 +417,10 @@ export function rebuild({ source, out, backup, redact }: RebuildRequest, tell: (
     db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('sync_log', ?)").run(seq);
 
     tell('checking', 0);
-    const problems = db.prepare('PRAGMA integrity_check(5)').pluck().all() as string[];
-    if (problems[0] !== 'ok') throw new Error(`the rebuilt database is not sound (${problems[0]})`);
+    const problems = findProblems(db);
+    if (problems.length > 0) throw new Error(`the rebuilt database is not sound (${problems[0]})`);
 
+    const count = (table: string) => db.prepare(`SELECT COUNT(*) FROM ${quote(table)}`).pluck().get() as number;
     const lostIn = (tables: string[]): Lost => tables.reduce<Lost>((sum, t) => {
       const m = missing.get(t);
       return { rows: sum.rows + (m?.rowids.size ?? 0), atLeast: sum.atLeast || (!m?.complete && (gaps.get(t)?.length ?? 0) > 0) };

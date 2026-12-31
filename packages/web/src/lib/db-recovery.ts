@@ -28,6 +28,10 @@ export const plural = (n: number, one: string) => `${n.toLocaleString()} ${one}$
 /** The size in brackets, or nothing when the file is not there. */
 export const sizeNote = (bytes: number | null): string => (bytes === null ? '' : ` (${formatBytes(bytes)})`);
 
+/** While a change is made. */
+export const workingWords = (action: RecoveryAction): string =>
+  (action === 'restore' ? 'Checking the backup, then restarting Layman…' : 'Restarting Layman…');
+
 /** What is not recorded while the recovery screen is up. */
 export function missedWords(n: number): string {
   return n === 0

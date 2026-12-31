@@ -1,15 +1,15 @@
 import BetterSqlite3 from 'better-sqlite3';
 import { spawn } from 'child_process';
-import { closeSync, constants, existsSync, fsyncSync, mkdirSync, openSync, promises as fsp, rmSync, statSync, writeFileSync } from 'fs';
+import { constants, existsSync, mkdirSync, promises as fsp, statSync, writeFileSync } from 'fs';
 import { dirname, extname, join } from 'path';
 import { createInterface } from 'readline';
 import { fileURLToPath } from 'url';
-import { REBUILD_FILE, listBackups, type DatabaseFile } from './backups.js';
+import { REBUILD_FILE, listBackups, removeDatabase, syncFile, type DatabaseFile } from './backups.js';
 import type { Database } from './database.js';
 import { backupStamp, backupsDirOf, freeBytes, removeLeftovers } from './health.js';
-import { JOURNALED, brokenJson, shapeOf, withoutTriggers, type Lost, type RebuildMessage, type RebuildRequest, type RebuildResult, type RebuildStage } from './rebuild-process.js';
+import { JOURNALED, brokenJson, shapeOf, tableNames, withoutTriggers, type RebuildMessage, type RebuildRequest, type RebuildResult, type RebuildStage } from './rebuild-process.js';
 import type { Column } from './salvage.js';
-import { PARTS, lastSwap } from './swap.js';
+import { PARTS, lastSwap, type Lost } from './swap.js';
 
 /**
  * Rebuilding a damaged database from what can still be read in it.
@@ -139,9 +139,8 @@ export class DatabaseRebuild {
     const result = await runChild({ source, out, backup: backup && join(dir, backup.name), redact }, signal, (stage, done) => {
       this.current = { ...this.current, stage, done };
     });
-    for (const part of PARTS) rmSync(source + part, { force: true });
-    const fd = openSync(out, 'r+');
-    try { fsyncSync(fd); } finally { closeSync(fd); }
+    removeDatabase(source);
+    syncFile(out);
     this.file = name;
     this.current = { ...this.current, state: 'ready', stage: null, done: 1, result };
     this.expiry = setTimeout(() => this.discard(), KEEP_READY_MS);
@@ -245,7 +244,7 @@ export function addRecordedSince(rebuilt: string, damaged: string, journalSeq: n
         t.add(row);
       }
 
-      for (const table of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all() as string[]) {
+      for (const table of tableNames(db)) {
         if (!LOCAL_TABLE.test(table)) continue;
         const { columns } = shapeOf(db, table);
         const keys = columns.filter((c) => c.pk);

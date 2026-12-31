@@ -79,7 +79,7 @@ export function repairableIndex(finding: string): string | null {
 }
 
 /** An index or table name as an SQL identifier. */
-const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
+export const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
 
 /** What `integrity_check` found; empty when sound. A check that itself fails on damage is a finding. */
 export function findProblems(db: Database): string[] {

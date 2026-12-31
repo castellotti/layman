@@ -27,13 +27,18 @@ export interface Outgoing {
   counts: RecordedCounts | null;
   /** It could not be opened: it is named so, or it would be offered as one to restore. */
   damaged?: boolean;
-  missed?: Missed | null;
+  /** Changes recorded while a rebuild was made that could not be read any more. */
+  missed?: Lost | null;
 }
 
-/** Changes recorded while a rebuild was made that could not be read any more. `atLeast`: there may be more. */
-export interface Missed { rows: number; atLeast: boolean }
+/** Records that could not be read. */
+export interface Lost {
+  rows: number;
+  /** Nothing readable lists what was there, so there may be more. */
+  atLeast: boolean;
+}
 
-const validMissed = (m: Missed | null | undefined): Missed | null =>
+const validMissed = (m: Lost | null | undefined): Lost | null =>
   (typeof m?.rows === 'number' && typeof m.atLeast === 'boolean' && (m.rows > 0 || m.atLeast) ? { rows: m.rows, atLeast: m.atLeast } : null);
 
 interface PendingSwap {
@@ -50,7 +55,7 @@ interface PendingSwap {
   /** Null to start empty. */
   incoming: string | null;
   counts: RecordedCounts | null;
-  missed?: Missed | null;
+  missed?: Lost | null;
 }
 
 export interface RecordedCounts { sessions: number; events: number }
@@ -67,7 +72,7 @@ export interface LastSwap {
   /** What that database held, when it could be read. */
   counts: RecordedCounts | null;
   /** After a rebuild, when something is missing from what was recorded meanwhile. */
-  missed?: Missed | null;
+  missed?: Lost | null;
 }
 
 interface SwapState {

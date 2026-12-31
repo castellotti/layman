@@ -84,8 +84,14 @@ function saveNotes(dbPath: string, notes: Notes): void {
 export const kindOf = (name: string) => (NAME.exec(name)?.[7] ?? 'other') as BackupKind;
 
 /** Remove a database file, with its journal. */
-function removeDatabase(path: string): void {
+export function removeDatabase(path: string): void {
   for (const part of PARTS) rmSync(path + part, { force: true });
+}
+
+/** Have a finished file on the disk before a swap puts it in the database's place. */
+export function syncFile(path: string): void {
+  const fd = openSync(path, 'r+');
+  try { fsyncSync(fd); } finally { closeSync(fd); }
 }
 
 /** Every database kept in `backups/`, newest first. */
@@ -206,8 +212,7 @@ export async function prepareRestore(dbPath: string, name: string, { now = Date.
     await fsp.chmod(path, 0o600);
     const { problems } = await checkFile(path, signal);
     if (problems.length > 0) throw new Error(`that backup is damaged (${problems[0]}).`);
-    const fd = openSync(path, 'r+');
-    try { fsyncSync(fd); } finally { closeSync(fd); }
+    syncFile(path);
     return copy;
   } catch (err) {
     rmSync(path, { force: true });
