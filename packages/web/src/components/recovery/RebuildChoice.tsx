@@ -6,7 +6,7 @@ import { BUTTON, Choice, P } from './pieces.js';
 
 /** Reads what is left of the database, says what would be kept and lost, and only then offers to use it. */
 export function RebuildChoice({ syncRole, busy, onUse }: { syncRole: DbRecoveryStatus['syncRole']; busy: boolean; onUse: () => void }) {
-  const { status, error, start, discard } = useDbRebuild();
+  const { status, error, start, discard } = useDbRebuild(busy);
   const { state, result, backup } = status ?? { state: 'idle' as const, result: null, backup: null };
   const filled = result && filledWords({ result, backup });
   const sync = result && rebuildSyncWarning(syncRole, result);
@@ -20,7 +20,7 @@ export function RebuildChoice({ syncRole, busy, onUse }: { syncRole: DbRecoveryS
           {filled && <p style={P}>{filled}</p>}
         </div>
         <p style={P}>
-          What was recorded since you started this is added too. Layman restarts, and the damaged file is kept: Undo in
+          What was recorded since you started this is added too, as far as it can be read. Layman restarts, and the damaged file is kept: Undo in
           Settings → Recording &amp; import puts it back.
         </p>
         {sync && <p style={{ ...P, color: 'var(--warn)' }}>{sync}</p>}

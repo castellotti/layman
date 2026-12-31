@@ -230,14 +230,17 @@ still be read, and shows what would be kept and lost before anything changes:
 
 1. It copies the damaged file. Layman goes on recording meanwhile.
 2. A process of its own (`db/rebuild-process.ts`) reads the copy page by page (`db/salvage.ts`), pages that nothing
-   leads to any more included, and takes no event whose stored JSON is broken.
+   leads to any more included, and takes no event whose stored JSON is broken. A row found on such a page may be
+   one that was deleted: it is left out when the file's indexes do not list it, or the sync journal says it was deleted.
 3. What could not be read is filled from the newest backup made since the database was last replaced: only the
    missing stretches, never a record the sync journal says was deleted, and through the PII filter when it is on. A
-   deleted record can still come back when its line in the journal was lost too.
+   deleted record can still come back when its line in the journal was lost too. The Knowledge tab's questions and
+   notes and the network totals are in no journal: a deleted one can come back when their indexes are damaged as well.
 4. It counts what is still missing from what the file's indexes list. When those are damaged as well it says
    “at least”, or that it cannot tell.
 5. **Use the rebuilt database** stops the server, adds what was recorded since step 1, and swaps the files as Restore
-   does. The damaged file moves to `…-damaged.db`, where **Undo** finds it.
+   does. The damaged file moves to `…-damaged.db`, where **Undo** finds it. If something recorded since could not be
+   read, **Database set aside** says how much.
 
 It needs free room for a little over two more copies of the database. For 750 MB it took 9 s natively and 25 s in Docker
 on macOS. A result nobody uses is thrown away after a day, at a stop, or by **Purge all PII**. Damaged on purpose in eleven

@@ -127,9 +127,9 @@ export async function startSupervised({ version, onFatal }: {
       } else if (rebuilt) {
         const file = join(backupsDirOf(dbPath), rebuilt.name);
         // Nothing was recorded while the recovery server ran.
-        const missed = wasOpen ? addRecordedSince(file, dbPath, rebuilt.result.journalSeq) : 0;
-        if (missed > 0) console.warn(`[db] ${missed} change(s) recorded during the rebuild could not be read.`);
-        useRebuilt(dbPath, rebuilt.name, { counts });
+        const missed = wasOpen ? addRecordedSince(file, dbPath, rebuilt.result.journalSeq) : null;
+        if (missed && (missed.rows > 0 || missed.atLeast)) console.warn(`[db] ${missed.atLeast ? 'At least ' : ''}${missed.rows} change(s) recorded during the rebuild could not be read.`);
+        useRebuilt(dbPath, rebuilt.name, { counts, missed });
       } else if (action === 'undo') {
         const back = undoable(dbPath);
         // Not into one that was set aside as damaged: nothing may write to it.

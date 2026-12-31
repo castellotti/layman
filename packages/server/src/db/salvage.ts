@@ -51,8 +51,11 @@ export interface SalvageOptions {
   tables: TableShape[];
   /** Each table's first page, or null when the schema could not be read. */
   roots: ReadonlyMap<string, number> | null;
-  /** False when the row is refused, as unusable: it then counts as not read. */
-  onRow: (table: TableShape, rowid: bigint, values: Value[]) => boolean;
+  /**
+   * False when the row is refused, as unusable: it then counts as not read.
+   * @param stray found on a page that nothing led to, so it may be one that was deleted.
+   */
+  onRow: (table: TableShape, rowid: bigint, values: Value[], stray: boolean) => boolean;
   /**
    * A page that fits several tables, which happens only without a schema. The rows are kept by the
    * caller, who may know better once everything is read.
@@ -138,13 +141,16 @@ function fits(t: TableShape, values: Value[]): boolean {
     const v = values[i];
     if (i === t.alias) return v === null;
     if (v === null) return !c.notnull && !c.pk;
-    return isInteger(c) ? typeof v === 'bigint' : typeof v === 'string';
+    // A fraction stays a fraction in an INTEGER column.
+    return isInteger(c) ? typeof v === 'bigint' || typeof v === 'number' : typeof v === 'string';
   });
 }
 
 class PageFile {
   readonly pageSize: number;
   readonly pages: number;
+  /** How many there were before the file was cut short, when its header can be believed. */
+  readonly pagesOnce: number;
   /** Bytes of each page that are SQLite's to use: the rest is reserved (Apple's SQLite reserves 12). */
   usable: number;
   /** Null when the first page is lost. */
@@ -159,6 +165,8 @@ class PageFile {
     this.header = sound ? head : null;
     this.pageSize = sound ? size : 4096;
     this.pages = Math.floor(fstatSync(fd).size / this.pageSize);
+    // SQLite itself believes the size only when these two counters agree.
+    this.pagesOnce = Math.max(this.pages, sound && head.readUInt32BE(24) === head.readUInt32BE(92) ? head.readUInt32BE(28) : 0);
     this.usable = this.pageSize - (sound ? head[20] : 0);
     if (!sound) this.usable = this.measureUsable();
   }
@@ -253,11 +261,11 @@ function readLeaf(file: PageFile, b: Buffer, head = 0): Leaf | null {
 function trunkOf(file: PageFile, b: Buffer): { next: number; free: number[] } | null {
   const next = b.readUInt32BE(0);
   const count = b.readUInt32BE(4);
-  if (next > file.pages || count > file.usable / 4 - 2) return null;
+  if (next > file.pagesOnce || count > file.usable / 4 - 2) return null;
   const free: number[] = [];
   for (let i = 0; i < count; i++) {
     const page = b.readUInt32BE(8 + 4 * i);
-    if (page < 2 || page > file.pages) return null;
+    if (page < 2 || page > file.pagesOnce) return null;
     free.push(page);
   }
   return new Set(free).size === free.length ? { next, free } : null;
@@ -268,7 +276,7 @@ function freePages(file: PageFile): Uint8Array {
   const free = new Uint8Array(file.pages + 1);
   const take = (n: number, trunk: { free: number[] }) => {
     free[n] = 1;
-    for (const page of trunk.free) free[page] = 1;
+    for (const page of trunk.free) if (page <= file.pages) free[page] = 1;
   };
   let n = file.header?.readUInt32BE(32) ?? 0;
   while (n > 1 && n <= file.pages && !free[n]) {
@@ -299,13 +307,16 @@ export function salvage(path: string, { tables, roots, onRow, onAmbiguous, onPro
       seen += pages;
     };
 
-    const give = (t: TableShape, rowid: bigint, values: Value[]): boolean => {
+    const give = (t: TableShape, rowid: bigint, values: Value[], stray = false): boolean => {
       if (values.length > t.columns.length) return false;
       const row = values.slice();
       for (let i = row.length; i < t.columns.length; i++) row.push(defaultOf(t.columns[i].dflt));
       if (t.alias >= 0) row[t.alias] = rowid;
-      return onRow(t, rowid, row);
+      return onRow(t, rowid, row, stray);
     };
+    /** Another table's page, written over one of this table's. Only when none of its rows can be this one's. */
+    const foreign = (t: TableShape, { rows }: Leaf) => rows.length > 0 && !rows.some((r) => fits(t, r.values))
+      && tables.some((o) => rows.every((r) => fits(o, r.values)));
 
     for (const t of tables) {
       const read: TableRead = { broken: false, gaps: [] };
@@ -318,6 +329,8 @@ export function salvage(path: string, { tables, roots, onRow, onAmbiguous, onPro
       }
       // In rowid order, so that what lies between two readable pages is known.
       const queue: number[] = [root];
+      // Not in `used`: with an inner page written over another, two tables lead to the same ones.
+      const inner = new Set<number>();
       let last = MIN_ROWID;
       let missing = false;
       const lose = (from: bigint, to: bigint) => {
@@ -327,7 +340,7 @@ export function salvage(path: string, { tables, roots, onRow, onAmbiguous, onPro
       while (queue.length > 0) {
         const n = queue.pop()!;
         // The tree is believed before the list of free pages, which may be the damaged part.
-        const page = n >= 1 && n <= file.pages && !used[n] ? file.read(n) : null;
+        const page = n >= 1 && n <= file.pages && !used[n] && !inner.has(n) ? file.read(n) : null;
         const head = n === 1 ? 100 : 0;
         if (page?.[head] === INNER) {
           const cells = page.readUInt16BE(head + 3);
@@ -337,12 +350,12 @@ export function salvage(path: string, { tables, roots, onRow, onAmbiguous, onPro
             children.push(at + 4 <= file.usable ? page.readUInt32BE(at) : 0);
           }
           children.push(page.readUInt32BE(head + 8));
-          used[n] = 1;
+          inner.add(n);
           for (const c of children.reverse()) queue.push(c);
           continue;
         }
         const leaf = page && readLeaf(file, page, head);
-        if (!leaf) {
+        if (!leaf || foreign(t, leaf)) {
           missing = true;
           read.broken = true;
           continue;
@@ -383,7 +396,7 @@ export function salvage(path: string, { tables, roots, onRow, onAmbiguous, onPro
           // A row is shorter than its table only when it is older than the last column.
           const exact = candidates.filter((t) => leaf.rows.some((r) => r.values.length === t.columns.length));
           if (exact.length > 0) candidates = exact;
-          if (candidates.length === 1) for (const { rowid, values } of leaf.rows) give(candidates[0], rowid, values);
+          if (candidates.length === 1) for (const { rowid, values } of leaf.rows) give(candidates[0], rowid, values, true);
           else if (candidates.length > 1 && onAmbiguous) onAmbiguous(candidates, leaf.rows);
           else result.unplaced += leaf.rows.length;
         }

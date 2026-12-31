@@ -1,5 +1,5 @@
 import BetterSqlite3 from 'better-sqlite3';
-import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, writeSync } from 'fs';
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -214,6 +214,129 @@ describe('rebuild', () => {
     expect(using(out, (db) => [db.prepare("SELECT colour FROM bookmarks WHERE id = 'b1'").pluck().get(), db.prepare('SELECT * FROM later').all()])).toEqual(['red', [{ id: 'a', n: 1 }]]);
   });
 
+  /** What a file cut short keeps: its free list names pages that are gone. */
+  const cut = (pages: number) => truncateSync(dbPath, statSync(dbPath).size - pages * 4096);
+  const dropSessions = (ids: string[]) => using(dbPath, (db) => {
+    db.pragma('secure_delete = OFF');
+    for (const id of ids) db.exec(`DELETE FROM recorded_events WHERE session_id = '${id}'; DELETE FROM recorded_sessions WHERE session_id = '${id}'`);
+  });
+  /** Sessions whose events fill pages of their own, which are free once they are deleted. */
+  const addBlock = (id: string, from: number, n = 400) => using(dbPath, (db) => db.transaction(() => {
+    db.prepare('INSERT INTO recorded_sessions (session_id, started_at, last_seen) VALUES (?, 1, 1)').run(id);
+    for (let i = 0; i < n; i++) addEvent(db, from + i, id);
+  })());
+  const eventsOf = (id: string, path = out) => using(path, (db) => db.prepare('SELECT COUNT(*) FROM recorded_events WHERE session_id = ?').pluck().get(id));
+  const freeTrunk = () => using(dbPath, () => readFileSync(dbPath).readUInt32BE(32));
+
+  it('leaves deleted sessions deleted when the file is cut short', () => {
+    addBlock('gone', 10_000);
+    dropSessions(['gone']);
+    addBlock('later', 20_000, 40);
+    expect(freeTrunk()).toBeGreaterThan(0);
+    cut(2);
+    run();
+    expect(eventsOf('gone')).toBe(0);
+  });
+
+  it('leaves deleted sessions deleted when the list of free pages is lost with the table\'s first page', () => {
+    addBlock('gone', 10_000);
+    addBlock('stays', 20_000);
+    dropSessions(['gone']);
+    const before = contents(dbPath);
+    wreck([freeTrunk(), pagesOf('recorded_events', 'internal')[0]]);
+    const result = run();
+    expect(contents(out).recorded_events).toEqual(before.recorded_events);
+    expect(result.counts.events).toBe(EVENTS + 400);
+    // Without its schema no index can be asked: the journal alone says so.
+    wreck([1]);
+    run();
+    expect(eventsOf('gone')).toBe(0);
+    expect(eventsOf('stays')).toBe(400);
+  });
+
+  it('keeps a found row that a damaged index does not list', () => {
+    const before = contents(dbPath);
+    const [index] = using(dbPath, (db) => {
+      const root = (name: string) => db.prepare('SELECT rootpage FROM sqlite_master WHERE name = ?').pluck().get(name) as number;
+      // The index on type, answered by another, empty index's page.
+      return [[root('idx_recorded_events_type'), root('idx_knowledge_queries_thread')]];
+    });
+    using(dbPath, (db) => db.exec('DELETE FROM knowledge_queries'));
+    before.knowledge_queries = [];
+    const bytes = readFileSync(dbPath);
+    bytes.copy(bytes, (index[0] - 1) * 4096, (index[1] - 1) * 4096, index[1] * 4096);
+    writeFileSync(dbPath, bytes);
+    wreck([pagesOf('recorded_events', 'leaf')[3]]);
+    const [root] = pagesOf('recorded_events', 'internal');
+    run();
+    const expected = contents(out).recorded_events.length;
+    expect(expected).toBeGreaterThan(EVENTS - 200);
+    wreck([root]);
+    run();
+    expect(contents(out).recorded_events.length).toBe(expected);
+  });
+
+  it('does not take a page of another table for its own', () => {
+    const before = contents(dbPath);
+    const [events] = pagesOf('recorded_events', 'internal');
+    const [journal] = pagesOf('sync_log', 'internal');
+    const bytes = readFileSync(dbPath);
+    bytes.copy(bytes, (events - 1) * 4096, (journal - 1) * 4096, journal * 4096);
+    writeFileSync(dbPath, bytes);
+    expect(run().lost.events).toEqual(NOTHING);
+    expect(contents(out)).toEqual(before);
+  });
+
+  it('puts every text of a backup through the PII filter', () => {
+    const mail = 'jane@example.com';
+    using(dbPath, (db) => db.exec(`UPDATE knowledge_notes SET text = '${mail}'; UPDATE knowledge_queries SET question = '${mail}', answer = '${mail}', error = '${mail}';
+      UPDATE recorded_sessions SET session_name = '${mail}'`));
+    const backup = backUp();
+    wreck([...pagesOf('knowledge_notes', 'leaf'), ...pagesOf('knowledge_queries', 'leaf'), ...pagesOf('recorded_sessions', 'leaf')]);
+    run({ backup, redact: true });
+    const { knowledge_notes, knowledge_queries, recorded_sessions } = contents(out);
+    expect([knowledge_notes.length, knowledge_queries.length, recorded_sessions.length]).toEqual([2, 2, SESSIONS]);
+    expect(JSON.stringify([knowledge_notes, knowledge_queries, recorded_sessions])).not.toContain(mail);
+  });
+
+  it('does not put a deleted row in the place of the one that took its number', () => {
+    const backup = backUp();
+    using(dbPath, (db) => db.exec("DELETE FROM knowledge_notes WHERE id = 'n2'; INSERT INTO knowledge_notes (id, text, created_at, updated_at) VALUES ('new', 'newer', 2, 2)"));
+    wreck(pagesOf('knowledge_notes', 'leaf'));
+    const { lost } = run({ backup });
+    expect(contents(out).knowledge_notes.map((n) => (n as { id: string }).id)).toEqual(['n1']);
+    expect(lost.other).toEqual({ rows: 1, atLeast: false });
+  });
+
+  it('passes over a row of the backup whose JSON is broken', () => {
+    using(dbPath, (db) => db.exec("UPDATE recorded_events SET data_json = '{' WHERE id = 'e1'"));
+    const backup = backUp();
+    wreck(pagesOf('recorded_events', 'leaf').slice(0, 1));
+    for (const redact of [true, false]) {
+      expect(run({ backup, redact }).lost.events).toEqual({ rows: 1, atLeast: false });
+      expect(using(out, (db) => db.prepare("SELECT id FROM recorded_events WHERE id IN ('e1', 'e2')").pluck().all())).toEqual(['e2']);
+    }
+  });
+
+  it('fills a bookmark whose session was deleted, which deleting a session does not touch', () => {
+    const backup = backUp();
+    dropSessions(['s1']);
+    wreck(pagesOf('bookmarks', 'leaf'));
+    run({ backup });
+    expect(contents(out).bookmarks).toHaveLength(2);
+  });
+
+  it('lists a session again that was deleted once and recorded since', () => {
+    dropSessions(['s4']);
+    using(dbPath, (db) => {
+      db.prepare("INSERT INTO recorded_sessions (session_id, started_at, last_seen) VALUES ('s4', 1, 1)").run();
+      addEvent(db, 9000, 's4');
+    });
+    wreck(pagesOf('recorded_sessions', 'leaf'));
+    expect(run().counts.sessions).toBe(SESSIONS);
+    expect(eventsOf('s4')).toBe(1);
+  });
+
   it('keeps the journal\'s numbers going up', () => {
     using(dbPath, (db) => db.exec('DELETE FROM sync_log'));
     const { journalSeq } = run();
@@ -236,17 +359,56 @@ describe('addRecordedSince', () => {
         DELETE FROM knowledge_notes WHERE id = 'n1'; UPDATE sync_peers SET revoked_at = 7 WHERE token_hash = 't2';
         UPDATE net_sessions SET flows = 12`);
     });
-    expect(addRecordedSince(out, dbPath, journalSeq)).toBe(0);
+    expect(addRecordedSince(out, dbPath, journalSeq)).toEqual(NOTHING);
     expect(contents(out)).toEqual(contents(dbPath));
     const triggers = (p: string) => using(p, (db) => db.prepare("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'").pluck().get());
     expect(triggers(out)).toBe(triggers(dbPath));
+  });
+
+  it('forgets the events of a session that was deleted and then went on', () => {
+    const { journalSeq } = run();
+    using(dbPath, (db) => {
+      db.exec("DELETE FROM recorded_qa WHERE session_id = 's1'; DELETE FROM recorded_events WHERE session_id = 's1'; DELETE FROM recorded_sessions WHERE session_id = 's1'");
+      db.prepare("INSERT INTO recorded_sessions (session_id, started_at, last_seen) VALUES ('s1', 1, 1)").run();
+      addEvent(db, 9000, 's1');
+    });
+    expect(addRecordedSince(out, dbPath, journalSeq)).toEqual(NOTHING);
+    expect(contents(out)).toEqual(contents(dbPath));
+  });
+
+  it('does not put a damaged row back over the one from the backup', () => {
+    const backup = backUp();
+    using(dbPath, (db) => db.exec("UPDATE knowledge_queries SET trace_json = '{' WHERE id = 'k1'; UPDATE recorded_events SET data_json = '{' WHERE id = 'e1'"));
+    // As the rebuild leaves it when it took both from the backup.
+    const { journalSeq } = rebuild({ source: backup, out, backup: null, redact: false });
+    using(dbPath, (db) => addEvent(db, 9000));
+    expect(addRecordedSince(out, dbPath, journalSeq)).toEqual({ rows: 1, atLeast: false });
+    using(out, (db) => {
+      expect(db.prepare("SELECT trace_json FROM knowledge_queries WHERE id = 'k1'").pluck().get()).toBe('{}');
+      expect(db.prepare("SELECT data_json FROM recorded_events WHERE id = 'e1'").pluck().get()).toContain('prompt 1');
+      expect(db.prepare("SELECT 1 FROM recorded_events WHERE id = 'e9000'").get()).toBeDefined();
+    });
+  });
+
+  it('reads the journal from both ends, and says that there may be more', () => {
+    const { journalSeq } = run();
+    using(dbPath, (db) => db.transaction(() => { for (let i = 0; i < 1000; i++) addEvent(db, 10_000 + i); })());
+    const leaves = pagesOf('sync_log', 'leaf');
+    wreck([leaves.at(-5)!]);
+    const lost = addRecordedSince(out, dbPath, journalSeq);
+    expect(lost.atLeast).toBe(true);
+    using(out, (db) => {
+      const has = db.prepare('SELECT 1 FROM recorded_events WHERE id = ?');
+      expect(has.get('e10000')).toBeDefined();
+      expect(has.get('e10999')).toBeDefined();
+    });
   });
 
   it('leaves out what cannot be read, and keeps what the rebuild has', () => {
     const { journalSeq } = run();
     using(dbPath, (db) => { addEvent(db, 9000); db.exec("UPDATE recorded_events SET risk_level = 'low' WHERE id = 'e200'"); });
     wreck(pagesOf('recorded_events', 'leaf').slice(1, 20));
-    expect(addRecordedSince(out, dbPath, journalSeq)).toBe(1);
+    expect(addRecordedSince(out, dbPath, journalSeq)).toEqual({ rows: 1, atLeast: false });
     const events = using(out, (db) => db.prepare("SELECT id, risk_level FROM recorded_events WHERE id IN ('e200', 'e9000') ORDER BY id").all());
     expect(events).toEqual([{ id: 'e200', risk_level: null }, { id: 'e9000', risk_level: null }]);
   });

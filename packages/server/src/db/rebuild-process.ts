@@ -53,10 +53,22 @@ const HOUSEKEEPING = /^(sync_|schema_migrations$)/;
 
 /** The columns `executePurge` redacts, and a few that hold the same kind of text. */
 const TEXT_WITH_PII: Record<string, string[]> = {
-  recorded_sessions: ['cwd'],
+  recorded_sessions: ['cwd', 'session_name'],
   recorded_qa: ['question', 'answer'],
+  knowledge_queries: ['question', 'answer', 'error'], knowledge_notes: ['text'],
   bookmarks: ['name'], bookmark_folders: ['name'],
   highlights: ['name'], highlight_folders: ['name'],
+};
+
+/** What the sync journal calls a table's rows, and the column that names one. */
+export const JOURNALED: Record<string, { table: string; key: string }> = {
+  session: { table: 'recorded_sessions', key: 'session_id' },
+  event: { table: 'recorded_events', key: 'id' },
+  qa: { table: 'recorded_qa', key: 'sync_id' },
+  bookmark: { table: 'bookmarks', key: 'id' },
+  bookmark_folder: { table: 'bookmark_folders', key: 'id' },
+  highlight: { table: 'highlights', key: 'id' },
+  highlight_folder: { table: 'highlight_folders', key: 'id' },
 };
 
 export function shapeOf(db: Database, table: string): TableShape {
@@ -124,42 +136,63 @@ function widen(db: Database, source: Source): void {
   }
 }
 
-/** Puts a row in under its own rowid, by column name. True when it is there afterwards, also when it already was. */
-function inserter(db: Database, shape: TableShape): (rowid: bigint, values: Value[]) => boolean {
+/** Puts a row in under its own rowid, by column name. False when it could not be. */
+function inserter(db: Database, shape: TableShape): (rowid: bigint, values: Value[]) => 'added' | 'there' | false {
   const names = shape.columns.map((c) => quote(c.name));
   if (shape.alias < 0) names.push('rowid');
   const insert = db.prepare(`INSERT OR IGNORE INTO ${quote(shape.name)} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`);
   const has = db.prepare(`SELECT 1 FROM ${quote(shape.name)} WHERE rowid = ?`);
-  return (rowid, values) => insert.run(shape.alias < 0 ? [...values, rowid] : values).changes > 0 || has.get(rowid) !== undefined;
+  return (rowid, values) => insert.run(shape.alias < 0 ? [...values, rowid] : values).changes > 0 ? 'added' : has.get(rowid) !== undefined && 'there';
+}
+
+/** The columns, by number, that should hold JSON and do not. */
+export function brokenJson(columns: Column[], values: readonly unknown[]): number[] {
+  return columns.flatMap((c, i) => {
+    const v = values[i];
+    if (!c.name.endsWith('_json') || v === null || v === undefined) return [];
+    try {
+      if (typeof v !== 'string') return [i];
+      JSON.parse(v);
+      return [];
+    } catch {
+      return [i];
+    }
+  });
 }
 
 /**
  * Makes unusable JSON impossible: damage inside a long text goes unseen by SQLite, and would throw
  * wherever the row is read. Null where the column allows it; otherwise the row is given up.
  */
-function withSoundJson(shape: TableShape): (values: Value[]) => Value[] | null {
-  const columns = shape.columns.flatMap((c, i) => (c.name.endsWith('_json') ? [{ i, required: c.notnull }] : []));
-  return (values) => {
-    for (const { i, required } of columns) {
-      const v = values[i];
-      if (v === null) continue;
-      try {
-        if (typeof v !== 'string') throw new Error('not text');
-        JSON.parse(v);
-      } catch {
-        if (required) return null;
-        values[i] = null;
-      }
-    }
-    return values;
-  };
+function soundJson(columns: Column[], values: Value[]): Value[] | null {
+  for (const i of brokenJson(columns, values)) {
+    if (columns[i].notnull) return null;
+    values[i] = null;
+  }
+  return values;
 }
 
-/** Rowids the damaged file's own indexes list and the new file does not have; `complete` when one could be read to its end. */
-function listedButMissing(db: Database, path: string, tables: string[]): Map<string, { rowids: Set<number>; complete: boolean }> {
-  const found = new Map<string, { rowids: Set<number>; complete: boolean }>();
-  const none = () => ({ rowids: new Set<number>(), complete: false });
-  for (const t of tables) found.set(t, none());
+interface Missing {
+  rowids: Set<number>;
+  /** One index at least could be read to its end. */
+  complete: boolean;
+  /** What the primary key's index says those rows are called. A rowid is given again after a delete. */
+  keys: Map<number, string>;
+}
+
+/** Rows found on pages that nothing led to, by table: they may be deleted ones. */
+type Strays = ReadonlyMap<string, Set<number>>;
+
+const keyColumns = (shape: TableShape) => shape.columns.filter((c) => c.pk).map((c) => c.name);
+const keyOf = (columns: string[], row: Record<string, unknown>) => JSON.stringify(columns.map((c) => row[c]));
+
+/**
+ * Compares the new file with the damaged one's own indexes: what they list and it does not have is
+ * missing. A stray row that they do not list was deleted, and is taken out again.
+ */
+function compareWithIndexes(db: Database, path: string, tables: string[], strays: Strays): Map<string, Missing> {
+  const found = new Map<string, Missing>();
+  for (const t of tables) found.set(t, { rowids: new Set(), complete: false, keys: new Map() });
   try {
     db.prepare('ATTACH ? AS damaged').run(path);
   } catch {
@@ -167,20 +200,40 @@ function listedButMissing(db: Database, path: string, tables: string[]): Map<str
   }
   try {
     const indexes = db.prepare("SELECT name, tbl_name AS tbl FROM damaged.sqlite_master WHERE type = 'index'").all() as Array<{ name: string; tbl: string }>;
-    for (const { name, tbl } of indexes) {
-      const entry = found.get(tbl);
-      if (!entry) continue;
-      const listed = `SELECT rowid FROM damaged.${quote(tbl)} INDEXED BY ${quote(name)}`;
-      try {
-        for (const id of db.prepare(`${listed} EXCEPT SELECT rowid FROM main.${quote(tbl)}`).pluck().iterate()) entry.rowids.add(id as number);
-        entry.complete = true;
-      } catch {
-        // Damaged too: what it lists up to there still counts.
+    for (const [tbl, entry] of found) {
+      const stray = strays.get(tbl);
+      let unlisted = null as Set<number> | null;
+      const own = indexes.filter((i) => i.tbl === tbl);
+      for (const { name } of own) {
+        const listed = `SELECT rowid FROM damaged.${quote(tbl)} INDEXED BY ${quote(name)}`;
         try {
-          const has = db.prepare(`SELECT 1 FROM main.${quote(tbl)} WHERE rowid = ?`);
-          for (const id of db.prepare(listed).pluck().iterate()) if (!has.get(id)) entry.rowids.add(id as number);
-        } catch { /* The end of what can be read. */ }
+          for (const id of db.prepare(`${listed} EXCEPT SELECT rowid FROM main.${quote(tbl)}`).pluck().iterate()) entry.rowids.add(id as number);
+          entry.complete = true;
+          if (!stray?.size) continue;
+          const not = db.prepare(`SELECT rowid FROM main.${quote(tbl)} EXCEPT ${listed}`).pluck().all() as number[];
+          // One that lacks a row the table's tree led to is damaged as well, and proves nothing.
+          if (!not.every((id) => stray.has(id))) continue;
+          const before = unlisted;
+          unlisted = new Set(before ? not.filter((id) => before.has(id)) : not);
+        } catch {
+          // Damaged too: what it lists up to there still counts.
+          try {
+            const has = db.prepare(`SELECT 1 FROM main.${quote(tbl)} WHERE rowid = ?`);
+            for (const id of db.prepare(listed).pluck().iterate()) if (!has.get(id)) entry.rowids.add(id as number);
+          } catch { /* The end of what can be read. */ }
+        }
       }
+      if (unlisted) removeRows(db, tbl, unlisted);
+
+      const key = own.find((i) => i.name.startsWith('sqlite_autoindex_'));
+      if (!key || entry.rowids.size === 0) continue;
+      const columns = keyColumns(shapeOf(db, tbl));
+      try {
+        const rows = db.prepare(`SELECT rowid AS _rowid, ${columns.map(quote).join(', ')} FROM damaged.${quote(tbl)} INDEXED BY ${quote(key.name)}`).iterate();
+        for (const row of rows as Iterable<Record<string, unknown>>) {
+          if (entry.rowids.has(row._rowid as number)) entry.keys.set(row._rowid as number, keyOf(columns, row));
+        }
+      } catch { /* The end of what can be read. */ }
     }
   } catch {
     // No list of indexes.
@@ -188,6 +241,34 @@ function listedButMissing(db: Database, path: string, tables: string[]): Map<str
     db.exec('DETACH damaged');
   }
   return found;
+}
+
+function removeRows(db: Database, table: string, rowids: Iterable<number>): void {
+  const remove = db.prepare(`DELETE FROM main.${quote(table)} WHERE rowid = ?`);
+  for (const id of rowids) remove.run(id);
+}
+
+/**
+ * Whether the sync journal says that a row was deleted. Deleting a session deletes its events and
+ * questions, without a line for each: those with a line from after it were recorded again since.
+ */
+function deletions(db: Database): (table: string, row: Record<string, unknown>) => boolean {
+  const deleted = new Set(db.prepare(`SELECT kind || ':' || entity_id FROM
+    (SELECT kind, entity_id, op, MAX(seq) FROM sync_log GROUP BY kind, entity_id) WHERE op = 'delete'`).pluck().all() as string[]);
+  const sessions = new Map(db.prepare("SELECT entity_id, MAX(seq) FROM sync_log WHERE kind = 'session' AND op = 'delete' GROUP BY entity_id").raw().all() as Array<[string, number]>);
+  const written = new Map(sessions.size === 0 ? [] : db.prepare(`SELECT kind || ':' || entity_id, MAX(seq) FROM sync_log WHERE kind IN ('event', 'qa')
+    AND session_id IN (SELECT entity_id FROM sync_log WHERE kind = 'session' AND op = 'delete') GROUP BY kind, entity_id`).raw().all() as Array<[string, number]>);
+  const kinds = new Map(Object.entries(JOURNALED).map(([kind, { table, key }]) => [table, { kind, key }]));
+  return (table, row) => {
+    const k = kinds.get(table);
+    if (!k) return false;
+    const name = `${k.kind}:${String(row[k.key])}`;
+    if (deleted.has(name)) return true;
+    const at = k.kind === 'event' || k.kind === 'qa' ? sessions.get(String(row.session_id)) : undefined;
+    if (at === undefined) return false;
+    const line = written.get(name);
+    return line === undefined ? deleted.has(`session:${String(row.session_id)}`) : line < at;
+  };
 }
 
 /** A row of a backup with the PII filter applied, as if it were recorded now. */
@@ -207,40 +288,42 @@ const inRanges = (id: number, ranges: Range[]) => ranges.some(([from, to]) => Bi
  * any more was deleted. Where an index still lists what the table had, that is the answer; otherwise
  * it is what lies in a gap, less what the sync journal says was deleted.
  */
-function fill(db: Database, backup: string, redact: boolean, missing: ReturnType<typeof listedButMissing>, gaps: ReadonlyMap<string, Range[]>): Map<string, number> {
+function fill(
+  db: Database, backup: string, redact: boolean, missing: ReadonlyMap<string, Missing>, gaps: ReadonlyMap<string, Range[]>,
+  wasDeleted: ReturnType<typeof deletions>,
+): Map<string, number> {
   const filled = new Map<string, number>();
   db.prepare('ATTACH ? AS backup').run(backup);
   try {
-    const deleted = new Set(db.prepare(`SELECT l.kind || ':' || l.entity_id FROM sync_log l
-      JOIN (SELECT MAX(seq) AS seq FROM sync_log GROUP BY kind, entity_id) newest ON newest.seq = l.seq WHERE l.op = 'delete'`).pluck().all() as string[]);
-    const KINDS: Record<string, string> = { bookmarks: 'bookmark', bookmark_folders: 'bookmark_folder', highlights: 'highlight', highlight_folders: 'highlight_folder', recorded_qa: 'qa' };
-    const wasDeleted = (table: string, row: Record<string, Value>) =>
-      (typeof row.session_id === 'string' && deleted.has(`session:${row.session_id}`))
-      || (table in KINDS && deleted.has(`${KINDS[table]}:${String(table === 'recorded_qa' ? row.sync_id : row.id)}`));
-
     for (const table of tableNames(db, 'backup')) {
       const list = missing.get(table);
       const ranges = gaps.get(table) ?? [];
       if (HOUSEKEEPING.test(table) || !list || (list.rowids.size === 0 && (list.complete || ranges.length === 0))) continue;
       const shape = shapeOf(db, table);
       const theirs = new Set(db.prepare('SELECT name FROM pragma_table_info(?, ?)').pluck().all(table, 'backup') as string[]);
-      const columns = shape.columns.filter((c) => theirs.has(c.name)).map((c) => quote(c.name)).join(', ');
+      const shared = shape.columns.filter((c) => theirs.has(c.name));
+      const columns = shared.map((c) => quote(c.name)).join(', ');
+      const key = keyColumns(shape);
       const ids = new Set(list.rowids);
       if (!list.complete) {
         for (const id of db.prepare(`SELECT rowid FROM backup.${quote(table)} EXCEPT SELECT rowid FROM main.${quote(table)}`).pluck().iterate() as Iterable<number>) {
           if (inRanges(id, ranges)) ids.add(id);
         }
       }
-      const read = db.prepare(`SELECT ${columns} FROM backup.${quote(table)} WHERE rowid = ?`);
+      const read = db.prepare(`SELECT ${columns} FROM backup.${quote(table)} WHERE rowid = ?`).raw();
       const alias = shape.alias >= 0;
       const insert = db.prepare(`INSERT OR IGNORE INTO main.${quote(table)} (${columns}${alias ? '' : ', rowid'})
-        VALUES (${[...columns.split(', '), ...(alias ? [] : ['rowid'])].map(() => '?').join(', ')})`);
+        VALUES (${[...shared, ...(alias ? [] : ['rowid'])].map(() => '?').join(', ')})`);
       let n = 0;
       for (const id of ids) {
-        const row = read.get(id) as Record<string, Value> | undefined;
-        if (!row || wasDeleted(table, row)) continue;
+        const values = read.get(id) as Value[] | undefined;
+        // integrity_check does not look at JSON.
+        if (!values || !soundJson(shared, values)) continue;
+        const row = Object.fromEntries(shared.map((c, i) => [c.name, values[i]])) as Record<string, Value>;
+        const name = list.keys.get(id);
+        if ((name !== undefined && name !== keyOf(key, row)) || wasDeleted(table, row)) continue;
         if (redact) redactRow(table, row);
-        const added = insert.run(...Object.values(row), ...(alias ? [] : [BigInt(id)])).changes;
+        const added = insert.run(...shared.map((c) => row[c.name]), ...(alias ? [] : [BigInt(id)])).changes;
         n += added;
         if (added) list.rowids.delete(id);
       }
@@ -266,7 +349,8 @@ function mendReferences(db: Database, sessionsLost: boolean): void {
       FROM (
         SELECT session_id, MAX(agent_type) AS agent, MIN(timestamp) AS first, MAX(timestamp) AS last FROM recorded_events
         WHERE session_id NOT IN (SELECT session_id FROM recorded_sessions)
-          AND session_id NOT IN (SELECT entity_id FROM sync_log WHERE kind = 'session' AND op = 'delete')
+          AND session_id NOT IN (SELECT entity_id FROM
+            (SELECT entity_id, op, MAX(seq) FROM sync_log WHERE kind = 'session' GROUP BY entity_id) WHERE op = 'delete')
         GROUP BY session_id
       ) e
       LEFT JOIN (
@@ -290,7 +374,7 @@ export function rebuild({ source, out, backup, redact }: RebuildRequest, tell: (
     const shapes = said?.shapes ?? tableNames(db).map((t) => shapeOf(db, t));
     const gaps = new Map<string, Range[]>();
     const filled = new Map<string, number>();
-    const missing = new Map<string, { rowids: Set<number>; complete: boolean }>();
+    const missing = new Map<string, Missing>();
     const count = (table: string) => db.prepare(`SELECT COUNT(*) FROM ${quote(table)}`).pluck().get() as number;
 
     withoutTriggers(db, () => {
@@ -299,11 +383,13 @@ export function rebuild({ source, out, backup, redact }: RebuildRequest, tell: (
       for (const i of indexes) db.exec(`DROP INDEX ${quote(i.name)}`);
 
       db.exec('BEGIN');
-      const put = new Map(shapes.map((s) => [s.name, { insert: inserter(db, s), sound: withSoundJson(s) }]));
-      const give = (t: TableShape, rowid: bigint, values: Value[]): boolean => {
-        const { insert, sound } = put.get(t.name)!;
-        const row = sound(values);
-        return row !== null && insert(rowid, row);
+      const strays = new Map(shapes.map((s) => [s.name, new Set<number>()]));
+      const put = new Map(shapes.map((s) => [s.name, inserter(db, s)]));
+      const give = (t: TableShape, rowid: bigint, values: Value[], stray: boolean): boolean => {
+        const row = soundJson(t.columns, values);
+        const done = row && put.get(t.name)!(rowid, row);
+        if (done === 'added' && stray) strays.get(t.name)!.add(Number(rowid));
+        return Boolean(done);
       };
       const unsure: Array<{ tables: TableShape[]; rows: Array<{ rowid: bigint; values: Value[] }> }> = [];
       const read = salvage(source, {
@@ -317,16 +403,23 @@ export function rebuild({ source, out, backup, redact }: RebuildRequest, tell: (
       for (const { tables, rows } of unsure) {
         const highlight = tables.find((t) => t.name === 'highlight_folders');
         const t = highlight && rows.some((r) => inHighlights.has(String(r.values[0]))) ? highlight : tables[0];
-        for (const { rowid, values } of rows) give(t, rowid, [...values, ...t.columns.slice(values.length).map(() => null)]);
+        for (const { rowid, values } of rows) give(t, rowid, [...values, ...t.columns.slice(values.length).map(() => null)], true);
       }
       db.exec('COMMIT');
       for (const [name, t] of read.tables) gaps.set(name, t.gaps);
 
       tell('filling', 0);
-      for (const [t, m] of listedButMissing(db, source, shapes.map((s) => s.name))) missing.set(t, m);
+      for (const [t, m] of compareWithIndexes(db, source, shapes.map((s) => s.name), strays)) missing.set(t, m);
+      const wasDeleted = deletions(db);
+      for (const { table, key } of Object.values(JOURNALED)) {
+        const ids = strays.get(table);
+        if (!ids?.size) continue;
+        const read = db.prepare(`SELECT rowid AS _rowid, ${key}${table === 'recorded_events' || table === 'recorded_qa' ? ', session_id' : ''} FROM ${table}`);
+        removeRows(db, table, (read.all() as Array<Record<string, unknown>>).filter((r) => ids.has(r._rowid as number) && wasDeleted(table, r)).map((r) => r._rowid as number));
+      }
       if (backup) {
         // ATTACH cannot be done inside a transaction, so each table's rows are written as they come: no journal, no wait.
-        for (const [t, n] of fill(db, backup, redact, missing, gaps)) filled.set(t, n);
+        for (const [t, n] of fill(db, backup, redact, missing, gaps, wasDeleted)) filled.set(t, n);
       }
       mendReferences(db, (gaps.get('recorded_sessions')?.length ?? 0) > 0 || (missing.get('recorded_sessions')?.rowids.size ?? 0) > 0);
       for (const i of indexes) db.exec(i.sql);

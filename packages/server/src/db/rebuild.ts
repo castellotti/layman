@@ -7,7 +7,8 @@ import { fileURLToPath } from 'url';
 import { REBUILD_FILE, listBackups, type DatabaseFile } from './backups.js';
 import type { Database } from './database.js';
 import { backupStamp, backupsDirOf, freeBytes, removeLeftovers } from './health.js';
-import { shapeOf, withoutTriggers, type RebuildMessage, type RebuildRequest, type RebuildResult, type RebuildStage } from './rebuild-process.js';
+import { JOURNALED, brokenJson, shapeOf, withoutTriggers, type Lost, type RebuildMessage, type RebuildRequest, type RebuildResult, type RebuildStage } from './rebuild-process.js';
+import type { Column } from './salvage.js';
 import { PARTS, lastSwap } from './swap.js';
 
 /**
@@ -176,15 +177,6 @@ export class DatabaseRebuild {
 
 /** Kept by this machine alone, so the journal does not say what changed in them. */
 const LOCAL_TABLE = /^(net_|knowledge_|sync_(?!log$))/;
-const JOURNALED: Record<string, { table: string; key: string }> = {
-  session: { table: 'recorded_sessions', key: 'session_id' },
-  event: { table: 'recorded_events', key: 'id' },
-  qa: { table: 'recorded_qa', key: 'sync_id' },
-  bookmark: { table: 'bookmarks', key: 'id' },
-  bookmark_folder: { table: 'bookmark_folders', key: 'id' },
-  highlight: { table: 'highlights', key: 'id' },
-  highlight_folder: { table: 'highlight_folders', key: 'id' },
-};
 
 /**
  * Bring what was recorded after the copy was made into the rebuilt file. Every recorded write leaves a
@@ -193,46 +185,60 @@ const JOURNALED: Record<string, { table: string; key: string }> = {
  *
  * Two connections, never ATTACH: after a read that meets damage SQLite refuses every further write of
  * the transaction, those to the other file too.
- * @returns how many rows could not be brought over.
+ * @returns the changes that could not be brought over.
  */
-export function addRecordedSince(rebuilt: string, damaged: string, journalSeq: number): number {
+export function addRecordedSince(rebuilt: string, damaged: string, journalSeq: number): Lost {
   const db: Database = new BetterSqlite3(rebuilt, { fileMustExist: true });
   let old: Database | null = null;
-  let failed = 0;
+  const lost: Lost = { rows: 0, atLeast: false };
   try {
     old = new BetterSqlite3(damaged, { fileMustExist: true });
     db.pragma('foreign_keys = OFF');
     const from = old;
     db.transaction(() => withoutTriggers(db, () => {
-      const lines: Line[] = [];
-      failed += readRows(from, 'sync_log', 'WHERE seq > ? ORDER BY seq', [journalSeq], (row) => lines.push(row as unknown as Line)) ? 0 : 1;
+      const lines = new Map<number, Line>();
+      const keep = (row: Row) => { lines.set(row.seq as number, row as unknown as Line); };
+      if (!readRows(from, 'sync_log', 'WHERE seq > ? ORDER BY seq', [journalSeq], keep)) {
+        // From the other end too: what lies between the two breaks is what is not known.
+        readRows(from, 'sync_log', 'WHERE seq > ? ORDER BY seq DESC', [journalSeq], keep);
+        lost.atLeast = true;
+      }
       const addLine = writer(db, 'sync_log', 'IGNORE');
+      const removeEvents = db.prepare('DELETE FROM recorded_events WHERE session_id = ?');
+      const removeQa = db.prepare('DELETE FROM recorded_qa WHERE session_id = ?');
       const newest = new Map<string, Line>();
-      for (const line of lines) {
+      for (const line of [...lines.values()].sort((a, b) => a.seq - b.seq)) {
         addLine(line as unknown as Row);
         newest.set(`${line.kind}:${line.entity_id}`, line);
+        // Its events have no line of their own, and a session that goes on gets a newer one that hides this.
+        // Those recorded since are fetched below.
+        if (line.kind === 'session' && line.op === 'delete') { removeEvents.run(line.entity_id); removeQa.run(line.entity_id); }
       }
 
       const tables = new Map(Object.entries(JOURNALED).map(([kind, { table, key }]) => [kind, {
-        table, key,
+        table, key, columns: shapeOf(db, table).columns,
         remove: db.prepare(`DELETE FROM ${table} WHERE ${key} = ?`),
+        has: db.prepare(`SELECT 1 FROM ${table} WHERE ${key} = ?`),
         taken: db.prepare(`SELECT 1 FROM ${table} WHERE rowid = ?`),
         add: writer(db, table, 'IGNORE'),
       }]));
-      const removeEvents = db.prepare('DELETE FROM recorded_events WHERE session_id = ?');
-      const removeQa = db.prepare('DELETE FROM recorded_qa WHERE session_id = ?');
       for (const { kind, entity_id: id, op } of newest.values()) {
         const t = tables.get(kind);
         if (!t) continue;
         if (op === 'delete') {
           t.remove.run(id);
-          if (kind === 'session') { removeEvents.run(id); removeQa.run(id); }
           continue;
         }
         let row: Row | undefined;
         // Unreadable: the row as it was at the copy stays.
-        if (!readRows(from, t.table, `WHERE ${t.key} = ?`, [id], (r) => { row = r; })) failed++;
+        if (!readRows(from, t.table, `WHERE ${t.key} = ?`, [id], (r) => { row = r; })) lost.rows++;
         if (!row) continue;
+        const broken = brokenIn(t.columns, row);
+        if (broken.length > 0) {
+          lost.rows++;
+          if (t.has.get(id) || broken.some((c) => c.notnull)) continue;
+          for (const c of broken) row[c.name] = null;
+        }
         t.remove.run(id);
         if (t.taken.get(row._rowid)) row._rowid = null;
         if (kind === 'qa') row.id = row._rowid;
@@ -241,19 +247,34 @@ export function addRecordedSince(rebuilt: string, damaged: string, journalSeq: n
 
       for (const table of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all() as string[]) {
         if (!LOCAL_TABLE.test(table)) continue;
+        const { columns } = shapeOf(db, table);
+        const keys = columns.filter((c) => c.pk);
+        const rescued = db.prepare(`SELECT rowid AS _rowid, * FROM "${table}" WHERE ${keys.map((c) => `"${c.name}" = ?`).join(' AND ') || '0'}`);
         const rows: Row[] = [];
+        const whole = readRows(from, table, 'NOT INDEXED', [], (r) => rows.push(r));
+        const sound = rows.flatMap((row) => {
+          const broken = brokenIn(columns, row);
+          if (broken.length === 0) return [row];
+          // The rebuild met the same damage, and may have the row from a backup.
+          const better = rescued.get(...keys.map((c) => row[c.name])) as Row | undefined;
+          if (better) return [better];
+          for (const c of broken) row[c.name] = null;
+          return broken.some((c) => c.notnull) ? [] : [row];
+        });
         // Read to its end it is right as it is, deletions included.
-        if (readRows(from, table, 'NOT INDEXED', [], (r) => rows.push(r))) db.prepare(`DELETE FROM "${table}"`).run();
+        if (whole) db.prepare(`DELETE FROM "${table}"`).run();
         const put = writer(db, table, 'REPLACE');
-        for (const row of rows) put(row);
+        for (const row of sound) put(row);
       }
     }))();
   } finally {
     old?.close();
     db.close();
   }
-  return failed;
+  return lost;
 }
+
+const brokenIn = (columns: Column[], row: Row): Column[] => brokenJson(columns, columns.map((c) => row[c.name])).map((i) => columns[i]);
 
 interface Line { seq: number; kind: string; entity_id: string; op: string }
 type Row = Record<string, unknown>;

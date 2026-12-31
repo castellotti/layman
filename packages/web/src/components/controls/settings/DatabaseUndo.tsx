@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useDbRecovery } from '../../../hooks/useDbRecovery.js';
 import { importMissingSessions } from '../../../lib/db-rebuild.js';
-import { TWICE, keptWords, plural, sizeNote } from '../../../lib/db-recovery.js';
+import { TWICE, keptWords, missedInRebuild, plural, sizeNote } from '../../../lib/db-recovery.js';
 import { sp } from '../../../lib/density.js';
 import { CONFIRM_ROW, CustomRow, FINE_PRINT, ROW_BUTTON } from './primitives.js';
 
@@ -35,6 +35,7 @@ export function DatabaseUndo() {
   const [confirming, setConfirming] = useState(false);
   if (!status?.last) return null;
   const { undo, last } = status;
+  const missed = last.op === 'rebuild' && missedInRebuild(last);
 
   return (
     <CustomRow>
@@ -54,6 +55,7 @@ export function DatabaseUndo() {
               : <>no longer at <code>{last.file}</code>, so this cannot be undone.</>}
           </>}
       </span>
+      {missed && <span style={{ ...FINE_PRINT, color: 'var(--warn)' }}>{missed}</span>}
       {last.op === 'rebuild' && status.syncRole !== 'remote' && <ImportMissing />}
       {confirming && (
         <div style={CONFIRM_ROW}>

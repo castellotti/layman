@@ -1270,8 +1270,11 @@ Four rules that must not be relaxed casually:
 - **A rebuild reads a copy, in a child process, and never decides by itself** (`db/rebuild.ts`, `rebuild-process.ts`, a second
   tsup entry, `salvage.ts`). Never a worker thread: closing the live file there would drop this process's POSIX locks. `salvage`
   walks each table's tree, notes the rowid ranges it could not read (`gaps`), and only for those tables scans the pages nothing
-  leads to. A backup fills only gaps, never what the journal says was deleted, and never the `sync_` tables; keep it so, or a rebuild
-  resurrects deleted sessions. Loss is counted from what the damaged file's own indexes list, and `atLeast` is set when they cannot
+  leads to. Rows from there are *strays*, perhaps deleted ones: they go again when the damaged file's own indexes do not list them (an
+  index that lacks a row the tree led to proves nothing) or the journal says so. A backup fills only gaps, never what the journal says
+  was deleted (`deletions`, the one rule for both: a session's delete covers its events and Q&A, which have no delete lines, up to that line's `seq`,
+  and not its bookmarks), never under another key than the index has for that rowid (rowids are reused), and never the `sync_` tables; keep it so, or a rebuild
+  resurrects deleted sessions. Anything taken from the damaged file or a backup passes `brokenJson`, which SQLite does not check. Loss is counted from what the damaged file's own indexes list, and `atLeast` is set when they cannot
   be trusted: never show a zero that is not known. Sessions are made again for orphaned events only when session rows were lost.
   What is recorded meanwhile is named by `sync_log` lines after `journalSeq` (so compaction pauses while a rebuild is active), and
   `addRecordedSince` brings it over on **two connections, never ATTACH**: after a read meets damage, SQLite refuses every later write

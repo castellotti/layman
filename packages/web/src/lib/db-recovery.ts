@@ -20,7 +20,7 @@ export interface DbRecoveryStatus {
   bytes: number | null;
   syncRole: 'standalone' | 'central' | 'remote';
   undo: { file: string; bytes: number | null; at: number } | null;
-  last: { op: 'start-empty' | 'restore' | 'rebuild' | 'undo'; at: number; file: string; counts: { sessions: number; events: number } | null } | null;
+  last: { op: 'start-empty' | 'restore' | 'rebuild' | 'undo'; at: number; file: string; counts: { sessions: number; events: number } | null; missed?: { rows: number; atLeast: boolean } | null } | null;
 }
 
 export const plural = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
@@ -38,6 +38,15 @@ export function missedWords(n: number): string {
 /** What the database that a restore or an Undo set aside held. */
 export function keptWords(last: NonNullable<DbRecoveryStatus['last']>): string {
   return last.counts ? `${plural(last.counts.sessions, 'session')} and ${plural(last.counts.events, 'event')}` : 'what was recorded in between';
+}
+
+/** What was recorded while a rebuild was made and is not in it, or null when all of it is. */
+export function missedInRebuild(last: NonNullable<DbRecoveryStatus['last']>): string | null {
+  const { missed } = last;
+  if (!missed || (missed.rows === 0 && !missed.atLeast)) return null;
+  return missed.rows === 0
+    ? 'Some of what was recorded while the database was being rebuilt could not be read, and is not in it.'
+    : `${missed.atLeast ? 'At least ' : ''}${plural(missed.rows, 'change')} recorded while the database was being rebuilt could not be read, and ${missed.rows === 1 && !missed.atLeast ? 'is' : 'are'} not in it.`;
 }
 
 /** For a sync remote whose database was replaced: central knows those events by other ids than a transcript gives them. */

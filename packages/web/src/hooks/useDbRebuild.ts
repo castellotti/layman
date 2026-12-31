@@ -3,16 +3,20 @@ import { discardRebuild, fetchRebuild, startRebuild, type RebuildStatus } from '
 
 const POLL_MS = 500;
 
-/** Reading a damaged database: read on mount, polled while it runs. */
-export function useDbRebuild() {
+/**
+ * Reading a damaged database: read on mount, polled while it runs.
+ * @param busy the database is being changed. When that ends without a new page, the result may be gone.
+ */
+export function useDbRebuild(busy: boolean) {
   const [status, setStatus] = useState<RebuildStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (busy) return;
     const abort = new AbortController();
     fetchRebuild(abort.signal).then(setStatus, () => {});
     return () => abort.abort();
-  }, []);
+  }, [busy]);
 
   const running = status?.state === 'running';
   useEffect(() => {
