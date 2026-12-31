@@ -1,20 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { useDbRecovery } from '../../hooks/useDbRecovery.js';
-import { fetchRecovery, TWICE, missedWords, sizeNote, syncWarning, type DbRecoveryStatus } from '../../lib/db-recovery.js';
+import { fetchRecovery, TWICE, missedWords, sizeNote, syncWarning, workingWords, type DbRecoveryStatus } from '../../lib/db-recovery.js';
 import { useDbBackups } from '../../hooks/useDbBackups.js';
 import { KIND_WORDS, fileLabel, fileWords, restoreSyncWarning } from '../../lib/db-backups.js';
-import { sp, rad } from '../../lib/density.js';
+import { sp } from '../../lib/density.js';
+import { RebuildChoice } from './RebuildChoice.js';
+import { BUTTON, Choice, P, PATH } from './pieces.js';
 
 const POLL_MS = 3000;
 
-const BUTTON: React.CSSProperties = {
-  padding: sp('6px 12px'), fontSize: 12, fontWeight: 500, borderRadius: rad(5), cursor: 'pointer',
-  background: 'var(--bg-card)', border: 'var(--stroke) solid var(--border-strong)', color: 'var(--text)',
-};
 const DANGER: React.CSSProperties = { ...BUTTON, background: 'var(--error)', borderColor: 'var(--error)', color: 'var(--text-on-fill)' };
 const MAIN: React.CSSProperties = { minHeight: '100vh', boxSizing: 'border-box', padding: sp('48px 16px'), background: 'var(--bg)', color: 'var(--text)', fontFamily: 'var(--font-ui)' };
-const P: React.CSSProperties = { margin: 0, fontSize: 12, lineHeight: 1.6, color: 'var(--text-body)' };
-const PATH: React.CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 11, overflowWrap: 'anywhere' };
 
 function Page({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -24,15 +20,6 @@ function Page({ title, children }: { title: string; children: React.ReactNode })
         {children}
       </div>
     </main>
-  );
-}
-
-function Choice({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: sp(8), padding: sp('14px 0'), borderTop: 'var(--stroke) solid var(--border-subtle)' }}>
-      <h2 style={{ margin: 0, fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{title}</h2>
-      {children}
-    </section>
   );
 }
 
@@ -81,7 +68,7 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
       {s.error && <p style={{ ...P, color: 'var(--text-muted)' }}>SQLite says: <span style={PATH}>{s.error}</span></p>}
 
       {problem && <p role="alert" style={{ ...P, color: 'var(--error)' }}>{problem}</p>}
-      {busy && <p role="status" style={{ ...P, color: 'var(--text-muted)' }}>{running === 'restore' ? 'Checking the backup, then restarting Layman…' : 'Restarting Layman…'}</p>}
+      {running && <p role="status" style={{ ...P, color: 'var(--text-muted)' }}>{workingWords(running)}</p>}
 
       <div>
         {s.undo && (
@@ -98,6 +85,7 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
           <p style={P}>{s.damaged ? 'If you have repaired or replaced the file yourself, open it again.' : 'Once that is settled, open it again.'}</p>
           <button disabled={busy} onClick={() => void run('retry')} style={BUTTON}>Try again</button>
         </Choice>
+        {s.damaged && s.bytes !== null && <RebuildChoice syncRole={s.syncRole} busy={busy} onUse={() => void run('rebuild')} />}
         {s.damaged && restorable.length > 0 && (
           <Choice title="Restore a backup">
             <p style={P}>
@@ -117,7 +105,7 @@ export function RecoveryScreen({ initial }: { initial: DbRecoveryStatus }) {
         )}
         {s.damaged && <Choice title="Start empty">
           <p style={P}>
-            {restorable.length > 0 && 'Only if no backup will do. '}
+            Only if nothing above will do.{' '}
             Go on with a new, empty database. Your settings stay. The damaged file is moved to the <span style={PATH}>backups</span> folder
             beside it, never deleted, and <strong style={{ fontWeight: 600 }}>Undo</strong> in Settings → Recording &amp; import puts it back.
             Sessions already running are recorded again once you use <span style={PATH}>/layman</span> in them, or at once where a harness activates automatically.

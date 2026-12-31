@@ -5,7 +5,8 @@ import { laymanDbPath } from './config/paths.js';
 import { discardRestoreCopy, kindOf, prepareRestore } from './db/backups.js';
 import { backupsDirOf, isCorruption } from './db/health.js';
 import type { RecoveryAction, RecoveryControl } from './db/recovery-routes.js';
-import { lastSwap, restoreBackup, startEmpty, swapUnfinished, undoSwap, undoable } from './db/swap.js';
+import { DatabaseRebuild, addRecordedSince } from './db/rebuild.js';
+import { lastSwap, restoreBackup, startEmpty, swapUnfinished, undoSwap, undoable, useRebuilt } from './db/swap.js';
 import { startRecoveryServer } from './recovery-server.js';
 import { startServerRepairing, type LaymanServer } from './server.js';
 import { carryPeers } from './sync/tokens.js';
@@ -39,9 +40,10 @@ export async function startSupervised({ version, onFatal }: {
   let change: Promise<void> | null = null;
   let stopping = false;
   const stopped = new AbortController();
+  const rebuild = new DatabaseRebuild(laymanDbPath());
 
   const controlFor = (mode: RecoveryControl['mode'], cause: unknown, actionError: string | null): RecoveryControl => ({
-    mode, actionError,
+    mode, actionError, rebuild,
     error: cause === null ? null : (cause as Error).message,
     damaged: isCorruption(cause), missedHooks: 0,
     instance: ++instance,
@@ -73,6 +75,12 @@ export async function startSupervised({ version, onFatal }: {
     running = await startRecoveryServer(getConfig, control, { port, version });
   }
 
+  /** The change does not happen, and the server that runs goes on: the page that asked is told why. */
+  function decline(why: string): void {
+    control.actionError = why;
+    control.instance = ++instance;
+  }
+
   async function apply(action: RecoveryAction, backup = ''): Promise<void> {
     if (stopping) return;
     const dbPath = laymanDbPath();
@@ -83,24 +91,28 @@ export async function startSupervised({ version, onFatal }: {
         copy = await prepareRestore(dbPath, backup, { signal: stopped.signal });
       } catch (err) {
         console.error(`[db] ${backup} was not restored: ${(err as Error).message}`);
-        control.actionError = (err as Error).message;
-        control.instance = ++instance;
-        return;
+        return decline((err as Error).message);
       }
       if (stopping) return discardRestoreCopy(dbPath);
     }
+    const rebuilt = action === 'rebuild' ? rebuild.ready() : null;
+    // It is of the database that is about to go, and the copy it may be making needs this server.
+    if (!rebuilt) await rebuild.cancel();
+    if (action === 'rebuild' && !rebuilt) return decline('the rebuilt database is not there any more. Read the database again.');
     const port = running.getPort();
     const counts = running.recordedCounts?.() ?? null;
     const peers = running.syncPeers?.() ?? null;
     let { damaged } = control;
+    const wasOpen = control.mode === 'running';
     await running.stop();
 
-    if (action === 'start-empty' || (action === 'restore' && control.mode === 'recovery' && existsSync(dbPath))) {
+    if (action === 'start-empty' || ((action === 'restore' || action === 'rebuild') && !wasOpen && existsSync(dbPath))) {
       // The file may have been mended, or locked, since the recovery server started.
       const kept = existsSync(dbPath) ? 'the database can be opened again.' : null;
       const cause = await startFull(port, kept);
       if (cause === null || !isCorruption(cause)) {
         discardRestoreCopy(dbPath);
+        await rebuild.cancel();
         if (cause !== null) await startRecovery(port, cause, 'the file is not damaged, so it was left in place.');
         return;
       }
@@ -112,6 +124,12 @@ export async function startSupervised({ version, onFatal }: {
       else if (action === 'restore') {
         if (peers) carryPeers(join(backupsDirOf(dbPath), copy), peers, lastSwap(dbPath)?.op !== 'start-empty');
         restoreBackup(dbPath, copy, { counts, damaged });
+      } else if (rebuilt) {
+        const file = join(backupsDirOf(dbPath), rebuilt.name);
+        // Nothing was recorded while the recovery server ran.
+        const missed = wasOpen ? addRecordedSince(file, dbPath, rebuilt.result.journalSeq) : null;
+        if (missed && (missed.rows > 0 || missed.atLeast)) console.warn(`[db] ${missed.atLeast ? 'At least ' : ''}${missed.rows} change(s) recorded during the rebuild could not be read.`);
+        useRebuilt(dbPath, rebuilt.name, { counts, missed });
       } else if (action === 'undo') {
         const back = undoable(dbPath);
         // Not into one that was set aside as damaged: nothing may write to it.
@@ -125,6 +143,8 @@ export async function startSupervised({ version, onFatal }: {
       if (swapUnfinished(dbPath)) throw err;
       discardRestoreCopy(dbPath);
     }
+    // Used up, or behind by what is recorded from now on.
+    await rebuild.cancel();
     if (stopping) return;
     // Whatever keeps it from opening now, a lock or its permissions too, the user is there to be told.
     const cause = await startFull(port, failed);
@@ -143,6 +163,7 @@ export async function startSupervised({ version, onFatal }: {
     async stop() {
       stopping = true;
       stopped.abort();
+      await rebuild.cancel();
       if (change) await change;
       await running.stop();
     },

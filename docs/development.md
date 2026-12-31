@@ -195,7 +195,8 @@ result is in `~/.local/share/layman/db-health.json`.
   The copies hold everything the database held: **Purge all PII** leaves them alone unless you tick
   “Also delete … in the backups folder”.
 - **Anything else** (a table's pages, duplicates under a unique index, no room for the copy): it
-  changes nothing and the banner says the database is damaged. Recover it by hand as below.
+  changes nothing and the banner says the database is damaged. **Recover…** there, and beside the check, offers
+  a rebuild or a backup, as below.
 
 **Backups** (`db/backups.ts`; Settings → Data → Recording & import → **Database backups**). While recording is
 on, Layman backs the database up once a week and keeps the newest two (`databaseBackups: false` turns it off).
@@ -224,6 +225,35 @@ keeps the newer events under their own ids, so after any change of the database 
 transcripts at startup there, and the pi and gloved Claude Code watchers skip what is older than the change. **Import
 session history** and recording recovery's **Scan now** should not be used there.
 
+**Rebuild** (`db/rebuild.ts`; **Recover…** in the banner, or the recovery screen) makes a new database from what can
+still be read, and shows what would be kept and lost before anything changes:
+
+1. It copies the damaged file. Layman goes on recording meanwhile.
+2. A process of its own (`db/rebuild-process.ts`) reads the copy page by page (`db/salvage.ts`), pages that nothing
+   leads to any more included, and takes no event whose stored JSON is broken. A row found on such a page may be
+   one that was deleted: it is left out when the file's indexes do not list it, or the sync journal says it was deleted.
+3. What could not be read is filled from the newest backup made since the database was last replaced: only the
+   missing stretches, never a record the sync journal says was deleted, and through the PII filter when it is on. A
+   deleted record can still come back when its line in the journal was lost too. The Knowledge tab's questions and
+   notes and the network totals are in no journal: a deleted one can come back when their indexes are damaged as well.
+4. It counts what is still missing from what the file's indexes list. When those are damaged as well it says
+   “at least”, or that it cannot tell.
+5. **Use the rebuilt database** stops the server, adds what was recorded since step 1, and swaps the files as Restore
+   does. The damaged file moves to `…-damaged.db`, where **Undo** finds it. If something recorded since could not be
+   read, **Database set aside** says how much.
+
+It needs free room for a little over two more copies of the database. For 750 MB it took 9 s natively and 25 s in Docker
+on macOS. A result nobody uses is thrown away after a day, at a stop, or by **Purge all PII**. Damaged on purpose in eleven
+ways, with a recent backup, a real 750 MB database lost nothing but journal lines in ten; with its last tenth cut off it
+lost 26 of 421,000 events, and a deleted session came back.
+
+A session that lost its own row but not its events is listed again without its name and folder. After a rebuild
+**Import missing sessions**, under **Database set aside**, reads from the agents' transcripts the sessions that Layman holds
+nothing of. It never adds to a session that is there: the transcript's ids differ from the recorded ones, so its events
+would be stored twice. It is not offered on a sync remote.
+
+On a sync **central** that lost something, use **Re-send everything** on each remote afterwards.
+
 **If the damage is so bad that the database cannot be opened**, Layman serves a recovery screen on the
 same address instead (`supervisor.ts`, `recovery-server.ts`). Every hook gets `{}`, which no harness
 acts on, so agents carry on; nothing they do is recorded, and the screen counts it. It offers:
@@ -233,9 +263,10 @@ acts on, so agents carry on; nothing they do is recorded, and the screen counts 
   Layman goes on with a new database. Settings are kept. **Undo** (Settings → Data → Recording &
   import) puts it back, and keeps the database used in between as `…-before-undo.db`, not merged.
   Layman deletes neither file by itself.
+- **Rebuild from what can be read**, as above.
 - **Restore a backup**, when there is one.
 
-It is not offered while the database still opens, because its history can still be read then, nor for a file
+Start empty is not offered while the database still opens, because its history can still be read then, nor for a file
 that is locked or not readable rather than damaged. Sessions
 that were already running need `/layman` again afterwards, unless their harness activates by itself,
 as after any restart.
@@ -257,7 +288,8 @@ The change is a few renames, written first to `db-recovery.json` beside the data
 cut short is finished at the next start, before anything else touches the file (`db/swap.ts`). If you
 move a database by hand, move `layman.db-journal` with it when there is one.
 
-The recovery by hand is non-destructive and lost nothing in August:
+Rebuild does this for you. By hand, `.recover` lost nothing in August, but it leaves rows whose place in the file it
+cannot tell in a table named `lost_and_found`: look there before you replace the file.
 
 ```bash
 make docker-stop                                  # stop writes first

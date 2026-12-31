@@ -4,6 +4,7 @@ import { useDbRecovery } from '../../../hooks/useDbRecovery.js';
 import {
   KIND_WORDS, deleteWords, eventsSince, fileLabel, fileWords, removeBackup, restoreSyncWarning, restoreWords, startBackup, type DatabaseFile,
 } from '../../../lib/db-backups.js';
+import { workingWords } from '../../../lib/db-recovery.js';
 import type { LaymanConfig } from '../../../lib/types.js';
 import { sp } from '../../../lib/density.js';
 import { CONFIRM_ROW, CustomRow, FINE_PRINT, ROW_BUTTON, ToggleRow } from './primitives.js';
@@ -107,7 +108,7 @@ export function DatabaseBackups({ config, onToggle, onDeleted }: { config: Layma
             ))}
           </ul>
         )}
-        {restoring === 'restore' && <span role="status" style={FINE_PRINT}>Checking the backup, then restarting Layman…</span>}
+        {restoring && <span role="status" style={FINE_PRINT}>{workingWords(restoring)}</span>}
         {shown && <span role="alert" style={{ ...FINE_PRINT, color: 'var(--error)' }}>{shown}</span>}
       </CustomRow>
     </>

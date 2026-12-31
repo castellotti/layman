@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { keptWords, missedWords, runRecovery, sizeNote, syncWarning } from './db-recovery.js';
+import { keptWords, missedInRebuild, missedWords, runRecovery, sizeNote, syncWarning } from './db-recovery.js';
 
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
@@ -9,6 +9,15 @@ afterEach(() => {
 });
 
 describe('words', () => {
+  it('says what a rebuild could not bring over, and nothing when it brought all', () => {
+    const last = { op: 'rebuild', at: 1, file: 'f', counts: null } as const;
+    expect(missedInRebuild(last)).toBeNull();
+    expect(missedInRebuild({ ...last, missed: { rows: 0, atLeast: false } })).toBeNull();
+    expect(missedInRebuild({ ...last, missed: { rows: 1, atLeast: false } })).toMatch(/^1 change recorded .* is not in it\.$/);
+    expect(missedInRebuild({ ...last, missed: { rows: 3, atLeast: true } })).toMatch(/^At least 3 changes .* are not in it\.$/);
+    expect(missedInRebuild({ ...last, missed: { rows: 0, atLeast: true } })).toMatch(/^Some of what/);
+  });
+
   it('counts what was missed and what was kept', () => {
     expect(missedWords(0)).not.toMatch(/so far/);
     expect(missedWords(1)).toMatch(/: 1 event so far\.$/);

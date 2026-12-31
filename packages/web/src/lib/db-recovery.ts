@@ -1,7 +1,7 @@
 /** Recovering a database that cannot be opened: the server's status, the calls, and the words. */
 import { formatBytes } from './net-format.js';
 
-export type RecoveryAction = 'start-empty' | 'restore' | 'undo' | 'retry';
+export type RecoveryAction = 'start-empty' | 'restore' | 'rebuild' | 'undo' | 'retry';
 
 /** Mirrors `DbRecoveryStatus` in packages/server/src/db/recovery-routes.ts. */
 export interface DbRecoveryStatus {
@@ -20,13 +20,17 @@ export interface DbRecoveryStatus {
   bytes: number | null;
   syncRole: 'standalone' | 'central' | 'remote';
   undo: { file: string; bytes: number | null; at: number } | null;
-  last: { op: 'start-empty' | 'restore' | 'undo'; at: number; file: string; counts: { sessions: number; events: number } | null } | null;
+  last: { op: 'start-empty' | 'restore' | 'rebuild' | 'undo'; at: number; file: string; counts: { sessions: number; events: number } | null; missed?: { rows: number; atLeast: boolean } | null } | null;
 }
 
 export const plural = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
 
 /** The size in brackets, or nothing when the file is not there. */
 export const sizeNote = (bytes: number | null): string => (bytes === null ? '' : ` (${formatBytes(bytes)})`);
+
+/** While a change is made. */
+export const workingWords = (action: RecoveryAction): string =>
+  (action === 'restore' ? 'Checking the backup, then restarting Layman…' : 'Restarting Layman…');
 
 /** What is not recorded while the recovery screen is up. */
 export function missedWords(n: number): string {
@@ -38,6 +42,15 @@ export function missedWords(n: number): string {
 /** What the database that a restore or an Undo set aside held. */
 export function keptWords(last: NonNullable<DbRecoveryStatus['last']>): string {
   return last.counts ? `${plural(last.counts.sessions, 'session')} and ${plural(last.counts.events, 'event')}` : 'what was recorded in between';
+}
+
+/** What was recorded while a rebuild was made and is not in it, or null when all of it is. */
+export function missedInRebuild(last: NonNullable<DbRecoveryStatus['last']>): string | null {
+  const { missed } = last;
+  if (!missed || (missed.rows === 0 && !missed.atLeast)) return null;
+  return missed.rows === 0
+    ? 'Some of what was recorded while the database was being rebuilt could not be read, and is not in it.'
+    : `${missed.atLeast ? 'At least ' : ''}${plural(missed.rows, 'change')} recorded while the database was being rebuilt could not be read, and ${missed.rows === 1 && !missed.atLeast ? 'is' : 'are'} not in it.`;
 }
 
 /** For a sync remote whose database was replaced: central knows those events by other ids than a transcript gives them. */
@@ -78,7 +91,7 @@ const POLL_MS = 500;
  */
 export async function runRecovery(action: RecoveryAction, backup = ''): Promise<DbRecoveryStatus> {
   const { instance } = await dbCall<{ instance?: number }>(
-    action === 'restore' ? `/backups/${encodeURIComponent(backup)}/restore` : `/recovery/${action}`, { method: 'POST' });
+    action === 'restore' ? `/backups/${encodeURIComponent(backup)}/restore` : action === 'rebuild' ? '/rebuild/use' : `/recovery/${action}`, { method: 'POST' });
   for (let until = Date.now() + WAIT_MS; Date.now() < until;) {
     await new Promise((r) => setTimeout(r, POLL_MS));
     // No answer while the server is down in between.

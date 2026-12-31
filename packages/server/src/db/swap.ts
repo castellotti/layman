@@ -17,17 +17,29 @@ import { backupsDirOf, backupStamp, resetHealth } from './health.js';
 /** The main file first; the others exist only after a crash (or from a time when WAL was in use). */
 export const PARTS = ['', '-journal', '-wal', '-shm'] as const;
 
-export type SwapOp = 'start-empty' | 'restore' | 'undo';
+export type SwapOp = 'start-empty' | 'restore' | 'rebuild' | 'undo';
 
 /** What the database moved away is called, by what took its place. */
-const ASIDE: Record<SwapOp, string> = { 'start-empty': 'damaged', restore: 'before-restore', undo: 'before-undo' };
+const ASIDE: Record<SwapOp, string> = { 'start-empty': 'damaged', restore: 'before-restore', rebuild: 'damaged', undo: 'before-undo' };
 
 /** What is known of the database being moved away. */
 export interface Outgoing {
   counts: RecordedCounts | null;
   /** It could not be opened: it is named so, or it would be offered as one to restore. */
   damaged?: boolean;
+  /** Changes recorded while a rebuild was made that could not be read any more. */
+  missed?: Lost | null;
 }
+
+/** Records that could not be read. */
+export interface Lost {
+  rows: number;
+  /** Nothing readable lists what was there, so there may be more. */
+  atLeast: boolean;
+}
+
+const validMissed = (m: Lost | null | undefined): Lost | null =>
+  (typeof m?.rows === 'number' && typeof m.atLeast === 'boolean' && (m.rows > 0 || m.atLeast) ? { rows: m.rows, atLeast: m.atLeast } : null);
 
 interface PendingSwap {
   op: SwapOp;
@@ -43,6 +55,7 @@ interface PendingSwap {
   /** Null to start empty. */
   incoming: string | null;
   counts: RecordedCounts | null;
+  missed?: Lost | null;
 }
 
 export interface RecordedCounts { sessions: number; events: number }
@@ -58,6 +71,8 @@ export interface LastSwap {
   file: string;
   /** What that database held, when it could be read. */
   counts: RecordedCounts | null;
+  /** After a rebuild, when something is missing from what was recorded meanwhile. */
+  missed?: Lost | null;
 }
 
 interface SwapState {
@@ -88,8 +103,8 @@ function loadState(dbPath: string): SwapState {
     pending: p && isOp(p.op) && (p.phase === 'aside' || p.phase === 'incoming') && named(p.aside)
       && (p.incoming === null || named(p.incoming))
       // The time only dates the swap: without it the files must still be put in place.
-      ? { ...p, at: typeof p.at === 'number' ? p.at : Date.now(), counts: validCounts(p.counts) } : null,
-    last: l && isOp(l.op) && named(l.file) && typeof l.at === 'number' ? { ...l, counts: validCounts(l.counts) } : null,
+      ? { ...p, at: typeof p.at === 'number' ? p.at : Date.now(), counts: validCounts(p.counts), missed: validMissed(p.missed) } : null,
+    last: l && isOp(l.op) && named(l.file) && typeof l.at === 'number' ? { ...l, counts: validCounts(l.counts), missed: validMissed(l.missed) } : null,
   };
 }
 
@@ -131,7 +146,7 @@ function finish(dbPath: string, state: SwapState): void {
   else closeSync(openSync(dbPath, 'a'));
   // The last check was of the other file.
   resetHealth(dbPath);
-  saveState(dbPath, { v: 1, pending: null, last: { op: p.op, at: p.at, file: p.aside, counts: p.counts } });
+  saveState(dbPath, { v: 1, pending: null, last: { op: p.op, at: p.at, file: p.aside, counts: p.counts, missed: p.missed } });
 }
 
 /** Put everything back as it was before a swap that failed part way. */
@@ -175,7 +190,7 @@ export function finishPendingSwap(dbPath: string): SwapOp | null {
   return state.pending.op;
 }
 
-function begin(dbPath: string, op: SwapOp, now: number, { counts, damaged }: Outgoing, incoming: string | null): LastSwap {
+function begin(dbPath: string, op: SwapOp, now: number, { counts, damaged, missed = null }: Outgoing, incoming: string | null): LastSwap {
   const state = loadState(dbPath);
   if (state.pending) throw new Error('another change of the database is not finished');
   const dir = backupsDirOf(dbPath);
@@ -183,7 +198,7 @@ function begin(dbPath: string, op: SwapOp, now: number, { counts, damaged }: Out
   const name = `layman-${backupStamp(now)}-${damaged ? 'damaged' : ASIDE[op]}`;
   let aside = `${name}.db`;
   for (let n = 2; PARTS.some((part) => existsSync(join(dir, aside + part))); n++) aside = `${name}-${n}.db`;
-  const next: SwapState = { ...state, pending: { op, at: now, phase: 'aside', aside, incoming, counts } };
+  const next: SwapState = { ...state, pending: { op, at: now, phase: 'aside', aside, incoming, counts, missed } };
   saveState(dbPath, next);
   run(dbPath, next);
   return loadState(dbPath).last!;
@@ -203,7 +218,13 @@ export function restoreBackup(dbPath: string, copy: string, outgoing: Outgoing, 
   return begin(dbPath, 'restore', now, outgoing, copy);
 }
 
-/** Put back the database that `startEmpty` or `restoreBackup` moved away, keeping the one used since. Must be closed. */
+/** Put a rebuilt file (`rebuild.ts`) in the damaged database's place, keeping that in `backups/`. Must be closed. */
+export function useRebuilt(dbPath: string, file: string, outgoing: Outgoing, now = Date.now()): LastSwap {
+  if (!FILE_NAME.test(file) || !existsSync(join(backupsDirOf(dbPath), file))) throw new Error('the rebuilt database is not there');
+  return begin(dbPath, 'rebuild', now, { ...outgoing, damaged: true }, file);
+}
+
+/** Put back the database that `startEmpty`, `restoreBackup` or `useRebuilt` moved away, keeping the one used since. Must be closed. */
 export function undoSwap(dbPath: string, outgoing: Outgoing, now = Date.now()): LastSwap {
   const undo = undoable(dbPath);
   if (!undo) throw new Error('there is nothing to undo');

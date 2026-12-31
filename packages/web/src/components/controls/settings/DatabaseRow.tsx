@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useDbHealth, checkDatabase } from '../../../hooks/useDbHealth.js';
 import { dbHealthWords } from '../../../lib/db-health.js';
-import { sp, rad } from '../../../lib/density.js';
-import { CustomRow } from './primitives.js';
+import { openRecoverDialog } from '../../recovery/RecoverDialog.js';
+import { CustomRow, ROW_BUTTON } from './primitives.js';
 
 const FAINT = { fontSize: 10.5, color: 'var(--text-faint)', lineHeight: 1.5 } as const;
 
@@ -32,7 +32,7 @@ export function DatabaseRow() {
         <button
           onClick={() => void check()}
           disabled={checking}
-          style={{ padding: sp('4px 10px'), fontSize: 10.5, fontWeight: 500, borderRadius: rad(5), background: 'var(--bg-card)', border: 'var(--stroke) solid var(--border-strong)', color: 'var(--text)', cursor: 'pointer', opacity: checking ? 0.5 : 1 }}
+          style={{ ...ROW_BUTTON, opacity: checking ? 0.5 : 1 }}
         >
           {checking ? 'Checking…' : 'Check now'}
         </button>
@@ -50,6 +50,7 @@ export function DatabaseRow() {
           {health.backup && <><br />Copy from before: <code>{health.backup}</code></>}
         </span>
       )}
+      {health?.state === 'damaged' && <button onClick={openRecoverDialog} style={{ ...ROW_BUTTON, alignSelf: 'flex-start' }}>Recover…</button>}
       {error && <span role="alert" style={{ ...FAINT, color: 'var(--error)' }}>The check failed: {error}</span>}
     </CustomRow>
   );

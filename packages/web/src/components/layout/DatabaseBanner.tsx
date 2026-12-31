@@ -1,7 +1,8 @@
 import { useDbHealth, dismissDbHealth } from '../../hooks/useDbHealth.js';
 import { dbHealthWords, showDbBanner } from '../../lib/db-health.js';
 import { tokenColor } from '../../lib/tokens.js';
-import { sp } from '../../lib/density.js';
+import { sp, rad } from '../../lib/density.js';
+import { openRecoverDialog } from '../recovery/RecoverDialog.js';
 
 /** Says that the database was repaired, or that it needs the user, until closed. */
 export function DatabaseBanner() {
@@ -26,6 +27,14 @@ export function DatabaseBanner() {
         <strong style={{ fontWeight: 600, color: `var(--${tone})` }}>{title}.</strong> {text}
         {health.backup && <> A copy from before is at <code style={{ overflowWrap: 'anywhere' }}>{health.backup}</code>.</>}
       </div>
+      {health.state === 'damaged' && (
+        <button
+          onClick={openRecoverDialog}
+          style={{ flexShrink: 0, marginLeft: 'auto', padding: sp('3px 10px'), fontSize: 11, fontWeight: 500, borderRadius: rad(5), cursor: 'pointer', background: 'var(--bg-card)', border: 'var(--stroke) solid var(--border-strong)', color: 'var(--text)' }}
+        >
+          Recover…
+        </button>
+      )}
       <button
         onClick={() => void dismissDbHealth(health).catch(() => {})}
         style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: sp(4), fontSize: 14, lineHeight: 1 }}

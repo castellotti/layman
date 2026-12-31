@@ -49,6 +49,8 @@ const OTHER_NAME = /^layman-[\w-]+\.db$/;
 /** A copy that a restore was about to put in place: nobody's backup. */
 const RESTORING = /^layman-\d{8}T\d{6}Z-restoring\.db/;
 const TMP = /^layman-\d{8}T\d{6}Z-(scheduled|manual)\.db\.tmp/;
+/** The copy that a rebuild reads, and the file it makes (`rebuild.ts`). */
+export const REBUILD_FILE = /^layman-\d{8}T\d{6}Z-(rebuild-source|rebuilding)\.db/;
 const RESTORABLE = new Set<BackupKind>(['scheduled', 'manual', 'before-undo', 'before-restore']);
 
 const notesPathOf = (dbPath: string) => join(dirname(dbPath), 'db-backups.json');
@@ -82,8 +84,14 @@ function saveNotes(dbPath: string, notes: Notes): void {
 export const kindOf = (name: string) => (NAME.exec(name)?.[7] ?? 'other') as BackupKind;
 
 /** Remove a database file, with its journal. */
-function removeDatabase(path: string): void {
+export function removeDatabase(path: string): void {
   for (const part of PARTS) rmSync(path + part, { force: true });
+}
+
+/** Have a finished file on the disk before a swap puts it in the database's place. */
+export function syncFile(path: string): void {
+  const fd = openSync(path, 'r+');
+  try { fsyncSync(fd); } finally { closeSync(fd); }
 }
 
 /** Every database kept in `backups/`, newest first. */
@@ -96,7 +104,7 @@ export function listBackups(dbPath: string): DatabaseFile[] {
   const undo = undoable(dbPath);
   const files: DatabaseFile[] = [];
   for (const name of names) {
-    if (!OTHER_NAME.test(name) || RESTORING.test(name)) continue;
+    if (!OTHER_NAME.test(name) || RESTORING.test(name) || REBUILD_FILE.test(name)) continue;
     try {
       const stat = statSync(join(dir, name));
       if (!stat.isFile()) continue;
@@ -137,6 +145,17 @@ export function discardRestoreCopy(dbPath: string): void {
   } catch (err) {
     console.warn(`[db] Could not remove the copy made for a restore: ${(err as Error).message}`);
   }
+}
+
+/** Copy the open database, page by page as it is, damage included, while the server goes on. */
+export async function copyOpen(db: Database, dest: string, signal: AbortSignal): Promise<void> {
+  await db.backup(dest, {
+    progress() {
+      if (signal.aborted) throw new Error('stopped');
+      // SQLite's own suggestion: a turn of 1,000 pages held the server for 50 ms in Docker, 100 for 10.
+      return 100;
+    },
+  });
 }
 
 /** Runs as text: the server is bundled into one file, which has no second one to start. */
@@ -193,8 +212,7 @@ export async function prepareRestore(dbPath: string, name: string, { now = Date.
     await fsp.chmod(path, 0o600);
     const { problems } = await checkFile(path, signal);
     if (problems.length > 0) throw new Error(`that backup is damaged (${problems[0]}).`);
-    const fd = openSync(path, 'r+');
-    try { fsyncSync(fd); } finally { closeSync(fd); }
+    syncFile(path);
     return copy;
   } catch (err) {
     rmSync(path, { force: true });
@@ -303,9 +321,9 @@ export class DatabaseBackups {
     return files.length;
   }
 
-  /** Remove every copy that was never finished. Only while none is being made. */
+  /** Remove every copy that was never finished. Only while none is being made (a rebuild ends before a server starts or a purge deletes). */
   private sweep(): void {
-    for (const name of [TMP, RESTORING, BACKUP_TMP]) removeLeftovers(this.opts.dbPath, name);
+    for (const name of [TMP, RESTORING, BACKUP_TMP, REBUILD_FILE]) removeLeftovers(this.opts.dbPath, name);
   }
 
   private async cancel(): Promise<void> {
@@ -324,13 +342,7 @@ export class DatabaseBackups {
     const tmp = join(dir, `${name}.tmp`);
     try {
       writeFileSync(tmp, '', { mode: 0o600 });
-      await db.backup(tmp, {
-        progress() {
-          if (signal.aborted) throw new Error('stopped');
-          // SQLite's own suggestion: a turn of 1,000 pages held the server for 50 ms in Docker, 100 for 10.
-          return 100;
-        },
-      });
+      await copyOpen(db, tmp, signal);
       const { problems, counts } = await checkFile(tmp, signal);
       if (signal.aborted) throw new Error('stopped');
       if (problems.length > 0) {

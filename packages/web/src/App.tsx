@@ -12,6 +12,7 @@ const GibsonView = lazy(() => import('./components/gibson/GibsonView.js'));
 const KnowledgeView = lazy(() => import('./components/knowledge/KnowledgeView.js'));
 import { InvestigationPanel } from './components/layout/InvestigationPanel.js';
 import { DatabaseBanner } from './components/layout/DatabaseBanner.js';
+import { RecoverDialog } from './components/recovery/RecoverDialog.js';
 import { SetupBanner } from './components/layout/SetupBanner.js';
 import { SetupWizard } from './components/wizard/SetupWizard.js';
 import { SettingsDrawer } from './components/controls/SettingsDrawer.js';
@@ -199,6 +200,7 @@ function AppShell({ children, onSend, onInstall }: AppShellProps) {
     <div className="flex flex-col h-screen overflow-hidden" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
       <Header />
       <DatabaseBanner />
+      <RecoverDialog />
       <SetupBanner onInstall={onInstall} />
       {children}
       <StatusBar />

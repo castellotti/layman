@@ -7,7 +7,8 @@ import { applyMigrations, type Database } from './database.js';
 import { CHECK_INTERVAL_MS, DatabaseHealth, backupDatabase, countMissingRows, findProblems, freeBytes, isCorruption, repairableIndex, requireCheck, type DbHealth } from './health.js';
 import { SyncJournal } from '../sync/journal.js';
 import { loadConfig, setConfig } from '../config/config.js';
-import { createServer, startServerRepairing } from '../server.js';
+import { startServerRepairing } from '../server.js';
+import { SyncState } from '../sync/state.js';
 
 // A test worker's homedir() ignores a stubbed HOME, and a started server's watchers would read the real one.
 const home = vi.hoisted(() => ({ dir: '/nonexistent' }));
@@ -257,13 +258,17 @@ describe('DatabaseHealth', () => {
 });
 
 describe('startServerRepairing', () => {
-  it('repairs damage that start-up itself meets, though the last check is recent', async () => {
+  it.each([
+    { met: 'where it cannot go on', crash: true },
+    // The host statistics only count: the server runs, and the check comes right after.
+    { met: 'while counting', crash: false },
+  ])('repairs damage that start-up itself meets $met, though the last check is recent', async ({ crash }) => {
     vi.stubEnv('LAYMAN_DATA_DIR', dir);
     home.dir = dir;
     health().attach(db);
     db.exec(`INSERT INTO recorded_sessions(session_id, started_at, last_seen, host_id) VALUES ('s1', 1, 1, 'h'), ('s2', 1, 1, 'h');
       INSERT INTO recorded_events(id, session_id, type, timestamp, data_json) VALUES ('e1', 's1', 'user_prompt', 1, '{}')`);
-    // The index still lists a row that is gone: the host statistics read through it at start-up.
+    // The index still lists a row that is gone.
     loseIndexEntries('idx_recorded_sessions_host', "DELETE FROM recorded_sessions WHERE session_id = 's1'");
     expect(health().get().state).toBe('ok');
     db.close();
@@ -271,11 +276,17 @@ describe('startServerRepairing', () => {
     const config = await loadConfig({ port: 18931, host: '127.0.0.1', open: false });
     config.sync.hostId = 'h';
     setConfig(config);
-    expect(() => createServer(config), 'the start-up crash').toThrow('malformed');
+    if (crash) {
+      vi.spyOn(SyncState.prototype, 'set').mockImplementationOnce(() => {
+        throw Object.assign(new Error('database disk image is malformed'), { code: 'SQLITE_CORRUPT_INDEX' });
+      });
+    }
     const server = await startServerRepairing(config);
     try {
-      const res = await fetch(`http://127.0.0.1:${server.getPort()}/api/db/health`);
-      expect(await res.json()).toMatchObject({ state: 'repaired', indexes: ['idx_recorded_sessions_host'], missingRows: 1 });
+      await vi.waitFor(async () => {
+        const res = await fetch(`http://127.0.0.1:${server.getPort()}/api/db/health`);
+        expect(await res.json()).toMatchObject({ state: 'repaired', indexes: ['idx_recorded_sessions_host'], missingRows: 1 });
+      });
     } finally {
       await server.stop();
       db = open();

@@ -102,6 +102,92 @@ const events = (path: string) => {
   }
 };
 
+interface Rebuild { state: string; error: string | null; result: { counts: { events: number }; lost: { events: { rows: number; atLeast: boolean } } } | null }
+async function readDamaged(): Promise<Rebuild> {
+  const res = await post('/api/db/rebuild');
+  expect(res.status, await res.clone().text()).toBe(202);
+  return vi.waitFor(async () => {
+    const s = await (await fetch(url('/api/db/rebuild'))).json() as Rebuild;
+    expect(s.state, s.error ?? '').not.toBe('running');
+    return s;
+  }, { timeout: 15_000, interval: 50 });
+}
+/** Events of a session on many pages, one of which is then lost. */
+function writeDamagedLeaf(): void {
+  const db = new BetterSqlite3(dbPath);
+  applyMigrations(db);
+  db.prepare("INSERT INTO sync_state (key, value) VALUES ('hostId', 'h')").run();
+  db.prepare("INSERT INTO recorded_sessions (session_id, started_at, last_seen) VALUES ('old', 1, 1)").run();
+  const add = db.prepare("INSERT INTO recorded_events (id, session_id, type, timestamp, data_json) VALUES (?, 'old', 'user_prompt', 1, ?)");
+  db.transaction(() => { for (let i = 0; i < 500; i++) add.run(`e${i}`, JSON.stringify({ prompt: 'x'.repeat(200) })); })();
+  const page = db.prepare("SELECT pageno FROM dbstat WHERE name = 'recorded_events' AND pagetype = 'leaf' LIMIT 1 OFFSET 3").pluck().get() as number;
+  db.close();
+  const bytes = readFileSync(dbPath);
+  bytes.fill(0, (page - 1) * 4096, page * 4096);
+  writeFileSync(dbPath, bytes);
+}
+
+describe('rebuilding', () => {
+  it('refuses while the database is sound', async () => {
+    await start();
+    expect((await post('/api/db/rebuild')).status).toBe(409);
+    expect((await post('/api/db/rebuild/use')).status).toBe(409);
+    expect((await post('/api/db/rebuild', '{}', { origin: 'https://evil.example' })).status).toBe(403);
+  });
+
+  it('puts a rebuilt database in place, with what was recorded while it was on offer, and undoes that', async () => {
+    writeDamagedLeaf();
+    await start();
+    expect((await (await fetch(url('/api/db/health'))).json() as { state: string }).state).toBe('damaged');
+    const { state, result } = await readDamaged();
+    expect(state).toBe('ready');
+    const { rows } = result!.lost.events;
+    expect(rows).toBeGreaterThan(0);
+    expect(result!.counts.events + rows).toBe(500);
+    await record();
+    expect((await listed()).files).toEqual([]);
+
+    expect(await change('/api/db/rebuild/use')).toMatchObject({ mode: 'running', actionError: null, last: { op: 'rebuild' } });
+    expect(events(dbPath)).toBe(500 - rows + 1);
+    expect((await (await fetch(url('/api/db/health'))).json() as { state: string }).state).toBe('ok');
+    expect((await listed()).files.map((f) => [f.kind, f.undo, f.restorable])).toEqual([['damaged', true, false]]);
+    expect(await (await fetch(url('/api/db/rebuild'))).json()).toMatchObject({ state: 'idle' });
+    expect(readdirSync(join(dir, 'backups'))).toHaveLength(1);
+
+    expect(await act('undo')).toMatchObject({ mode: 'running', last: { op: 'undo' } });
+    expect((await (await fetch(url('/api/db/health'))).json() as { state: string }).state).toBe('damaged');
+    expect(onFatal).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it('works from the recovery screen, where the database does not open at all', async () => {
+    writeSound();
+    await start();
+    await record();
+    await server!.stop();
+    server = null;
+    const bytes = readFileSync(dbPath);
+    writeFileSync(dbPath, bytes.fill(0xff, 0, 4096));
+    await start();
+    expect((await status()).mode).toBe('recovery');
+    expect(await readDamaged()).toMatchObject({ state: 'ready', result: { counts: { events: 1 }, lost: { events: { atLeast: true } } } });
+    expect(await change('/api/db/rebuild/use')).toMatchObject({ mode: 'running', actionError: null, last: { op: 'rebuild' } });
+    expect(events(dbPath)).toBe(1);
+  }, 30_000);
+
+  it('is dropped by a purge, whose text it still holds, and by a stop', async () => {
+    writeDamagedLeaf();
+    await start();
+    await readDamaged();
+    await post('/api/pii-purge/execute');
+    expect(await (await fetch(url('/api/db/rebuild'))).json()).toMatchObject({ state: 'idle' });
+    expect(readdirSync(join(dir, 'backups'))).toEqual([]);
+    await readDamaged();
+    await server!.stop();
+    server = null;
+    expect(readdirSync(join(dir, 'backups'))).toEqual([]);
+  }, 40_000);
+});
+
 describe('backups', () => {
   it('restores one, keeps the database it replaced, and undoes that', async () => {
     await start();
