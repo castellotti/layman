@@ -116,7 +116,7 @@ async function readDamaged(): Promise<Rebuild> {
 function writeDamagedLeaf(): void {
   const db = new BetterSqlite3(dbPath);
   applyMigrations(db);
-  db.prepare("INSERT INTO sync_state (key, value) VALUES ('hostId', 'h')").run();
+  db.prepare("INSERT INTO sync_state (key, value) VALUES ('hostId', 'h'), ('journalId', 'old'), ('push_acked_seq', '400')").run();
   db.prepare("INSERT INTO recorded_sessions (session_id, started_at, last_seen) VALUES ('old', 1, 1)").run();
   const add = db.prepare("INSERT INTO recorded_events (id, session_id, type, timestamp, data_json) VALUES (?, 'old', 'user_prompt', 1, ?)");
   db.transaction(() => { for (let i = 0; i < 500; i++) add.run(`e${i}`, JSON.stringify({ prompt: 'x'.repeat(200) })); })();
@@ -149,6 +149,11 @@ describe('rebuilding', () => {
 
     expect(await change('/api/db/rebuild/use')).toMatchObject({ mode: 'running', actionError: null, last: { op: 'rebuild' } });
     expect(events(dbPath)).toBe(500 - rows + 1);
+    const db = new BetterSqlite3(dbPath, { readonly: true });
+    const kept = Object.fromEntries(db.prepare('SELECT key, value FROM sync_state').raw().all() as Array<[string, string]>);
+    db.close();
+    expect(kept.journalId, 'a journal of its own').toMatch(/^[0-9a-f-]{36}$/);
+    expect(kept.push_acked_seq, 'sends everything again').toBeUndefined();
     expect((await (await fetch(url('/api/db/health'))).json() as { state: string }).state).toBe('ok');
     expect((await listed()).files.map((f) => [f.kind, f.undo, f.restorable])).toEqual([['damaged', true, false]]);
     expect(await (await fetch(url('/api/db/rebuild'))).json()).toMatchObject({ state: 'idle' });
@@ -249,6 +254,25 @@ describe('backups', () => {
     }
     expect(readdirSync(join(dir, 'backups')), 'no copy left').toEqual([name]);
     expect((await act('retry')).mode).toBe('running');
+  }, 30_000);
+
+  it('gets a journal of its own, which other machines tell by its id, and Undo brings the old one back', async () => {
+    await start();
+    const sql = <T>(run: (db: BetterSqlite3.Database) => T): T => {
+      const db = new BetterSqlite3(dbPath);
+      try { return run(db); } finally { db.close(); }
+    };
+    const journal = () => sql((db) => db.prepare("SELECT value FROM sync_state WHERE key = 'journalId'").pluck().get());
+    const first = journal();
+    expect(first).toEqual(expect.any(String));
+    const name = await backUp();
+    sql((db) => db.exec("INSERT INTO sync_suppressions VALUES ('session', 'deleted-here', 1)"));
+    await change(`/api/db/backups/${name}/restore`);
+    expect(journal()).toEqual(expect.any(String));
+    expect(journal()).not.toBe(first);
+    expect(sql((db) => db.prepare('SELECT entity_id FROM sync_suppressions').pluck().all())).toEqual(['deleted-here']);
+    await act('undo');
+    expect(journal()).toBe(first);
   }, 30_000);
 
   it('keeps sync tokens as they are now: revoked stays revoked, and new ones work', async () => {

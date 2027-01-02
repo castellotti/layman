@@ -5,7 +5,7 @@ import { SyncApplier } from './applier.js';
 import { upsertRemoteHost, recomputeHostStats } from './stats.js';
 import { detectContainer } from './identity.js';
 import { SYNC_ENTITIES_ORDERED } from './entities.js';
-import { PusherError, isFatalPause, type PullClient } from './pusher.js';
+import { JournalChanged, PusherError, STARTED_OVER, isFatalPause, type PullClient } from './pusher.js';
 import { SYNC_PROTOCOL_VERSION, type HostStats, type SyncKind, type PullStatus, type PullRunState } from './protocol.js';
 
 const PAGE_LIMIT = 500;
@@ -60,20 +60,23 @@ export class SyncPuller {
     this.applier = new SyncApplier(db);
   }
 
-  private getNum(key: Parameters<SyncState['get']>[0]): number | null {
-    const v = this.state.get(key);
-    return v === null ? null : Number(v);
-  }
-
   status(): PullStatus {
     return {
       enabled: this.getConfig().sync.mirror,
       state: this.paused ? 'paused' : this.runState,
-      pullAckedSeq: this.getNum('pull_acked_seq'),
+      pullAckedSeq: this.state.getNum('pull_acked_seq'),
       snapshotKind: this.snapshotKind,
       lastSuccessAt: this.lastSuccessAt,
       lastError: this.lastError,
+      restartedAt: this.state.restartedAt('pull'),
     };
+  }
+
+  /** Whether everything must be downloaded again, because central's database is not the one the cursors are about. */
+  private startsOver(id: string | undefined, wentBack = false): boolean {
+    if (!this.state.meetJournal('pull', id, wentBack)) return false;
+    this.opts.log?.(`${STARTED_OVER}: downloading everything again`);
+    return true;
   }
 
   /** One pull pass: hello (for headSeq), snapshot if needed, then incremental. */
@@ -86,10 +89,17 @@ export class SyncPuller {
       protocolVersion: SYNC_PROTOCOL_VERSION,
     });
 
+    const reached = this.state.getNum('pull_acked_seq') ?? this.state.getNum('pull_snapshot_head');
+    this.startsOver(hello.journalId, reached !== null && (reached > hello.headSeq || this.state.unconfirmed('pull', hello.lastAckedSeq)));
+
     let applied = 0;
-    const needSnapshot = this.getNum('pull_acked_seq') === null || this.state.get('pull_snapshot_cursor') !== null;
-    if (needSnapshot) applied += await this.runSnapshot(hello.headSeq);
-    applied += await this.runIncremental();
+    const needSnapshot = this.state.getNum('pull_acked_seq') === null || this.state.get('pull_snapshot_cursor') !== null;
+    try {
+      if (needSnapshot) applied += await this.runSnapshot(hello.headSeq);
+      applied += await this.runIncremental();
+    } catch (err) {
+      if (!(err instanceof JournalChanged)) throw err;
+    }
 
     this.runState = 'idle';
     this.snapshotKind = null;
@@ -108,8 +118,9 @@ export class SyncPuller {
 
   private async runSnapshot(headSeq: number): Promise<number> {
     this.runState = 'snapshot';
-    if (this.state.get('pull_snapshot_head') === null) {
-      this.state.set('pull_snapshot_head', String(headSeq));
+    const from = this.state.getNum('pull_snapshot_head');
+    if (from === null || from > headSeq) this.state.set('pull_snapshot_head', String(headSeq));
+    if (this.state.get('pull_snapshot_cursor') === null) {
       // Bulk import onto a FUSE-backed bind-mounted DB is the one path that
       // stresses the mount enough to matter (see db/database.ts). Warn once so a
       // corruption is diagnosable; the pacing + deferred stats below mitigate it.
@@ -123,6 +134,7 @@ export class SyncPuller {
     while (cursor) {
       this.snapshotKind = cursor.kind;
       const page = await this.client.snapshot(cursor.kind, cursor.lastId, PAGE_LIMIT);
+      if (this.startsOver(page.journalId)) throw new JournalChanged();
       this.applyHosts(page.hosts);
       if (page.entries.length > 0) {
         // deferStats: skip the per-page COUNT/SUM over recorded_events — hundreds
@@ -142,7 +154,7 @@ export class SyncPuller {
     // Counters were deferred during the bulk apply; rebuild them once now.
     recomputeHostStats(this.db);
 
-    const head = this.getNum('pull_snapshot_head') ?? headSeq;
+    const head = this.state.getNum('pull_snapshot_head') ?? headSeq;
     this.state.set('pull_acked_seq', String(head));
     this.state.delete('pull_snapshot_head');
     this.state.delete('pull_snapshot_cursor');
@@ -153,14 +165,13 @@ export class SyncPuller {
     this.runState = 'incremental';
     let applied = 0;
     for (;;) {
-      const since = this.getNum('pull_acked_seq') ?? 0;
+      const since = this.state.getNum('pull_acked_seq') ?? 0;
       const res = await this.client.changes(since, CHANGES_LIMIT);
+      if (this.startsOver(res.journalId)) throw new JournalChanged();
       this.applyHosts(res.hosts);
       if (res.resync) {
         // Central compacted past us — restart the snapshot from scratch.
-        this.state.delete('pull_acked_seq');
-        this.state.delete('pull_snapshot_head');
-        this.state.delete('pull_snapshot_cursor');
+        this.state.restartPull(false);
         applied += await this.runSnapshot(res.headSeq);
         continue;
       }

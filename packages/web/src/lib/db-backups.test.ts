@@ -28,7 +28,7 @@ describe('words', () => {
     expect(restoreWords(20)).toMatch(/^20 events recorded since are not in it\./);
     expect(restoreWords(null)).toMatch(/^What was recorded since/);
     expect(restoreSyncWarning('standalone')).toBeNull();
-    expect(restoreSyncWarning('central')).toMatch(/Re-send everything/);
+    expect(restoreSyncWarning('central')).toMatch(/by themselves/);
     expect(restoreSyncWarning('central')).not.toMatch(/tokens/);
     expect(restoreSyncWarning('central', true)).toMatch(/revoke again/);
     expect(restoreSyncWarning('remote')).toMatch(/twice/);

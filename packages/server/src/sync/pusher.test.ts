@@ -4,6 +4,7 @@ import type { Database } from '../db/database.js';
 import { applyMigrations } from '../db/database.js';
 import { SyncState } from './state.js';
 import { SyncApplier } from './applier.js';
+import { SyncJournal } from './journal.js';
 import { SyncPusher, PusherError, type PushClient } from './pusher.js';
 import { LaymanConfigSchema, type LaymanConfig } from '../config/schema.js';
 import type { HelloResponse, PushBatch, PushResponse } from './protocol.js';
@@ -46,17 +47,21 @@ class FakeCentral implements PushClient {
   journal = () => this.central.prepare('SELECT COALESCE(MAX(seq),0) AS s FROM sync_log').get() as { s: number };
   helloCalls = 0;
   pushCalls = 0;
+  /** Undefined: a central that predates it. */
+  journalId: string | undefined;
+  lastAckedSeq: number | null = null;
   constructor(public central: Database) {
     this.applier = new SyncApplier(central);
   }
   async hello(): Promise<HelloResponse> {
     this.helloCalls++;
-    return { centralHostId: CENTRAL, centralHostName: 'central', protocolVersion: 1, lastAckedSeq: null, headSeq: this.journal().s };
+    return { centralHostId: CENTRAL, centralHostName: 'central', protocolVersion: 1, lastAckedSeq: this.lastAckedSeq, headSeq: this.journal().s, journalId: this.journalId };
   }
   async push(batch: PushBatch): Promise<PushResponse> {
     this.pushCalls++;
     const { applied, conflicts } = this.applier.apply(batch.hostId, batch.entries);
-    return { ackSeq: batch.upToSeq ?? null, applied, conflicts, headSeq: this.journal().s };
+    this.lastAckedSeq = batch.upToSeq ?? this.lastAckedSeq;
+    return { ackSeq: batch.upToSeq ?? null, applied, conflicts, headSeq: this.journal().s, journalId: this.journalId };
   }
 }
 
@@ -202,5 +207,127 @@ describe('SyncPusher', () => {
     // One incremental push carrying a single deduped session upsert.
     expect(central.pushCalls).toBe(1);
     expect(pusher.status().backlog).toBe(0);
+  });
+});
+
+describe('SyncPusher when central gets another database', () => {
+  let rdb: Database;
+  let log: string[];
+  let central: FakeCentral;
+  let pusher: SyncPusher;
+  const sessions = (db: Database) => db.prepare('SELECT session_id FROM recorded_sessions ORDER BY 1').pluck().all();
+  const addSession = (id: string) => rdb.prepare("INSERT INTO recorded_sessions (session_id, cwd, agent_type, started_at, last_seen) VALUES (?, '', 'pi', 1, 2)").run(id);
+  const state = () => new SyncState(rdb);
+
+  beforeEach(async () => {
+    rdb = remoteDb();
+    log = [];
+    central = new FakeCentral(centralDb());
+    central.journalId = 'A';
+    pusher = new SyncPusher(rdb, central, () => config(), { log: (m) => log.push(m) });
+    seed(rdb, 2, 1);
+    await pusher.drain();
+    addSession('later');
+    await pusher.drain();
+  });
+
+  /** Another file in central's place, with or without an id of its own. */
+  const replace = (id: string | undefined, lastAckedSeq: number | null) => {
+    const next = new FakeCentral(centralDb());
+    Object.assign(central, { central: next.central, applier: next.applier, journalId: id, lastAckedSeq });
+  };
+
+  it('sends nothing again while it stays the same', async () => {
+    expect(await pusher.drain()).toBe(0);
+    expect(log).toEqual([]);
+    expect(pusher.status().restartedAt).toBeNull();
+  });
+
+  it('sends everything again to one with another journal', async () => {
+    // Even one whose position looks right.
+    replace('B', central.lastAckedSeq);
+    await pusher.drain();
+    expect(sessions(central.central)).toEqual(['later', 's0', 's1']);
+    expect(log).toHaveLength(1);
+    expect(pusher.status().restartedAt).toBeGreaterThan(0);
+    expect(await pusher.drain()).toBe(0);
+  });
+
+  it('sends everything again when central confirms less than it did, though it names the same journal', async () => {
+    replace('A', central.lastAckedSeq! - 1);
+    await pusher.drain();
+    expect(sessions(central.central)).toEqual(['later', 's0', 's1']);
+    expect(await pusher.drain(), 'once').toBe(0);
+  });
+
+  it('does not take a new token, which has confirmed nothing yet, for a loss', async () => {
+    central.lastAckedSeq = null;
+    expect(await pusher.drain()).toBe(0);
+  });
+
+  it('starts over when the database is replaced in the middle of a pass', async () => {
+    addSession('newest');
+    const hello = central.hello.bind(central);
+    central.hello = async () => {
+      const answer = await hello();
+      replace('B', null);
+      return answer;
+    };
+    await pusher.drain();
+    expect(state().get('push_acked_seq'), 'the cursor is not about that journal').toBeNull();
+    central.hello = hello;
+    await pusher.drain();
+    expect(sessions(central.central)).toEqual(['later', 'newest', 's0', 's1']);
+  });
+
+  it('remembers what was deleted, and deletes it again', async () => {
+    rdb.prepare("DELETE FROM recorded_sessions WHERE session_id = 's0'").run();
+    rdb.prepare("DELETE FROM recorded_sessions WHERE session_id = 's1'").run();
+    await pusher.drain();
+    new SyncJournal(rdb).compact({ localHostId: REMOTE, pushAckedSeq: state().getNum('push_acked_seq') });
+    addSession('s1');
+    await pusher.drain();
+    replace('B', null);
+    // As in the backup, where neither was deleted yet.
+    for (const id of ['s0', 's1']) central.central.prepare("INSERT INTO recorded_sessions (session_id, cwd, agent_type, started_at, last_seen, host_id) VALUES (?, '', 'pi', 1, 2, ?)").run(id, REMOTE);
+    await pusher.drain();
+    expect(sessions(central.central), 's1 was recorded again since').toEqual(['later', 's1']);
+  });
+
+  it('adopts the journal at the first contact, and starts over only if central is behind', async () => {
+    const first = async (lastAckedSeq: number | null) => {
+      state().delete('push_journal');
+      state().delete('push_confirmed_seq');
+      central.lastAckedSeq = lastAckedSeq;
+      return pusher.drain();
+    };
+    const acked = state().getNum('push_acked_seq')!;
+    expect(await first(acked)).toBe(0);
+    expect(await first(acked - 1)).toBeGreaterThan(0);
+    expect(state().get('push_journal')).toBe('A');
+  });
+
+  it('sends everything at the first contact when central confirms nothing, as a new one does', async () => {
+    state().delete('push_journal');
+    replace('B', null);
+    await pusher.drain();
+    expect(sessions(central.central)).toEqual(['later', 's0', 's1']);
+    expect(await pusher.drain(), 'once').toBe(0);
+  });
+
+  it('does not delete what is here after all, when the journal lacks the line that says so', async () => {
+    rdb.prepare("DELETE FROM recorded_sessions WHERE session_id = 's0'").run();
+    addSession('s0');
+    rdb.prepare("DELETE FROM sync_log WHERE entity_id = 's0' AND op = 'upsert'").run();
+    replace('B', null);
+    await pusher.drain();
+    expect(sessions(central.central)).toEqual(['later', 's0', 's1']);
+  });
+
+  it('changes nothing with a central that names no journal', async () => {
+    central.journalId = undefined;
+    central.lastAckedSeq = 0;
+    expect(await pusher.drain()).toBe(0);
+    expect(state().get('push_journal')).toBe('A');
   });
 });

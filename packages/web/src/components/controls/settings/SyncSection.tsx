@@ -3,6 +3,7 @@ import type { ClientMessage } from '../../../lib/ws-protocol.js';
 import type { LaymanConfig, PeerDTO, HostStats, SyncStatus } from '../../../lib/types.js';
 import { useSessionStore } from '../../../stores/sessionStore.js';
 import { formatContentBytes } from '../../../lib/host.js';
+import { startedOverWords } from '../../../lib/sync-words.js';
 import {
   SectionTitle, SectionIntro, FieldRow, InfoRow, SegmentRow, ActionRow, ToggleRow, CustomRow,
 } from './primitives.js';
@@ -134,6 +135,7 @@ function RemotePanel({
           ? `${status.backlog} change${status.backlog === 1 ? '' : 's'} pending`
           : status.state
     : '—';
+  const startedOver = status && startedOverWords(status);
 
   return (
     <>
@@ -142,6 +144,7 @@ function RemotePanel({
       <ActionRow label={testing ? 'Testing…' : 'Test connection'} onClick={() => void test()} disabled={testing} hint={testResult ?? undefined} />
 
       <InfoRow label="Status" value={statusLabel} dotColor={dot} />
+      {startedOver && <SectionIntro>{startedOver}</SectionIntro>}
       {status?.lastError && <InfoRow label="Last error" value={status.lastError.slice(0, 60)} />}
 
       <FieldRow

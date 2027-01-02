@@ -1,5 +1,6 @@
 import type { Database } from '../db/database.js';
 import type { SyncKind } from './protocol.js';
+import { SyncState } from './state.js';
 
 export interface LogEntry {
   seq: number;
@@ -39,10 +40,33 @@ function toEntry(r: RawLog): LogEntry {
 export class SyncJournal {
   constructor(private db: Database) {}
 
-  /** Highest seq in the log, or 0 when empty. */
+  /** The highest seq ever given, or 0. Not only the highest in the log: compaction can empty that, and the head would fall to 0. */
   headSeq(): number {
-    const row = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM sync_log').get() as { s: number };
+    const row = this.db.prepare(
+      "SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'sync_log'), 0), COALESCE((SELECT MAX(seq) FROM sync_log), 0)) AS s",
+    ).get() as { s: number };
     return row.s;
+  }
+
+  /** What `HelloResponse.journalId` carries. */
+  id(): string | undefined {
+    return new SyncState(this.db).get('journalId') ?? undefined;
+  }
+
+  /**
+   * Own-origin records whose newest line is a deletion, after `afterSeq`, ascending. Sent with a backfill,
+   * which pages what exists: central may have got back from a backup what was deleted here since.
+   */
+  readDeletions(originHostId: string, afterSeq: number, limit: number): LogEntry[] {
+    const rows = this.db
+      .prepare(
+        `SELECT seq, kind, entity_id, origin_host_id, op, session_id FROM sync_log l
+         WHERE origin_host_id = ? AND op = 'delete' AND seq > ?
+           AND NOT EXISTS (SELECT 1 FROM sync_log n WHERE n.kind = l.kind AND n.entity_id = l.entity_id AND n.seq > l.seq)
+         ORDER BY seq ASC LIMIT ?`,
+      )
+      .all(originHostId, afterSeq, limit) as RawLog[];
+    return rows.map(toEntry);
   }
 
   /** Own-origin entries newer than `afterSeq`, ascending, capped at `limit`. */
@@ -67,6 +91,24 @@ export class SyncJournal {
       )
       .all(excludeHostId, afterSeq, limit) as RawLog[];
     return rows.map(toEntry);
+  }
+
+  /**
+   * Journal a deletion of what is not here, for the mirrors that may still have it: no trigger fires for it.
+   * Once: it is sent again at every start-over.
+   */
+  recordDeletion(kind: SyncKind, entityId: string, originHostId: string): void {
+    if (this.endsDeleted(kind, entityId)) return;
+    this.db.prepare(
+      "INSERT INTO sync_log (kind, entity_id, origin_host_id, op, session_id, created_at) VALUES (?, ?, ?, 'delete', ?, ?)",
+    ).run(kind, entityId, originHostId, kind === 'session' ? entityId : null, Date.now());
+  }
+
+  /** Whether nothing was journaled of it after its deletion. */
+  endsDeleted(kind: SyncKind, entityId: string): boolean {
+    const last = this.db.prepare('SELECT op FROM sync_log WHERE kind = ? AND entity_id = ? ORDER BY seq DESC LIMIT 1')
+      .get(kind, entityId) as { op: string } | undefined;
+    return last?.op === 'delete';
   }
 
   suppress(kind: SyncKind, entityId: string): void {
@@ -97,7 +139,8 @@ export class SyncJournal {
   /**
    * Compaction (§3.10). Never touches entity tables, only the journal:
    *  - collapse duplicate entries for the same (kind, entity_id) to the newest;
-   *  - on a remote, drop own-origin entries already acked by central;
+   *  - on a remote, drop own-origin entries already acked by central, but not
+   *    deletions: nothing else remembers them if central goes back to a backup;
    *  - on a central, drop entries older than the retention window.
    * A remote's unacked own-origin entries are always kept (ackedSeq gates them),
    * so nothing pending is ever lost.
@@ -121,7 +164,7 @@ export class SyncJournal {
       // 2. Remote: own-origin entries already confirmed by central.
       if (opts.pushAckedSeq != null) {
         removed += this.db
-          .prepare('DELETE FROM sync_log WHERE origin_host_id = ? AND seq <= ?')
+          .prepare("DELETE FROM sync_log WHERE origin_host_id = ? AND seq <= ? AND op != 'delete'")
           .run(opts.localHostId, opts.pushAckedSeq).changes;
       }
 

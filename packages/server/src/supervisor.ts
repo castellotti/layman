@@ -9,7 +9,7 @@ import { DatabaseRebuild, addRecordedSince } from './db/rebuild.js';
 import { lastSwap, restoreBackup, startEmpty, swapUnfinished, undoSwap, undoable, useRebuilt } from './db/swap.js';
 import { startRecoveryServer } from './recovery-server.js';
 import { startServerRepairing, type LaymanServer } from './server.js';
-import { carryPeers } from './sync/tokens.js';
+import { prepareReplacement } from './sync/replacement.js';
 
 export interface Supervised {
   stop(): Promise<void>;
@@ -20,7 +20,7 @@ export interface Supervised {
 const isSqlite = (err: unknown): boolean => String((err as { code?: unknown } | null)?.code).startsWith('SQLITE_');
 
 /** The full server, or the recovery server, which has no database to count. */
-type Running = Pick<LaymanServer, 'stop' | 'getPort'> & Partial<Pick<LaymanServer, 'recordedCounts' | 'syncPeers'>>;
+type Running = Pick<LaymanServer, 'stop' | 'getPort'> & Partial<Pick<LaymanServer, 'recordedCounts' | 'syncKept'>>;
 
 /**
  * Keeps one server on Layman's address: the full one, or the recovery server when the database is too
@@ -101,7 +101,7 @@ export async function startSupervised({ version, onFatal }: {
     if (action === 'rebuild' && !rebuilt) return decline('the rebuilt database is not there any more. Read the database again.');
     const port = running.getPort();
     const counts = running.recordedCounts?.() ?? null;
-    const peers = running.syncPeers?.() ?? null;
+    const kept = running.syncKept?.() ?? null;
     let { damaged } = control;
     const wasOpen = control.mode === 'running';
     await running.stop();
@@ -122,18 +122,20 @@ export async function startSupervised({ version, onFatal }: {
     try {
       if (action === 'start-empty') startEmpty(dbPath);
       else if (action === 'restore') {
-        if (peers) carryPeers(join(backupsDirOf(dbPath), copy), peers, lastSwap(dbPath)?.op !== 'start-empty');
+        prepareReplacement(join(backupsDirOf(dbPath), copy), { kept, complete: lastSwap(dbPath)?.op !== 'start-empty', newJournal: true });
         restoreBackup(dbPath, copy, { counts, damaged });
       } else if (rebuilt) {
         const file = join(backupsDirOf(dbPath), rebuilt.name);
         // Nothing was recorded while the recovery server ran.
         const missed = wasOpen ? addRecordedSince(file, dbPath, rebuilt.result.journalSeq) : null;
         if (missed && (missed.rows > 0 || missed.atLeast)) console.warn(`[db] ${missed.atLeast ? 'At least ' : ''}${missed.rows} change(s) recorded during the rebuild could not be read.`);
+        // After that, which brings the sync cursors too. Its tokens are the ones in use already.
+        prepareReplacement(file, { newJournal: true, rebuilt: true });
         useRebuilt(dbPath, rebuilt.name, { counts, missed });
       } else if (action === 'undo') {
         const back = undoable(dbPath);
         // Not into one that was set aside as damaged: nothing may write to it.
-        if (peers && back?.op === 'restore' && kindOf(back.file) !== 'damaged') carryPeers(join(backupsDirOf(dbPath), back.file), peers, true);
+        if (kept && back?.op === 'restore' && kindOf(back.file) !== 'damaged') prepareReplacement(join(backupsDirOf(dbPath), back.file), { kept, newJournal: false });
         undoSwap(dbPath, { counts, damaged });
       }
     } catch (err) {

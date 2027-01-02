@@ -4,6 +4,7 @@ import type { Database } from '../db/database.js';
 import type { LaymanConfig } from '../config/schema.js';
 import { SyncJournal } from './journal.js';
 import { SyncApplier } from './applier.js';
+import { PUSH_CURSORS, SyncState } from './state.js';
 import { PeerStore } from './tokens.js';
 import { createHttpSyncClient, type SyncPusher } from './pusher.js';
 import type { SyncPuller } from './puller.js';
@@ -145,6 +146,7 @@ export async function registerSyncRoutes(fastify: FastifyInstance, deps: SyncRou
         protocolVersion: SYNC_PROTOCOL_VERSION,
         lastAckedSeq: bound?.last_push_seq ?? null,
         headSeq: journal.headSeq(),
+        journalId: journal.id(),
       };
       return reply.send(response);
     });
@@ -197,7 +199,7 @@ export async function registerSyncRoutes(fastify: FastifyInstance, deps: SyncRou
         ...(ackSeq !== null ? { lastPushSeq: ackSeq } : {}),
       });
 
-      const response: PushResponse = { ackSeq, applied, conflicts, headSeq: journal.headSeq() };
+      const response: PushResponse = { ackSeq, applied, conflicts, headSeq: journal.headSeq(), journalId: journal.id() };
       return reply.send(response);
     });
 
@@ -214,13 +216,12 @@ export async function registerSyncRoutes(fastify: FastifyInstance, deps: SyncRou
 
         const limit = Math.min(Math.max(parseInt(request.query.limit ?? '500', 10) || 500, 1), 1000);
         const cursor = request.query.cursor ?? '';
-        const rows = entity.pageExcludingOrigin(db, { afterId: cursor, limit, excludeHostId: peer.host_id, piiFilter: getConfig().piiFilter });
+        const { rows, next: nextCursor } = entity.pageExcludingOrigin(db, { afterId: cursor, limit, excludeHostId: peer.host_id, piiFilter: getConfig().piiFilter });
         const entries: PushEntry[] = rows.map((row) => ({
           op: 'upsert', kind: entity.kind, id: String(row[entity.idColumn]), row,
         }));
-        const nextCursor = rows.length === limit ? String(rows[rows.length - 1][entity.idColumn]) : null;
 
-        const page: SnapshotPage = { kind: entity.kind, entries, nextCursor, headSeq: journal.headSeq(), hosts: hostsWithStats(db) };
+        const page: SnapshotPage = { kind: entity.kind, entries, nextCursor, headSeq: journal.headSeq(), journalId: journal.id(), hosts: hostsWithStats(db) };
         return reply.send(page);
       },
     );
@@ -237,26 +238,31 @@ export async function registerSyncRoutes(fastify: FastifyInstance, deps: SyncRou
         const limit = Math.min(Math.max(parseInt(request.query.limit ?? '1000', 10) || 1000, 1), 1000);
         const hosts = hostsWithStats(db);
 
-        // Behind central's retained history → tell the mirror to re-snapshot.
+        // Behind central's retained history, or ahead of all of it (an older file is in the database's place)
+        // → tell the mirror to re-snapshot.
         const oldest = journal.oldestSeq();
-        if (oldest !== null && since > 0 && since + 1 < oldest) {
-          const resync: ChangesResponse = { resync: true, entries: [], headSeq: journal.headSeq(), hosts };
+        const head = journal.headSeq();
+        const journalId = journal.id();
+        if (since > head || (oldest !== null && since > 0 && since + 1 < oldest)) {
+          const resync: ChangesResponse = { resync: true, entries: [], headSeq: head, journalId, hosts };
           return reply.send(resync);
         }
 
         const log = journal.readChangesSince(peer.host_id, since, limit);
         // Dedupe to the newest entry per (kind, entity_id).
-        const byEntity = new Map<string, { kind: SyncKind; entityId: string; op: 'upsert' | 'delete' }>();
-        for (const e of log) byEntity.set(`${e.kind}:${e.entityId}`, { kind: e.kind, entityId: e.entityId, op: e.op });
+        const byEntity = new Map<string, { kind: SyncKind; entityId: string; op: 'upsert' | 'delete'; hostId: string }>();
+        for (const e of log) byEntity.set(`${e.kind}:${e.entityId}`, { kind: e.kind, entityId: e.entityId, op: e.op, hostId: e.originHostId });
 
         const piiFilter = getConfig().piiFilter;
         const entries: PushEntry[] = [];
         for (const e of byEntity.values()) {
+          const entity = SYNC_ENTITIES[e.kind];
           if (e.op === 'delete') {
-            entries.push({ op: 'delete', kind: e.kind, id: e.entityId });
+            // Here although its last line says deleted: a rebuilt journal lacks the later one.
+            if (entity?.has(db, e.entityId) && journal.endsDeleted(e.kind, e.entityId)) continue;
+            entries.push({ op: 'delete', kind: e.kind, id: e.entityId, hostId: e.hostId });
             continue;
           }
-          const entity = SYNC_ENTITIES[e.kind];
           const row = entity?.loadOutbound(db, [e.entityId], piiFilter)[0];
           if (row) entries.push({ op: 'upsert', kind: e.kind, id: e.entityId, row });
           // an upsert whose row is gone (deleted after journaling) is skipped
@@ -267,8 +273,8 @@ export async function registerSyncRoutes(fastify: FastifyInstance, deps: SyncRou
         // keeps pulling instead of stopping on the short deduped page.
         const more = log.length >= limit;
         // Caught up → advance to the true head; otherwise to the last seq scanned.
-        const headSeq = more ? log[log.length - 1].seq : journal.headSeq();
-        const response: ChangesResponse = { entries, headSeq, more, hosts };
+        const headSeq = more ? log[log.length - 1].seq : head;
+        const response: ChangesResponse = { entries, headSeq, more, journalId, hosts };
         return reply.send(response);
       },
     );
@@ -290,6 +296,7 @@ export async function registerSyncRoutes(fastify: FastifyInstance, deps: SyncRou
             backfillKind: null,
             lastSuccessAt: null,
             lastError: null,
+            restartedAt: null,
           };
       return { ...base, ...(pull ? { pull } : {}) };
     });
@@ -323,18 +330,14 @@ export async function registerSyncRoutes(fastify: FastifyInstance, deps: SyncRou
 
     // ── POST /api/sync/reset-push (local) — clear cursors → full backfill next ─
     scope.post('/api/sync/reset-push', () => {
-      for (const key of ['push_acked_seq', 'push_backfill_head', 'push_backfill_cursor'] as const) {
-        db.prepare('DELETE FROM sync_state WHERE key = ?').run(key);
-      }
+      new SyncState(db).clear(PUSH_CURSORS);
       getPusher()?.kick();
       return { ok: true };
     });
 
     // ── POST /api/sync/reset-pull (local) — clear cursors → re-snapshot next ──
     scope.post('/api/sync/reset-pull', () => {
-      for (const key of ['pull_acked_seq', 'pull_snapshot_head', 'pull_snapshot_cursor'] as const) {
-        db.prepare('DELETE FROM sync_state WHERE key = ?').run(key);
-      }
+      new SyncState(db).restartPull();
       deps.getPuller?.()?.kick();
       return { ok: true };
     });

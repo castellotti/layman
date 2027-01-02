@@ -11,7 +11,7 @@ import { PeerStore } from './tokens.js';
 import { RemoteSessionRegistry } from './presence.js';
 import { registerSyncRoutes } from './routes.js';
 import { LaymanConfigSchema, type LaymanConfig } from '../config/schema.js';
-import { SYNC_PROTOCOL_VERSION, type PushBatch } from './protocol.js';
+import { SYNC_PROTOCOL_VERSION, type ChangesResponse, type PushBatch } from './protocol.js';
 import type { TimelineEvent } from '../events/types.js';
 
 const CENTRAL = 'central-host';
@@ -223,6 +223,42 @@ describe('sync routes — pull (snapshot/changes)', () => {
       const row = body.entries.find((e: { id: string }) => e.id === 'e-ip')?.row as { data_json: string };
       expect(row.data_json).not.toContain('169.254.169.254');
     }
+  });
+
+  it('changes signals resync when the cursor is ahead of all history, and not when compaction emptied it', async () => {
+    const { token } = peers.create('mirror');
+    await app.inject({ method: 'POST', url: '/api/sync/hello', headers: bearer(token), payload: { hostId: 'm', hostName: 'm', protocolVersion: 1 } });
+    const head = new SyncJournal(db).headSeq();
+    const changes = async (since: number) => (await app.inject({ method: 'GET', url: `/api/sync/changes?since=${since}`, headers: bearer(token) })).json();
+    expect(await changes(head + 1)).toMatchObject({ resync: true, headSeq: head });
+    db.exec('DELETE FROM sync_log');
+    const quiet = await changes(head);
+    expect(quiet.resync).toBeUndefined();
+    expect(quiet.headSeq).toBe(head);
+  });
+
+  it('changes passes on a deletion with its owner, but not of what is here after all', async () => {
+    const token = await enrol();
+    const journal = new SyncJournal(db);
+    journal.recordDeletion('session', 'gone', 'third');
+    db.prepare("INSERT INTO recorded_sessions (session_id, cwd, agent_type, started_at, last_seen, host_id) VALUES ('back', '', 'pi', 1, 2, 'third')").run();
+    db.prepare("DELETE FROM sync_log WHERE entity_id = 'back'").run();
+    journal.recordDeletion('session', 'back', 'third');
+    const res = await app.inject({ method: 'GET', url: '/api/sync/changes?since=0', headers: bearer(token) });
+    expect((res.json() as ChangesResponse).entries.filter((e) => e.op === 'delete')).toEqual([{ op: 'delete', kind: 'session', id: 'gone', hostId: 'third' }]);
+  });
+
+  it('names its journal in every answer', async () => {
+    new SyncState(db).set('journalId', 'A');
+    const { token } = peers.create('mirror');
+    const headers = bearer(token);
+    for (const request of [
+      { method: 'POST' as const, url: '/api/sync/hello', payload: { hostId: 'm', hostName: 'm', protocolVersion: 1 } },
+      { method: 'POST' as const, url: '/api/sync/push', payload: { hostId: 'm', entries: [] } },
+      { method: 'GET' as const, url: '/api/sync/snapshot?kind=session' },
+      { method: 'GET' as const, url: '/api/sync/changes?since=0' },
+      { method: 'GET' as const, url: '/api/sync/changes?since=999999' },
+    ]) expect((await app.inject({ ...request, headers })).json().journalId, request.url).toBe('A');
   });
 
   it('changes signals resync when the cursor is behind retained history', async () => {

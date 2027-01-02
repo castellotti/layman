@@ -71,4 +71,25 @@ describe('SyncJournal.compact', () => {
     db.prepare('DELETE FROM sync_log WHERE seq = 1').run();
     expect(journal.oldestSeq()).toBe(2);
   });
+
+  it('keeps the head when compaction empties the log', () => {
+    log(db, 'session', 's1', LOCAL, 'upsert', 100);
+    log(db, 'session', 's1', LOCAL, 'upsert', 200);
+    journal.compact({ localHostId: LOCAL, pushAckedSeq: 2 });
+    expect(seqs(db)).toEqual([]);
+    expect(journal.headSeq()).toBe(2);
+  });
+
+  it('on a remote, keeps its own deletions, and lists those not recorded again since', () => {
+    log(db, 'session', 's1', LOCAL, 'upsert', 100); // 1
+    log(db, 'session', 's1', LOCAL, 'delete', 100); // 2
+    log(db, 'session', 's2', LOCAL, 'delete', 100); // 3
+    log(db, 'session', 's3', OTHER, 'delete', 100); // 4
+    log(db, 'session', 's2', LOCAL, 'upsert', 100); // 5
+    expect(journal.readDeletions(LOCAL, 0, 10).map((e) => e.entityId)).toEqual(['s1']);
+    journal.compact({ localHostId: LOCAL, pushAckedSeq: 5 });
+    expect(seqs(db)).toEqual([2, 4]);
+    expect(journal.readDeletions(LOCAL, 0, 10).map((e) => e.entityId)).toEqual(['s1']);
+    expect(journal.readDeletions(LOCAL, 2, 10)).toEqual([]);
+  });
 });

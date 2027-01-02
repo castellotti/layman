@@ -1,5 +1,4 @@
 import { randomBytes, createHash } from 'crypto';
-import BetterSqlite3 from 'better-sqlite3';
 import type { Database } from '../db/database.js';
 import type { PeerDTO } from './protocol.js';
 
@@ -117,23 +116,14 @@ export const readPeers = (db: Database): RawPeer[] => db.prepare('SELECT * FROM 
  * sent stays as that file has it, since its records do too.
  * @param complete a token that is not in `peers` was removed by the user, rather than forgotten by starting empty.
  */
-export function carryPeers(file: string, peers: RawPeer[], complete: boolean, now = Date.now()): void {
-  const db = new BetterSqlite3(file, { fileMustExist: true });
-  try {
-    // A backup from before multi-host sync has none that could work again.
-    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_peers'").get()) return;
-    db.transaction(() => {
-      if (complete) {
-        db.prepare('UPDATE sync_peers SET revoked_at = ? WHERE revoked_at IS NULL AND token_hash NOT IN (SELECT value FROM json_each(?))')
-          .run(now, JSON.stringify(peers.map((p) => p.token_hash)));
-      }
-      const put = db.prepare(`INSERT INTO sync_peers (token_hash, name, host_id, created_at, last_seen_at, interval_seconds, revoked_at, last_error)
-        VALUES (@token_hash, @name, @host_id, @created_at, @last_seen_at, @interval_seconds, @revoked_at, @last_error)
-        ON CONFLICT (token_hash) DO UPDATE SET name = excluded.name, host_id = excluded.host_id, last_seen_at = excluded.last_seen_at,
-          interval_seconds = excluded.interval_seconds, revoked_at = excluded.revoked_at, last_error = excluded.last_error`);
-      for (const p of peers) put.run(p);
-    })();
-  } finally {
-    db.close();
+export function carryPeers(db: Database, peers: RawPeer[], complete: boolean, now = Date.now()): void {
+  if (complete) {
+    db.prepare('UPDATE sync_peers SET revoked_at = ? WHERE revoked_at IS NULL AND token_hash NOT IN (SELECT value FROM json_each(?))')
+      .run(now, JSON.stringify(peers.map((p) => p.token_hash)));
   }
+  const put = db.prepare(`INSERT INTO sync_peers (token_hash, name, host_id, created_at, last_seen_at, interval_seconds, revoked_at, last_error)
+    VALUES (@token_hash, @name, @host_id, @created_at, @last_seen_at, @interval_seconds, @revoked_at, @last_error)
+    ON CONFLICT (token_hash) DO UPDATE SET name = excluded.name, host_id = excluded.host_id, last_seen_at = excluded.last_seen_at,
+      interval_seconds = excluded.interval_seconds, revoked_at = excluded.revoked_at, last_error = excluded.last_error`);
+  for (const p of peers) put.run(p);
 }

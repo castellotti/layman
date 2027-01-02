@@ -1,6 +1,6 @@
 /** The databases kept in `backups/`: the calls, and what each one is, in words. */
 import { formatBytes } from './net-format.js';
-import { TWICE, dbCall, plural } from './db-recovery.js';
+import { STARTS_OVER, TWICE, dbCall, plural } from './db-recovery.js';
 
 /** Mirrors `BackupKind` and `DatabaseFile` in packages/server/src/db/backups.ts. */
 export type BackupKind =
@@ -68,8 +68,7 @@ export function restoreWords(newer: number | null): string {
  */
 export function restoreSyncWarning(role: 'standalone' | 'central' | 'remote', unreadable = false): string | null {
   if (role === 'central') {
-    return 'This machine is the central one of a multi-host sync. The other machines believe they already sent what came after this backup: '
-      + 'use “Re-send everything” on each afterwards (and “Re-download mirror”, if it mirrors), or it stays missing here.'
+    return `This machine is the central one of a multi-host sync. ${STARTS_OVER}`
       + (unreadable ? ' Sync tokens are as they were then: in Settings → Sync, revoke again any you revoked since, and give a new one to each machine added since.' : '');
   }
   if (role === 'remote') {

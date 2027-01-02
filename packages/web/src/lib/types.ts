@@ -689,6 +689,8 @@ export interface PullStatus {
   snapshotKind: string | null;
   lastSuccessAt: number | null;
   lastError: string | null;
+  /** When it started over because central's database was replaced, or is another one, for a week. */
+  restartedAt: number | null;
 }
 
 /** Mirrors SyncStatus in server sync/protocol.ts. */
@@ -702,6 +704,8 @@ export interface SyncStatus {
   backfillKind: string | null;
   lastSuccessAt: number | null;
   lastError: string | null;
+  /** When it started over because central's database was replaced, or is another one, for a week. */
+  restartedAt: number | null;
   /** Mirror pull status when role === 'remote' && mirror. */
   pull?: PullStatus;
 }

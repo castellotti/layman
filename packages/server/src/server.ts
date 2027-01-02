@@ -33,7 +33,8 @@ import { DatabaseHealth, isCorruption, requireCheck, type DbHealth } from './db/
 import { ensureHostIdentity } from './sync/identity.js';
 import { SyncJournal } from './sync/journal.js';
 import { SyncApplier } from './sync/applier.js';
-import { PeerStore, readPeers, type RawPeer } from './sync/tokens.js';
+import { PeerStore } from './sync/tokens.js';
+import { readKept, type SyncKept } from './sync/replacement.js';
 import { SyncPusher, createHttpSyncClient, type SyncClient } from './sync/pusher.js';
 import { SyncPuller } from './sync/puller.js';
 import { SyncState } from './sync/state.js';
@@ -113,8 +114,8 @@ export interface LaymanServer {
   getPort(): number;
   /** What the database holds, or null when it cannot be read. */
   recordedCounts(): RecordedCounts | null;
-  /** The sync tokens issued here, for a database about to take this one's place, or null when they cannot be read. */
-  syncPeers(): RawPeer[] | null;
+  /** What a database about to take this one's place needs of it for multi-host sync, or null when it cannot be read. */
+  syncKept(): SyncKept | null;
 }
 
 /** How long a stopping server waits for requests in progress (a model's answer can take minutes). */
@@ -383,6 +384,7 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
         laymanVersion: SERVER_VERSION,
         getPresence: syncPresence,
         onStatus: () => broadcastSyncStatus(),
+        log: (msg) => console.log(`[sync] ${msg}`),
       });
       syncPusher.start();
     } else if (!wantRemote && syncPusher) {
@@ -2351,9 +2353,9 @@ function buildServer(config: LaymanConfig, db: Database, dbHealth: DatabaseHealt
       }
     },
 
-    syncPeers() {
+    syncKept() {
       try {
-        return readPeers(db);
+        return readKept(db);
       } catch {
         return null;
       }

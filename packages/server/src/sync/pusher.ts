@@ -3,7 +3,7 @@ import type { Database } from '../db/database.js';
 import type { LaymanConfig } from '../config/schema.js';
 import { SyncJournal, type LogEntry } from './journal.js';
 import { SyncState } from './state.js';
-import { SYNC_ENTITIES, SYNC_ENTITIES_ORDERED, type SyncEntity } from './entities.js';
+import { SYNC_ENTITIES, SYNC_ENTITIES_ORDERED, type EntityPage, type SyncEntity } from './entities.js';
 import {
   SYNC_PROTOCOL_VERSION,
   type HelloRequest,
@@ -38,6 +38,12 @@ export class PusherError extends Error {
 export function isFatalPause(code: PusherErrorCode): boolean {
   return code === 'revoked' || code === 'host_mismatch' || code === 'protocol';
 }
+
+/** Central's database was replaced in the middle of a pass. The cursors are cleared; the next pass starts over. */
+export class JournalChanged extends Error {}
+
+/** What the log says when a pass starts over. */
+export const STARTED_OVER = "central's database was replaced, is another one, or went back in time";
 
 /** Transport to central. Injected so the pusher/puller are testable without a network. */
 export interface SyncClient {
@@ -146,16 +152,10 @@ export class SyncPusher {
     private db: Database,
     private client: PushClient,
     private getConfig: () => LaymanConfig,
-    private opts: { laymanVersion?: string; getPresence?: () => PresencePayload; onStatus?: () => void; onError?: (err: unknown) => void } = {},
+    private opts: { laymanVersion?: string; getPresence?: () => PresencePayload; onStatus?: () => void; onError?: (err: unknown) => void; log?: (msg: string) => void } = {},
   ) {
     this.journal = new SyncJournal(db);
     this.state = new SyncState(db);
-  }
-
-  // ── cursor helpers ──────────────────────────────────────────────────────────
-  private getNum(key: Parameters<SyncState['get']>[0]): number | null {
-    const v = this.state.get(key);
-    return v === null ? null : Number(v);
   }
 
   private helloRequest(): HelloRequest {
@@ -176,7 +176,7 @@ export class SyncPusher {
 
   status(): SyncStatus {
     const { sync } = this.getConfig();
-    const acked = this.getNum('push_acked_seq');
+    const acked = this.state.getNum('push_acked_seq');
     const head = this.journal.headSeq();
     const backlog = acked === null ? head : Math.max(0, head - acked);
     return {
@@ -189,7 +189,21 @@ export class SyncPusher {
       backfillKind: this.backfillKind,
       lastSuccessAt: this.lastSuccessAt,
       lastError: this.lastError,
+      restartedAt: this.state.restartedAt('push'),
     };
+  }
+
+  /** Whether what was sent must be sent again, because central's database is not the one it was sent to. */
+  private startsOver(id: string | undefined, wentBack = false): boolean {
+    if (!this.state.meetJournal('push', id, wentBack)) return false;
+    this.opts.log?.(`${STARTED_OVER}: sending everything again`);
+    return true;
+  }
+
+  private async send(batch: PushBatch): Promise<PushResponse> {
+    const res = await this.client.push(batch);
+    if (this.startsOver(res.journalId)) throw new JournalChanged();
+    return res;
   }
 
   // ── batch assembly ──────────────────────────────────────────────────────────
@@ -206,12 +220,23 @@ export class SyncPusher {
    */
   async drain(): Promise<number> {
     this.runState = 'syncing';
-    await this.hello();
+    const { journalId, lastAckedSeq } = await this.hello();
+    // What central itself confirmed is exact. Before this was kept, all there is to compare is how far this
+    // machine believes it got, which may be a little further. Null says nothing once
+    // the journal is known: a new token begins so.
+    const sent = this.state.getNum('push_confirmed_seq')
+      ?? (this.state.get('push_journal') === null ? this.state.getNum('push_acked_seq') : null);
+    const wentBack = lastAckedSeq !== null && sent !== null && lastAckedSeq < sent;
+    this.startsOver(journalId, wentBack || this.state.unconfirmed('push', lastAckedSeq));
     let pushed = 0;
-    if (this.getNum('push_acked_seq') === null) {
-      pushed += await this.runBackfill();
+    try {
+      if (this.state.getNum('push_acked_seq') === null) {
+        pushed += await this.runBackfill();
+      }
+      pushed += await this.runIncremental();
+    } catch (err) {
+      if (!(err instanceof JournalChanged)) throw err;
     }
-    pushed += await this.runIncremental();
     this.runState = 'idle';
     this.backfillKind = null;
     this.lastSuccessAt = Date.now();
@@ -221,7 +246,7 @@ export class SyncPusher {
 
   private async runBackfill(): Promise<number> {
     this.runState = 'backfill';
-    let head = this.getNum('push_backfill_head');
+    let head = this.state.getNum('push_backfill_head');
     if (head === null) {
       head = this.journal.headSeq();
       this.state.set('push_backfill_head', String(head));
@@ -231,23 +256,27 @@ export class SyncPusher {
     let pushed = 0;
 
     while (cursor) {
-      const entity = SYNC_ENTITIES[cursor.kind];
+      const entity: SyncEntity = SYNC_ENTITIES[cursor.kind];
       this.backfillKind = cursor.kind;
-      const rows = entity.page(this.db, {
+      const { rows, next }: EntityPage = entity.page(this.db, {
         afterId: cursor.lastId, limit: BATCH_MAX_ENTRIES, originHostId: hostId, piiFilter: this.getConfig().piiFilter,
       });
       if (rows.length === 0) {
-        cursor = this.nextKindCursor(cursor.kind);
+        cursor = next === null ? this.nextKindCursor(cursor.kind) : { kind: cursor.kind, lastId: next };
         this.writeCursor(cursor);
+        // Nothing was awaited: let hooks be answered between two stretches without a record of this machine.
+        await new Promise((r) => setImmediate(r));
         continue;
       }
       // Fit within the byte budget; a short send just advances the cursor less.
       const { entries, lastId } = fitRows(entity, rows);
-      await this.client.push({ hostId, entries, live: this.presence() });
+      await this.send({ hostId, entries, live: this.presence() });
       pushed += entries.length;
       cursor = { kind: cursor.kind, lastId };
       this.writeCursor(cursor);
     }
+
+    pushed += await this.sendDeletions(hostId);
 
     // Backfill complete: everything journaled since replays incrementally.
     this.state.set('push_acked_seq', String(head));
@@ -256,13 +285,29 @@ export class SyncPusher {
     return pushed;
   }
 
+  /** What was deleted here, which central may have again. It is no record of its own, so no page has it. */
+  private async sendDeletions(hostId: string): Promise<number> {
+    let pushed = 0;
+    for (let after = 0; ;) {
+      const gone = this.journal.readDeletions(hostId, after, BATCH_MAX_ENTRIES);
+      // What is here after all was just sent: a rebuilt journal may lack the line that says it was recorded again.
+      const entries = gone
+        .filter((e) => !SYNC_ENTITIES[e.kind].has(this.db, e.entityId))
+        .map((e): PushEntry => ({ op: 'delete', kind: e.kind, id: e.entityId }));
+      if (entries.length > 0) await this.send({ hostId, entries, live: this.presence() });
+      pushed += entries.length;
+      if (gone.length < BATCH_MAX_ENTRIES) return pushed;
+      after = gone[gone.length - 1].seq;
+    }
+  }
+
   private async runIncremental(): Promise<number> {
     this.runState = 'syncing';
     const hostId = this.getConfig().sync.hostId;
     let pushed = 0;
 
     for (;;) {
-      const acked = this.getNum('push_acked_seq') ?? 0;
+      const acked = this.state.getNum('push_acked_seq') ?? 0;
       const log = this.journal.readSince(hostId, acked, LOG_READ_LIMIT);
       if (log.length === 0) break;
 
@@ -273,8 +318,11 @@ export class SyncPusher {
         if (consumedAll) break;
         continue;
       }
-      const res = await this.client.push({ hostId, entries, upToSeq: upToSeq ?? undefined, live: this.presence() });
-      if (res.ackSeq !== null) this.state.set('push_acked_seq', String(res.ackSeq));
+      const res = await this.send({ hostId, entries, upToSeq: upToSeq ?? undefined, live: this.presence() });
+      if (res.ackSeq !== null) {
+        this.state.set('push_acked_seq', String(res.ackSeq));
+        this.state.set('push_confirmed_seq', String(res.ackSeq));
+      }
       pushed += entries.length;
       if (consumedAll) break;
     }

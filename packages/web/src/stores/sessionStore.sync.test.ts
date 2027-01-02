@@ -35,7 +35,7 @@ describe('sync status and hosts setters', () => {
   it('stores the latest sync status', () => {
     const status: SyncStatus = {
       role: 'remote', hostId: 'h', hostName: 'box', state: 'backfill', backlog: 42,
-      pushAckedSeq: null, backfillKind: 'event', lastSuccessAt: null, lastError: null,
+      pushAckedSeq: null, backfillKind: 'event', lastSuccessAt: null, lastError: null, restartedAt: null,
     };
     useSessionStore.getState().setSyncStatus(status);
     expect(useSessionStore.getState().syncStatus).toEqual(status);

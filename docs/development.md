@@ -217,9 +217,10 @@ and `…-manual.db`, and each takes as much room as the database.
 **Restore…** copies the backup, checks the copy, and puts it in the database's place in the running process. It
 needs free room for that copy. The backup stays, and the database in use until then moves to
 `…-before-restore.db` (`…-damaged.db` when it could not be opened), where **Undo** finds it. What was recorded after the backup is not merged in. The
-recovery screen offers Restore too. On a sync **central**, the remotes believe that they already sent what came
-after the backup: use **Re-send everything** on each (and **Re-download mirror** if it mirrors). Its sync tokens
-stay as they are now, so a revoked one stays revoked. When the database in use cannot be opened they are as old as
+recovery screen offers Restore too. On a sync **central**, the remotes send and download everything again by
+themselves ([below](#a-replaced-database-and-multi-host-sync)). Its sync tokens
+stay as they are now, so a revoked one stays revoked, and so does the list of other machines' sessions deleted there,
+except for those the backup brings back. When the database in use cannot be opened they are as old as
 the backup: revoke again what you revoked since, and give machines added since a new token. On a **remote**, central
 keeps the newer events under their own ids, so after any change of the database (Undo too) Layman no longer reads
 transcripts at startup there, and the pi and gloved Claude Code watchers skip what is older than the change. **Import
@@ -252,7 +253,8 @@ A session that lost its own row but not its events is listed again without its n
 nothing of. It never adds to a session that is there: the transcript's ids differ from the recorded ones, so its events
 would be stored twice. It is not offered on a sync remote.
 
-On a sync **central** that lost something, use **Re-send everything** on each remote afterwards.
+On a sync **central**, the remotes send everything again by themselves, which fills in what they still have. A rebuilt
+**remote** does so too: it may have lost the lines that said what was not sent yet.
 
 **If the damage is so bad that the database cannot be opened**, Layman serves a recovery screen on the
 same address instead (`supervisor.ts`, `recovery-server.ts`). Every hook gets `{}`, which no harness
@@ -271,9 +273,8 @@ that is locked or not readable rather than damaged. Sessions
 that were already running need `/layman` again afterwards, unless their harness activates by itself,
 as after any restart.
 
-On a **central** sync instance, starting empty also forgets the remotes' tokens, and the remotes believe
-that everything was already sent. Give each a new token, then use **Re-send everything** on it (and
-**Re-download mirror** if it mirrors).
+On a **central** sync instance, starting empty also forgets the remotes' tokens. Give each a new one; it then sends
+everything again by itself, sessions included that you had deleted on central only: that list is in the old file.
 
 On a sync **remote**, central keeps what it has, under the ids it was recorded with. A session that goes on
 after starting empty replaces its start time, name and model there, and importing history would send its events
@@ -316,6 +317,35 @@ whose `session_id` is not in `recorded_sessions`, and duplicate ids. All four sh
 
 Duplicate `user_prompt` rows are the one expected non-zero count (789 as of this writing) and are
 **left in place deliberately** - see the duplicate-collapse decision in CLAUDE.md.
+
+### A replaced database and multi-host sync
+
+A remote keeps its place in central's journal, and central's journal goes back in time when its database is replaced.
+Comparing positions would not show that for long: the journal grows past the old position, and what lies between is
+skipped. So each database names its journal with a random id (`journalId` in `sync_state`), which central sends with
+every answer. A restored or rebuilt database gets a new id at its next start, an empty one has its own, and Undo brings
+the old one back. A remote that meets another id than the one its place is about sends its whole history again, and
+downloads the mirror again. Settings → Connection → Multi-host sync says so for a week, and the log does too.
+
+- Records that are already there are not written again, so only what was missing is written on central and passed on to
+  the mirrors.
+- A rebuilt remote may hold sessions from an older backup, or made again from their events without folder, name or
+  model. Central keeps its own row of a session when that one is newer or is the only one with a folder.
+- A remote keeps a line for each of its own deletions, and sends those again too. Central passes them on to the mirrors
+  even when it has no such record, and deletes nothing that belongs to another machine. Deletions confirmed before this
+  version are forgotten, and when a session was deleted and then resumed, its older events return with the backup.
+- A mirror reads all of central's journal once the new snapshot is in, for the deletions, which a snapshot does not hold.
+  Its old place is no help there: the new journal gives the same numbers to other lines.
+  The same happens when the mirror was offline longer than central keeps its journal (`sync.logRetentionDays`): deletions
+  older than that are not in the journal any more, so those records stay on the mirror.
+- At the first contact under this version there is no id to compare. A remote then sends everything again if central
+  confirms nothing it sent, which is so for a new database, and also once after a history sent in one go.
+- As a second check, for a file put in place by hand under the same id, a remote also starts over when central confirms
+  less than it did before, or is behind the remote's place. Once central has recorded enough to pass that place this no
+  longer shows: use **Re-send everything** and **Re-download mirror** after such a change.
+- Both sides need this version. With an older Layman on either, use those two buttons after central's database was
+  replaced.
+- A remote does not get its own lost records back from central.
 
 ## Text to speech
 
