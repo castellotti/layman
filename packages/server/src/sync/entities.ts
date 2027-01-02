@@ -4,6 +4,19 @@ import { filterPii, redactString } from '../pii/filter.js';
 import { type SyncKind, SYNC_KIND_ORDER, type WireRow } from './protocol.js';
 
 /**
+ * How many records one page looks at. Most may belong to other machines, and reading on until the page is full
+ * would hold up the server for as long as the whole table takes.
+ */
+const PAGE_SCAN = 5000;
+
+export interface EntityPage {
+  /** Perhaps none although there is a `next`. */
+  rows: WireRow[];
+  /** `afterId` of the next page. Null at the end. */
+  next: string | null;
+}
+
+/**
  * The entity registry: one `SyncEntity`
  * per kind, pure SQL over a `Database`. Adding a kind later means adding one
  * entry here and one trigger — the transport never changes. Wire rows use the
@@ -27,9 +40,9 @@ export interface SyncEntity {
   /** `load`, for another host. */
   loadOutbound(db: Database, ids: string[], piiFilter: boolean): WireRow[];
   /** Page own-origin rows for backfill, keyset-ordered by `idColumn`. */
-  page(db: Database, opts: { afterId?: string; limit: number; originHostId: string; piiFilter: boolean }): WireRow[];
+  page(db: Database, opts: { afterId?: string; limit: number; originHostId: string; piiFilter: boolean }): EntityPage;
   /** Page rows *not* owned by a host (mirror snapshot), keyset-ordered. */
-  pageExcludingOrigin(db: Database, opts: { afterId?: string; limit: number; excludeHostId: string; piiFilter: boolean }): WireRow[];
+  pageExcludingOrigin(db: Database, opts: { afterId?: string; limit: number; excludeHostId: string; piiFilter: boolean }): EntityPage;
   /**
    * Upsert of a whole wire row. A row that is already stored exactly so is not written: the triggers would
    * journal it, and a machine that sends everything again would make every mirror download everything again.
@@ -46,7 +59,7 @@ export interface SyncEntity {
  * from the session index, with which it reads and sorts the host's whole history for every page: on a real
  * database 570 ms a page instead of 3, with the server standing still meanwhile.
  */
-function originPredicate(entity: { table: string }, hasHostColumn: boolean): string {
+function originPredicate(hasHostColumn: boolean): string {
   return hasHostColumn
     ? 'host_id = ?'
     : '+session_id IN (SELECT session_id FROM recorded_sessions WHERE host_id = ?)';
@@ -101,6 +114,21 @@ function makeEntity(spec: {
       .all(...ids) as WireRow[];
   };
 
+  const pageWhere = (db: Database, predicate: string, hostId: string, afterId = '', limit: number, piiFilter: boolean): EntityPage => {
+    const last = db
+      .prepare(`SELECT ${idColumn} FROM ${table} WHERE ${idColumn} > ? ORDER BY ${idColumn} ASC LIMIT 1 OFFSET ?`)
+      .pluck().get(afterId, PAGE_SCAN - 1) as string | undefined;
+    const rows = db
+      .prepare(
+        `SELECT ${colList} FROM ${table}
+         WHERE ${predicate} AND ${idColumn} > ? ${last === undefined ? '' : `AND ${idColumn} <= ?`}
+         ORDER BY ${idColumn} ASC LIMIT ?`,
+      )
+      .all(hostId, afterId, ...(last === undefined ? [] : [last]), limit) as WireRow[];
+    const next = rows.length === limit ? String(rows[rows.length - 1][idColumn]) : last ?? null;
+    return { rows: outbound(rows, piiFilter), next };
+  };
+
   return {
     kind,
     table,
@@ -109,27 +137,11 @@ function makeEntity(spec: {
     loadOutbound(db, ids, piiFilter) {
       return outbound(load(db, ids), piiFilter);
     },
-    page(db, { afterId = '', limit, originHostId, piiFilter }) {
-      const pred = originPredicate({ table }, hasHostColumn);
-      const rows = db
-        .prepare(
-          `SELECT ${colList} FROM ${table}
-           WHERE ${pred} AND ${idColumn} > ?
-           ORDER BY ${idColumn} ASC LIMIT ?`,
-        )
-        .all(originHostId, afterId, limit) as WireRow[];
-      return outbound(rows, piiFilter);
+    page(db, { afterId, limit, originHostId, piiFilter }) {
+      return pageWhere(db, originPredicate(hasHostColumn), originHostId, afterId, limit, piiFilter);
     },
-    pageExcludingOrigin(db, { afterId = '', limit, excludeHostId, piiFilter }) {
-      const pred = excludeOriginPredicate(hasHostColumn);
-      const rows = db
-        .prepare(
-          `SELECT ${colList} FROM ${table}
-           WHERE ${pred} AND ${idColumn} > ?
-           ORDER BY ${idColumn} ASC LIMIT ?`,
-        )
-        .all(excludeHostId, afterId, limit) as WireRow[];
-      return outbound(rows, piiFilter);
+    pageExcludingOrigin(db, { afterId, limit, excludeHostId, piiFilter }) {
+      return pageWhere(db, excludeOriginPredicate(hasHostColumn), excludeHostId, afterId, limit, piiFilter);
     },
     upsert(db, row) {
       const values = columns.map((c) => (row[c] === undefined ? null : row[c]));

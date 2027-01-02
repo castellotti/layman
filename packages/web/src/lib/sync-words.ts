@@ -6,5 +6,5 @@ export function startedOverWords({ restartedAt, pull }: Pick<SyncStatus, 'restar
   const did = [restartedAt !== null && 'sends its history', down !== null && 'downloads the mirror'].filter(Boolean).join(' and ');
   if (!did) return null;
   const day = new Date(Math.max(restartedAt ?? 0, down ?? 0)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  return `Central's database was replaced (${day}), so this machine ${did} again. Nothing needs doing.`;
+  return `Central's database was replaced, or is another one (${day}), so this machine ${did} again. Nothing needs doing.`;
 }

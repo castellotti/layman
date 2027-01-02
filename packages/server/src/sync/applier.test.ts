@@ -111,6 +111,47 @@ describe('SyncApplier', () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM recorded_sessions").get()).toEqual({ n: 0 });
   });
 
+  it('ignores the events of a suppressed session too', () => {
+    new SyncJournal(db).suppress('session', 's1');
+    applier.apply(REMOTE, [upsert('session', 's1', sessionRow('s1', REMOTE)), upsert('event', 'e1', eventRow('e1', 's1'))]);
+    expect(db.prepare('SELECT COUNT(*) FROM recorded_events').pluck().get()).toBe(0);
+  });
+
+  it("deletes nothing of another machine's", () => {
+    const owned = (id: string, host: string) => applier.apply(host, [upsert('session', id, sessionRow(id, host)), upsert('event', `e-${id}`, eventRow(`e-${id}`, id))]);
+    const left = () => db.prepare('SELECT session_id FROM recorded_sessions ORDER BY 1').pluck().all();
+    owned('c', CENTRAL);
+    expect(applier.apply(REMOTE, [{ op: 'delete', kind: 'session', id: 'c' }, { op: 'delete', kind: 'event', id: 'e-c' }])).toMatchObject({ applied: 0, conflicts: 2 });
+    expect(left()).toEqual(['c']);
+
+    // What a mirror is passed on: the deletion names its owner, and the mirror's own record never goes.
+    owned('r', REMOTE);
+    const mirror = { trustRowOrigin: true };
+    expect(applier.apply(CENTRAL, [{ op: 'delete', kind: 'session', id: 'r', hostId: 'third' }], mirror).conflicts).toBe(1);
+    expect(applier.apply(CENTRAL, [{ op: 'delete', kind: 'session', id: 'c' }], mirror).conflicts).toBe(1);
+    expect(applier.apply(CENTRAL, [{ op: 'delete', kind: 'session', id: 'r', hostId: REMOTE }], mirror).applied).toBe(1);
+    expect(left()).toEqual(['c']);
+  });
+
+  it('journals a deletion of what is not here, once, for the mirrors that have it', () => {
+    const gone: PushEntry[] = [{ op: 'delete', kind: 'session', id: 'x' }];
+    applier.apply(REMOTE, gone);
+    applier.apply(REMOTE, gone);
+    expect(new SyncJournal(db).readChangesSince('mirror', 0, 10)).toMatchObject([{ op: 'delete', entityId: 'x', originHostId: REMOTE }]);
+  });
+
+  it('keeps a session that is newer, or better known, than the one sent', () => {
+    const stored = () => db.prepare('SELECT cwd, session_name, last_seen FROM recorded_sessions').get();
+    const send = (extra: Partial<WireRow>) => applier.apply(REMOTE, [upsert('session', 's1', sessionRow('s1', REMOTE, extra))]);
+    const good = { cwd: '/w', session_name: 'good', last_seen: 9 };
+    send(good);
+    send({ cwd: '/w', session_name: 'from a backup', last_seen: 5 });
+    send({ cwd: '', session_name: null, last_seen: 9 });
+    expect(stored()).toEqual(good);
+    send({ cwd: '/w', session_name: 'renamed', last_seen: 9 });
+    expect(stored()).toEqual({ ...good, session_name: 'renamed' });
+  });
+
   it('re-records applied rows in the journal with the remote origin (mirror-ready)', () => {
     db.prepare('DELETE FROM sync_log').run();
     applier.apply(REMOTE, [

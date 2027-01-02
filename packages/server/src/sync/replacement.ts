@@ -2,7 +2,7 @@ import BetterSqlite3 from 'better-sqlite3';
 import type { Database } from '../db/database.js';
 import { SYNC_ENTITIES } from './entities.js';
 import type { SyncKind } from './protocol.js';
-import { PULL_CURSORS, PUSH_CURSORS, SyncState } from './state.js';
+import { PUSH_CURSORS, SyncState } from './state.js';
 import { carryPeers, readPeers, type RawPeer } from './tokens.js';
 
 export interface Suppression { kind: string; entity_id: string; created_at: number }
@@ -67,10 +67,7 @@ export function prepareReplacement(file: string, { kept = null, complete = true,
       if (newJournal) state.delete('journalId');
       if (rebuilt) {
         state.clear(PUSH_CURSORS);
-        // The snapshot ends at the old position, not at central's newest: it holds no deletions, so those made since are read after it.
-        const from = state.get('pull_acked_seq') ?? state.get('pull_snapshot_head');
-        state.clear(PULL_CURSORS);
-        if (from !== null) state.set('pull_snapshot_head', from);
+        state.restartPull();
       }
     })();
   } finally {

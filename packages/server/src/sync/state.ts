@@ -67,8 +67,26 @@ export class SyncState {
   }
 
   /**
+   * Download everything again. A snapshot holds no deletions, so central's journal is read after it: from the old
+   * position on, or all of it when that position is about another journal, which gave the same numbers to other lines.
+   */
+  restartPull(sameJournal = true): void {
+    const from = this.get('pull_acked_seq') ?? this.get('pull_snapshot_head');
+    this.clear(PULL_CURSORS);
+    if (from !== null) this.set('pull_snapshot_head', sameJournal ? from : '0');
+  }
+
+  /**
+   * At the first contact with a central that names its journal: whether this machine sent it something, and
+   * central confirms nothing (`lastAckedSeq` is null). It may be a new database, or one that got only a backfill.
+   */
+  unconfirmed(lastAckedSeq: number | null): boolean {
+    return lastAckedSeq === null && (this.get('push_acked_seq') !== null || this.get('push_restarted_at') !== null);
+  }
+
+  /**
    * Compare the journal central names with the one this direction's cursors are about, and start over
-   * when central's database was replaced: its positions mean something else then, and would skip records.
+   * when it is another database: its positions mean something else then, and would skip records.
    * @param id undefined from a central that predates it: nothing can be told.
    * @param wentBack whether central is behind what this machine knows of it, which its id does not show
    * when a file was put in place by hand, nor at the first contact.
@@ -82,7 +100,8 @@ export class SyncState {
     const startOver = known !== null || wentBack;
     this.db.transaction(() => {
       if (startOver) {
-        this.clear(direction === 'push' ? PUSH_CURSORS : PULL_CURSORS);
+        if (direction === 'push') this.clear(PUSH_CURSORS);
+        else this.restartPull(false);
         this.set(`${direction}_restarted_at`, String(Date.now()));
       }
       this.set(key, id);

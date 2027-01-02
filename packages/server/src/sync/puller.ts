@@ -90,7 +90,8 @@ export class SyncPuller {
     });
 
     const reached = this.state.getNum('pull_acked_seq') ?? this.state.getNum('pull_snapshot_head');
-    this.startsOver(hello.journalId, reached !== null && reached > hello.headSeq);
+    const unconfirmed = this.state.get('pull_journal') === null && this.state.unconfirmed(hello.lastAckedSeq);
+    this.startsOver(hello.journalId, reached !== null && (reached > hello.headSeq || unconfirmed));
 
     let applied = 0;
     const needSnapshot = this.state.getNum('pull_acked_seq') === null || this.state.get('pull_snapshot_cursor') !== null;
@@ -118,8 +119,9 @@ export class SyncPuller {
 
   private async runSnapshot(headSeq: number): Promise<number> {
     this.runState = 'snapshot';
-    if (this.state.get('pull_snapshot_head') === null) {
-      this.state.set('pull_snapshot_head', String(headSeq));
+    const from = this.state.getNum('pull_snapshot_head');
+    if (from === null || from > headSeq) this.state.set('pull_snapshot_head', String(headSeq));
+    if (this.state.get('pull_snapshot_cursor') === null) {
       // Bulk import onto a FUSE-backed bind-mounted DB is the one path that
       // stresses the mount enough to matter (see db/database.ts). Warn once so a
       // corruption is diagnosable; the pacing + deferred stats below mitigate it.

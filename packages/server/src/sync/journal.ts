@@ -93,6 +93,24 @@ export class SyncJournal {
     return rows.map(toEntry);
   }
 
+  /**
+   * Journal a deletion of what is not here, for the mirrors that may still have it: no trigger fires for it.
+   * Once: it is sent again at every start-over.
+   */
+  recordDeletion(kind: SyncKind, entityId: string, originHostId: string): void {
+    if (this.endsDeleted(kind, entityId)) return;
+    this.db.prepare(
+      "INSERT INTO sync_log (kind, entity_id, origin_host_id, op, session_id, created_at) VALUES (?, ?, ?, 'delete', ?, ?)",
+    ).run(kind, entityId, originHostId, kind === 'session' ? entityId : null, Date.now());
+  }
+
+  /** Whether nothing was journaled of it after its deletion. */
+  endsDeleted(kind: SyncKind, entityId: string): boolean {
+    const last = this.db.prepare('SELECT op FROM sync_log WHERE kind = ? AND entity_id = ? ORDER BY seq DESC LIMIT 1')
+      .get(kind, entityId) as { op: string } | undefined;
+    return last?.op === 'delete';
+  }
+
   suppress(kind: SyncKind, entityId: string): void {
     this.db
       .prepare(

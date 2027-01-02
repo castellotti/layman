@@ -34,25 +34,49 @@ describe('sync entity registry', () => {
     seedSession(db, 's-a2', HOST);
     seedSession(db, 's-b1', OTHER);
 
-    const page = SYNC_ENTITIES.session.page(db, { limit: 10, originHostId: HOST, piiFilter: false });
+    const { rows: page } = SYNC_ENTITIES.session.page(db, { limit: 10, originHostId: HOST, piiFilter: false });
     expect(page.map((r) => r.session_id)).toEqual(['s-a1', 's-a2']);
 
-    const next = SYNC_ENTITIES.session.page(db, { afterId: 's-a1', limit: 10, originHostId: HOST, piiFilter: false });
+    const { rows: next } = SYNC_ENTITIES.session.page(db, { afterId: 's-a1', limit: 10, originHostId: HOST, piiFilter: false });
     expect(next.map((r) => r.session_id)).toEqual(['s-a2']);
   });
 
   it('reads a page of events in order, without sorting all of them', () => {
     const plans: string[] = [];
-    const spy = { prepare: (sql: string) => ({ all: (...args: unknown[]) => {
-      plans.push(...(db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as Array<{ detail: string }>).map((r) => r.detail));
-      return [];
-    } }) } as unknown as Database;
+    const spy = { prepare: (sql: string) => {
+      const explain = (...args: unknown[]) => {
+        plans.push(...(db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as Array<{ detail: string }>).map((r) => r.detail));
+      };
+      return { all: (...args: unknown[]) => { explain(...args); return []; }, pluck: () => ({ get: explain }) };
+    } } as unknown as Database;
     for (const kind of ['event', 'qa'] as const) {
       SYNC_ENTITIES[kind].page(spy, { limit: 10, originHostId: HOST, piiFilter: false });
       SYNC_ENTITIES[kind].pageExcludingOrigin(spy, { limit: 10, excludeHostId: HOST, piiFilter: false });
     }
     expect(plans.length).toBeGreaterThan(0);
     expect(plans.filter((d) => /TEMP B-TREE/.test(d))).toEqual([]);
+  });
+
+  it('ends a page early rather than read on through the records of others', () => {
+    seedSession(db, 'mine', HOST);
+    seedSession(db, 'theirs', 'other');
+    const put = db.prepare("INSERT INTO recorded_events (id, session_id, type, timestamp, agent_type, data_json) VALUES (?, ?, 'user_prompt', 1, 'pi', '{}')");
+    db.transaction(() => {
+      for (let i = 0; i < 12_000; i++) put.run(`e${String(i).padStart(5, '0')}`, 'theirs');
+      put.run('e99998', 'mine');
+      put.run('e99999', 'mine');
+    })();
+    const first = SYNC_ENTITIES.event.page(db, { limit: 1, originHostId: HOST, piiFilter: false });
+    expect(first).toEqual({ rows: [], next: 'e04999' });
+    const found: unknown[] = [];
+    let pages = 0;
+    for (let next = first.next; next !== null; pages++) {
+      const page = SYNC_ENTITIES.event.page(db, { afterId: next, limit: 1, originHostId: HOST, piiFilter: false });
+      found.push(...page.rows.map((r) => r.id));
+      next = page.next;
+    }
+    expect(found).toEqual(['e99998', 'e99999']);
+    expect(pages).toBeLessThan(6);
   });
 
   it('round-trips a session load → upsert into a second database', () => {
@@ -104,7 +128,7 @@ describe('sync entity registry', () => {
       "INSERT INTO recorded_events (id, session_id, type, timestamp, agent_type, data_json) VALUES ('e-b', 's-b', 'user_prompt', 1, 'claude-code', '{}')",
     ).run();
 
-    const page = SYNC_ENTITIES.event.page(db, { limit: 10, originHostId: HOST, piiFilter: false });
+    const { rows: page } = SYNC_ENTITIES.event.page(db, { limit: 10, originHostId: HOST, piiFilter: false });
     expect(page.map((r) => r.id)).toEqual(['e-a']);
   });
 
@@ -113,7 +137,7 @@ describe('sync entity registry', () => {
     db.prepare(
       "INSERT INTO recorded_qa (event_id, session_id, question, answer, created_at, sync_id) VALUES ('e1', 's1', 'q', 'a', 1, 'qa-sync-1')",
     ).run();
-    const page = SYNC_ENTITIES.qa.page(db, { limit: 10, originHostId: HOST, piiFilter: false });
+    const { rows: page } = SYNC_ENTITIES.qa.page(db, { limit: 10, originHostId: HOST, piiFilter: false });
     expect(page).toHaveLength(1);
     expect(page[0].sync_id).toBe('qa-sync-1');
     expect(page[0].id).toBeUndefined(); // integer id not carried on the wire

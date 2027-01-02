@@ -303,9 +303,25 @@ describe('SyncPusher when central gets another database', () => {
     };
     const acked = state().getNum('push_acked_seq')!;
     expect(await first(acked)).toBe(0);
-    expect(await first(null)).toBe(0);
     expect(await first(acked - 1)).toBeGreaterThan(0);
     expect(state().get('push_journal')).toBe('A');
+  });
+
+  it('sends everything at the first contact when central confirms nothing, as a new one does', async () => {
+    state().delete('push_journal');
+    replace('B', null);
+    await pusher.drain();
+    expect(sessions(central.central)).toEqual(['later', 's0', 's1']);
+    expect(await pusher.drain(), 'once').toBe(0);
+  });
+
+  it('does not delete what is here after all, when the journal lacks the line that says so', async () => {
+    rdb.prepare("DELETE FROM recorded_sessions WHERE session_id = 's0'").run();
+    addSession('s0');
+    rdb.prepare("DELETE FROM sync_log WHERE entity_id = 's0' AND op = 'upsert'").run();
+    replace('B', null);
+    await pusher.drain();
+    expect(sessions(central.central)).toEqual(['later', 's0', 's1']);
   });
 
   it('changes nothing with a central that names no journal', async () => {

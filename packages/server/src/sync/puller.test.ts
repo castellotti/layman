@@ -59,9 +59,8 @@ class FakeCentralPull implements PullClient {
   }
   async snapshot(kind: SyncKind, cursor: string, limit: number): Promise<SnapshotPage> {
     const entity = SYNC_ENTITIES[kind];
-    const rows = entity.pageExcludingOrigin(this.central, { afterId: cursor, limit, excludeHostId: this.requester, piiFilter: false });
+    const { rows, next: nextCursor } = entity.pageExcludingOrigin(this.central, { afterId: cursor, limit, excludeHostId: this.requester, piiFilter: false });
     const entries: PushEntry[] = rows.map((r) => ({ op: 'upsert', kind, id: String(r[entity.idColumn]), row: r }));
-    const nextCursor = rows.length === limit ? String(rows[rows.length - 1][entity.idColumn]) : null;
     return { kind, entries, nextCursor, headSeq: this.journal.headSeq(), journalId: this.journalId, hosts: hostsWithStats(this.central) };
   }
   async changes(since: number, limit: number): Promise<ChangesResponse> {
@@ -70,11 +69,11 @@ class FakeCentralPull implements PullClient {
       return { resync: true, entries: [], headSeq: this.journal.headSeq(), hosts: hostsWithStats(this.central) };
     }
     const log = this.journal.readChangesSince(this.requester, since, limit);
-    const byEntity = new Map<string, { kind: SyncKind; entityId: string; op: 'upsert' | 'delete' }>();
-    for (const e of log) byEntity.set(`${e.kind}:${e.entityId}`, { kind: e.kind, entityId: e.entityId, op: e.op });
+    const byEntity = new Map<string, { kind: SyncKind; entityId: string; op: 'upsert' | 'delete'; hostId: string }>();
+    for (const e of log) byEntity.set(`${e.kind}:${e.entityId}`, { kind: e.kind, entityId: e.entityId, op: e.op, hostId: e.originHostId });
     const entries: PushEntry[] = [];
     for (const e of byEntity.values()) {
-      if (e.op === 'delete') { entries.push({ op: 'delete', kind: e.kind, id: e.entityId }); continue; }
+      if (e.op === 'delete') { entries.push({ op: 'delete', kind: e.kind, id: e.entityId, hostId: e.hostId }); continue; }
       const row = SYNC_ENTITIES[e.kind].load(this.central, [e.entityId])[0];
       if (row) entries.push({ op: 'upsert', kind: e.kind, id: e.entityId, row });
     }
@@ -248,6 +247,32 @@ describe('SyncPuller when central gets another database', () => {
     central.hello = hello;
     await puller.drain();
     expect(sessions()).toEqual(['s1', 's2']);
+  });
+
+  it('reads the deletions it had not seen, which a snapshot does not hold', async () => {
+    SYNC_ENTITIES.session.remove(central.central, 's1');
+    seedOn(central.central, OTHER, 's2', 'e2');
+    central.journalId = 'B';
+    await puller.drain();
+    expect(sessions()).toEqual(['s2']);
+  });
+
+  it('reads a deletion that the new journal has below the old position', async () => {
+    for (const n of [2, 3]) seedOn(central.central, OTHER, `s${n}`, `e${n}`);
+    await puller.drain();
+    replace('B');
+    central.journal.recordDeletion('session', 's2', OTHER);
+    await puller.drain();
+    expect(sessions()).toEqual(['s1', 's3']);
+  });
+
+  it('downloads everything at the first contact when central confirms nothing that was sent', async () => {
+    new SyncState(mdb).set('push_acked_seq', '3');
+    new SyncState(mdb).delete('pull_journal');
+    replace('B');
+    for (const n of [2, 3, 4]) seedOn(central.central, OTHER, `s${n}`, `e${n}`);
+    await puller.drain();
+    expect(sessions()).toEqual(['s1', 's2', 's3', 's4']);
   });
 
   it('writes nothing that it has already, when it downloads everything again', async () => {

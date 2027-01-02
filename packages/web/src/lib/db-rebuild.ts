@@ -72,7 +72,7 @@ export function lostWords({ lost }: RebuildResult): string {
 /** What a rebuild means for the other machines of a multi-host sync, when it lacks something. */
 export function rebuildSyncWarning(role: DbRecoveryStatus['syncRole'], result: RebuildResult): string | null {
   if (role === 'standalone') return null;
-  if (role === 'remote') return `This machine then sends everything to the central one again, which keeps what it already has. ${TWICE}`;
+  if (role === 'remote') return `This machine then sends everything to the central one again, which keeps what it has that is newer. ${TWICE}`;
   return lostAnything(result)
     ? `This machine is the central one of a multi-host sync. ${STARTS_OVER}`
     : null;

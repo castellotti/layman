@@ -32,7 +32,8 @@ export type WireRow = Record<string, unknown>;
 
 export type PushEntry =
   | { op: 'upsert'; kind: SyncKind; id: string; row: WireRow }
-  | { op: 'delete'; kind: SyncKind; id: string };
+  /** `hostId`: whose record it was, in what central passes on. A mirror deletes nothing of another owner. */
+  | { op: 'delete'; kind: SyncKind; id: string; hostId?: string };
 
 export interface PresenceSession {
   sessionId: string;
@@ -162,7 +163,7 @@ export interface PullStatus {
   snapshotKind: SyncKind | null;
   lastSuccessAt: number | null;
   lastError: string | null;
-  /** When it started over because central's database was replaced, for a week. */
+  /** When it started over because central's database was replaced, or is another one, for a week. */
   restartedAt: number | null;
 }
 
@@ -178,7 +179,7 @@ export interface SyncStatus {
   backfillKind: SyncKind | null;
   lastSuccessAt: number | null;
   lastError: string | null;
-  /** When it started over because central's database was replaced, for a week. */
+  /** When it started over because central's database was replaced, or is another one, for a week. */
   restartedAt: number | null;
   /** Mirror pull status when role === 'remote' && mirror; absent otherwise. */
   pull?: PullStatus;

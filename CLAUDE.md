@@ -959,14 +959,28 @@ Four rules that must not be relaxed casually:
   `sync_log`; central sends it in every answer (`hello`, `push`, `snapshot`, `changes`: a swap can fall between two
   requests), and `SyncState.meetJournal` starts a direction over when it differs from `push_journal` / `pull_journal`.
   Never replace this by comparing numbers: a journal that went back soon grows past the old position, and
-  `last_push_seq` is null after a backfill. The comparisons there are only for a file swapped by hand and for the first contact.
+  `last_push_seq` is null after a backfill. The comparisons there are only for a file swapped by hand and for the first contact,
+  where a central that confirms nothing (`unconfirmed`) counts as a new one.
   Every file that takes the database's place goes through `prepareReplacement` (`sync/replacement.ts`): a new journal
   for a restore and a rebuild (after `addRecordedSince`, which copies `sync_state` over), the old one for Undo.
   `headSeq()` is the highest seq ever given, not `MAX(seq)`, which is 0 once compaction emptied the log.
 
 - **A re-send must cost central nothing for what it has**: `upsert` writes only a row that differs, or the triggers
   journal it and every mirror downloads it again. And it must not bring back what was deleted: a remote's compaction keeps its
-  own delete lines, and a backfill sends them (`readDeletions`).
+  own delete lines, and a backfill sends them (`readDeletions`), but only for what is not here now (a rebuilt journal may
+  lack the later line). Central journals one even for a record it lacks (`recordDeletion`), or a mirror keeps it. A snapshot
+  holds no deletions, so the journal is read after it (`restartPull`): all of it for another journal, where the old position
+  numbers other lines. A suppressed session's events and
+  Q&A are skipped with it. Known gap: a session deleted and then resumed gets its older events back from a backup.
+
+- **A delete applies only to its owner's record** (`SyncApplier`): a push deletes what the pusher owns, and a mirror what
+  the deletion's `hostId` owns, never its own. Backfills send old deletions, also of sessions imported from another machine.
+  A session row older by `last_seen`, or without the `cwd` the stored one has, never replaces it (`isPoorer`): a rebuild makes
+  such rows. Do not use `updated_at` for this; no edit moves it.
+
+- **A page looks at 5,000 records at most** (`PAGE_SCAN`, `sync/entities.ts`) and may be empty with a `next`; only
+  `next: null` is the end. Filling it would read the whole table at once where nearly all records are another machine's,
+  and the session index would sort the host's whole history per page: both hold up hooks.
 
 - **The glove network rollups are deliberately not synced** (`net_sessions`, `net_destinations`,
   migration 3; their time axis `net_hours` and `net_runs`, migration 6; `netobs/persist.ts`). No triggers, no `SYNC_ENTITIES` entry. They record where one

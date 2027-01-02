@@ -3,7 +3,7 @@ import type { Database } from '../db/database.js';
 import type { LaymanConfig } from '../config/schema.js';
 import { SyncJournal, type LogEntry } from './journal.js';
 import { SyncState } from './state.js';
-import { SYNC_ENTITIES, SYNC_ENTITIES_ORDERED, type SyncEntity } from './entities.js';
+import { SYNC_ENTITIES, SYNC_ENTITIES_ORDERED, type EntityPage, type SyncEntity } from './entities.js';
 import {
   SYNC_PROTOCOL_VERSION,
   type HelloRequest,
@@ -43,7 +43,7 @@ export function isFatalPause(code: PusherErrorCode): boolean {
 export class JournalChanged extends Error {}
 
 /** What the log says when a pass starts over. */
-export const STARTED_OVER = "central's database was replaced, or its records went back in time";
+export const STARTED_OVER = "central's database was replaced, is another one, or went back in time";
 
 /** Transport to central. Injected so the pusher/puller are testable without a network. */
 export interface SyncClient {
@@ -222,10 +222,12 @@ export class SyncPusher {
     this.runState = 'syncing';
     const { journalId, lastAckedSeq } = await this.hello();
     // What central itself confirmed is exact. Before this was kept, all there is to compare is how far this
-    // machine believes it got, which may be a little further. Null says nothing: a new token begins so.
+    // machine believes it got, which may be a little further. Null says nothing once
+    // the journal is known: a new token begins so.
     const sent = this.state.getNum('push_confirmed_seq')
       ?? (this.state.get('push_journal') === null ? this.state.getNum('push_acked_seq') : null);
-    this.startsOver(journalId, lastAckedSeq !== null && sent !== null && lastAckedSeq < sent);
+    const wentBack = lastAckedSeq !== null && sent !== null && lastAckedSeq < sent;
+    this.startsOver(journalId, wentBack || (this.state.get('push_journal') === null && this.state.unconfirmed(lastAckedSeq)));
     let pushed = 0;
     try {
       if (this.state.getNum('push_acked_seq') === null) {
@@ -254,14 +256,16 @@ export class SyncPusher {
     let pushed = 0;
 
     while (cursor) {
-      const entity = SYNC_ENTITIES[cursor.kind];
+      const entity: SyncEntity = SYNC_ENTITIES[cursor.kind];
       this.backfillKind = cursor.kind;
-      const rows = entity.page(this.db, {
+      const { rows, next }: EntityPage = entity.page(this.db, {
         afterId: cursor.lastId, limit: BATCH_MAX_ENTRIES, originHostId: hostId, piiFilter: this.getConfig().piiFilter,
       });
       if (rows.length === 0) {
-        cursor = this.nextKindCursor(cursor.kind);
+        cursor = next === null ? this.nextKindCursor(cursor.kind) : { kind: cursor.kind, lastId: next };
         this.writeCursor(cursor);
+        // Nothing was awaited: let hooks be answered between two stretches without a record of this machine.
+        await new Promise((r) => setImmediate(r));
         continue;
       }
       // Fit within the byte budget; a short send just advances the cursor less.
@@ -287,8 +291,11 @@ export class SyncPusher {
     for (let after = 0; ;) {
       const gone = this.journal.readDeletions(hostId, after, BATCH_MAX_ENTRIES);
       if (gone.length === 0) return pushed;
-      const entries = gone.map((e): PushEntry => ({ op: 'delete', kind: e.kind, id: e.entityId }));
-      await this.send({ hostId, entries, live: this.presence() });
+      // What is here after all was just sent: a rebuilt journal may lack the line that says it was recorded again.
+      const entries = gone
+        .filter((e) => SYNC_ENTITIES[e.kind].load(this.db, [e.entityId]).length === 0)
+        .map((e): PushEntry => ({ op: 'delete', kind: e.kind, id: e.entityId }));
+      if (entries.length > 0) await this.send({ hostId, entries, live: this.presence() });
       pushed += entries.length;
       if (gone.length < BATCH_MAX_ENTRIES) return pushed;
       after = gone[gone.length - 1].seq;

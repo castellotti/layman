@@ -329,8 +329,15 @@ downloads the mirror again. Settings → Connection → Multi-host sync says so 
 
 - Records that are already there are not written again, so only what was missing is written on central and passed on to
   the mirrors.
-- A remote keeps a line for each of its own deletions, and sends those again too. Deletions it confirmed before this
-  version are forgotten.
+- A rebuilt remote may hold sessions from an older backup, or made again from their events without folder, name or
+  model. Central keeps its own row of a session when that one is newer or is the only one with a folder.
+- A remote keeps a line for each of its own deletions, and sends those again too. Central passes them on to the mirrors
+  even when it has no such record, and deletes nothing that belongs to another machine. Deletions confirmed before this
+  version are forgotten, and when a session was deleted and then resumed, its older events return with the backup.
+- A mirror reads all of central's journal once the new snapshot is in, for the deletions, which a snapshot does not hold.
+  Its old place is no help there: the new journal gives the same numbers to other lines.
+- At the first contact under this version there is no id to compare. A remote then sends everything again if central
+  confirms nothing it sent, which is so for a new database, and also once after a history sent in one go.
 - As a second check, for a file put in place by hand under the same id, a remote also starts over when central confirms
   less than it did before, or is behind the remote's place. Once central has recorded enough to pass that place this no
   longer shows: use **Re-send everything** and **Re-download mirror** after such a change.
