@@ -29,7 +29,7 @@ export type SyncStateKey =
 /** Without these, everything is sent again. */
 export const PUSH_CURSORS: SyncStateKey[] = ['push_acked_seq', 'push_confirmed_seq', 'push_backfill_head', 'push_backfill_cursor'];
 /** Without these, everything is downloaded again. */
-export const PULL_CURSORS: SyncStateKey[] = ['pull_acked_seq', 'pull_snapshot_head', 'pull_snapshot_cursor'];
+const PULL_CURSORS: SyncStateKey[] = ['pull_acked_seq', 'pull_snapshot_head', 'pull_snapshot_cursor'];
 
 /** How long Settings says that a direction started over. */
 const RESTART_NOTE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -68,20 +68,23 @@ export class SyncState {
 
   /**
    * Download everything again. A snapshot holds no deletions, so central's journal is read after it: from the old
-   * position on, or all of it when that position is about another journal, which gave the same numbers to other lines.
+   * position on, or all of it when that position is no use: it is older than the journal's first line, or about
+   * another journal, which gave the same numbers to other lines.
    */
-  restartPull(sameJournal = true): void {
+  restartPull(positionHolds = true): void {
     const from = this.get('pull_acked_seq') ?? this.get('pull_snapshot_head');
     this.clear(PULL_CURSORS);
-    if (from !== null) this.set('pull_snapshot_head', sameJournal ? from : '0');
+    if (from !== null) this.set('pull_snapshot_head', positionHolds ? from : '0');
   }
 
   /**
-   * At the first contact with a central that names its journal: whether this machine sent it something, and
-   * central confirms nothing (`lastAckedSeq` is null). It may be a new database, or one that got only a backfill.
+   * At this direction's first contact with a central that names its journal (false later): whether this machine
+   * sent it something, and central confirms nothing (`lastAckedSeq` is null). It may be a new database, or one
+   * that got only a backfill.
    */
-  unconfirmed(lastAckedSeq: number | null): boolean {
-    return lastAckedSeq === null && (this.get('push_acked_seq') !== null || this.get('push_restarted_at') !== null);
+  unconfirmed(direction: 'push' | 'pull', lastAckedSeq: number | null): boolean {
+    return this.get(`${direction}_journal`) === null && lastAckedSeq === null
+      && (this.get('push_acked_seq') !== null || this.get('push_restarted_at') !== null);
   }
 
   /**

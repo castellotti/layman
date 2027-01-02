@@ -336,6 +336,8 @@ downloads the mirror again. Settings → Connection → Multi-host sync says so 
   version are forgotten, and when a session was deleted and then resumed, its older events return with the backup.
 - A mirror reads all of central's journal once the new snapshot is in, for the deletions, which a snapshot does not hold.
   Its old place is no help there: the new journal gives the same numbers to other lines.
+  The same happens when the mirror was offline longer than central keeps its journal (`sync.logRetentionDays`): deletions
+  older than that are not in the journal any more, so those records stay on the mirror.
 - At the first contact under this version there is no id to compare. A remote then sends everything again if central
   confirms nothing it sent, which is so for a new database, and also once after a history sent in one go.
 - As a second check, for a file put in place by hand under the same id, a remote also starts over when central confirms

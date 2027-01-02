@@ -37,8 +37,7 @@ const hasTable = (db: Database, name: string): boolean =>
 function carrySuppressions(db: Database, suppressions: Suppression[]): void {
   const put = db.prepare('INSERT OR IGNORE INTO sync_suppressions (kind, entity_id, created_at) VALUES (@kind, @entity_id, @created_at)');
   for (const s of suppressions) {
-    const entity = SYNC_ENTITIES[s.kind as SyncKind];
-    if (entity && db.prepare(`SELECT 1 FROM ${entity.table} WHERE ${entity.idColumn} = ?`).get(s.entity_id)) continue;
+    if (SYNC_ENTITIES[s.kind as SyncKind]?.has(db, s.entity_id)) continue;
     put.run(s);
   }
 }

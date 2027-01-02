@@ -256,13 +256,13 @@ export async function registerSyncRoutes(fastify: FastifyInstance, deps: SyncRou
         const piiFilter = getConfig().piiFilter;
         const entries: PushEntry[] = [];
         for (const e of byEntity.values()) {
+          const entity = SYNC_ENTITIES[e.kind];
           if (e.op === 'delete') {
             // Here although its last line says deleted: a rebuilt journal lacks the later one.
-            if (SYNC_ENTITIES[e.kind]?.load(db, [e.entityId]).length && journal.endsDeleted(e.kind, e.entityId)) continue;
+            if (entity?.has(db, e.entityId) && journal.endsDeleted(e.kind, e.entityId)) continue;
             entries.push({ op: 'delete', kind: e.kind, id: e.entityId, hostId: e.hostId });
             continue;
           }
-          const entity = SYNC_ENTITIES[e.kind];
           const row = entity?.loadOutbound(db, [e.entityId], piiFilter)[0];
           if (row) entries.push({ op: 'upsert', kind: e.kind, id: e.entityId, row });
           // an upsert whose row is gone (deleted after journaling) is skipped

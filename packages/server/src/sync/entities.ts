@@ -29,6 +29,8 @@ export interface SyncEntity {
   idColumn: string;
   /** Load current state for the given ids (skips missing rows), as stored: for local use only. */
   load(db: Database, ids: string[]): WireRow[];
+  /** Whether it is stored here, without reading the row. */
+  has(db: Database, id: string): boolean;
   /**
    * The readers below produce rows for another host. With `piiFilter` on, an event row is
    * redacted in full, which removes the IP addresses `glove.showIpAddresses` keeps in gloved
@@ -134,6 +136,9 @@ function makeEntity(spec: {
     table,
     idColumn,
     load,
+    has(db, id) {
+      return db.prepare(`SELECT 1 FROM ${table} WHERE ${idColumn} = ?`).get(id) !== undefined;
+    },
     loadOutbound(db, ids, piiFilter) {
       return outbound(load(db, ids), piiFilter);
     },

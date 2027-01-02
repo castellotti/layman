@@ -196,6 +196,21 @@ describe('SyncPuller', () => {
     // Re-snapshot picked up s2 (and still has s1).
     expect(mdb.prepare("SELECT COUNT(*) AS n FROM recorded_sessions").get()).toEqual({ n: 2 });
   });
+
+  it('follows the deletions central still has after a resync', async () => {
+    seedOn(cdb, CENTRAL, 's1', 'e1');
+    seedOn(cdb, CENTRAL, 's2', 'e2');
+    const puller = new SyncPuller(mdb, new FakeCentralPull(cdb), () => cfg);
+    await puller.drain();
+
+    // While the mirror is away, central drops its old lines and then deletes s1.
+    cdb.prepare('DELETE FROM sync_log').run();
+    cdb.prepare("UPDATE sqlite_sequence SET seq = seq + 1000 WHERE name = 'sync_log'").run();
+    cdb.prepare("DELETE FROM recorded_sessions WHERE session_id = 's1'").run();
+
+    await puller.drain();
+    expect(mdb.prepare('SELECT session_id FROM recorded_sessions').pluck().all()).toEqual(['s2']);
+  });
 });
 
 describe('SyncPuller when central gets another database', () => {

@@ -970,7 +970,7 @@ Four rules that must not be relaxed casually:
   own delete lines, and a backfill sends them (`readDeletions`), but only for what is not here now (a rebuilt journal may
   lack the later line). Central journals one even for a record it lacks (`recordDeletion`), or a mirror keeps it. A snapshot
   holds no deletions, so the journal is read after it (`restartPull`): all of it for another journal, where the old position
-  numbers other lines. A suppressed session's events and
+  numbers other lines, and after `resync`, where it is older than the first line. A suppressed session's events and
   Q&A are skipped with it. Known gap: a session deleted and then resumed gets its older events back from a backup.
 
 - **A delete applies only to its owner's record** (`SyncApplier`): a push deletes what the pusher owns, and a mirror what

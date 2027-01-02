@@ -135,6 +135,7 @@ function RemotePanel({
           ? `${status.backlog} change${status.backlog === 1 ? '' : 's'} pending`
           : status.state
     : '—';
+  const startedOver = status && startedOverWords(status);
 
   return (
     <>
@@ -143,7 +144,7 @@ function RemotePanel({
       <ActionRow label={testing ? 'Testing…' : 'Test connection'} onClick={() => void test()} disabled={testing} hint={testResult ?? undefined} />
 
       <InfoRow label="Status" value={statusLabel} dotColor={dot} />
-      {status && startedOverWords(status) && <SectionIntro>{startedOverWords(status)}</SectionIntro>}
+      {startedOver && <SectionIntro>{startedOver}</SectionIntro>}
       {status?.lastError && <InfoRow label="Last error" value={status.lastError.slice(0, 60)} />}
 
       <FieldRow

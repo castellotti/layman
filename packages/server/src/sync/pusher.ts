@@ -227,7 +227,7 @@ export class SyncPusher {
     const sent = this.state.getNum('push_confirmed_seq')
       ?? (this.state.get('push_journal') === null ? this.state.getNum('push_acked_seq') : null);
     const wentBack = lastAckedSeq !== null && sent !== null && lastAckedSeq < sent;
-    this.startsOver(journalId, wentBack || (this.state.get('push_journal') === null && this.state.unconfirmed(lastAckedSeq)));
+    this.startsOver(journalId, wentBack || this.state.unconfirmed('push', lastAckedSeq));
     let pushed = 0;
     try {
       if (this.state.getNum('push_acked_seq') === null) {
@@ -290,10 +290,9 @@ export class SyncPusher {
     let pushed = 0;
     for (let after = 0; ;) {
       const gone = this.journal.readDeletions(hostId, after, BATCH_MAX_ENTRIES);
-      if (gone.length === 0) return pushed;
       // What is here after all was just sent: a rebuilt journal may lack the line that says it was recorded again.
       const entries = gone
-        .filter((e) => SYNC_ENTITIES[e.kind].load(this.db, [e.entityId]).length === 0)
+        .filter((e) => !SYNC_ENTITIES[e.kind].has(this.db, e.entityId))
         .map((e): PushEntry => ({ op: 'delete', kind: e.kind, id: e.entityId }));
       if (entries.length > 0) await this.send({ hostId, entries, live: this.presence() });
       pushed += entries.length;

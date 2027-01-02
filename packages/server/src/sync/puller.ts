@@ -1,6 +1,6 @@
 import type { Database } from '../db/database.js';
 import type { LaymanConfig } from '../config/schema.js';
-import { PULL_CURSORS, SyncState } from './state.js';
+import { SyncState } from './state.js';
 import { SyncApplier } from './applier.js';
 import { upsertRemoteHost, recomputeHostStats } from './stats.js';
 import { detectContainer } from './identity.js';
@@ -90,8 +90,7 @@ export class SyncPuller {
     });
 
     const reached = this.state.getNum('pull_acked_seq') ?? this.state.getNum('pull_snapshot_head');
-    const unconfirmed = this.state.get('pull_journal') === null && this.state.unconfirmed(hello.lastAckedSeq);
-    this.startsOver(hello.journalId, reached !== null && (reached > hello.headSeq || unconfirmed));
+    this.startsOver(hello.journalId, reached !== null && (reached > hello.headSeq || this.state.unconfirmed('pull', hello.lastAckedSeq)));
 
     let applied = 0;
     const needSnapshot = this.state.getNum('pull_acked_seq') === null || this.state.get('pull_snapshot_cursor') !== null;
@@ -172,7 +171,7 @@ export class SyncPuller {
       this.applyHosts(res.hosts);
       if (res.resync) {
         // Central compacted past us — restart the snapshot from scratch.
-        this.state.clear(PULL_CURSORS);
+        this.state.restartPull(false);
         applied += await this.runSnapshot(res.headSeq);
         continue;
       }
