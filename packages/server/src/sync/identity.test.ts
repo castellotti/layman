@@ -79,6 +79,20 @@ describe('ensureHostIdentity', () => {
     expect(new SyncState(db).get('hostId')).toBe('preset-host-id');
   });
 
+  it('names the journal once, and again when a replaced database lacks the name', () => {
+    const db = makeDb();
+    const config = cfg();
+    const state = new SyncState(db);
+    ensureHostIdentity(config, db);
+    const id = state.get('journalId');
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    ensureHostIdentity(config, db);
+    expect(state.get('journalId')).toBe(id);
+    state.delete('journalId');
+    ensureHostIdentity(config, db);
+    expect(state.get('journalId')).not.toBe(id);
+  });
+
   it('records a local sync_hosts row with computed counters', () => {
     // Simulate a real in-place upgrade: rows predate the sync migration (and its
     // triggers), so they carry a NULL host_id that identity backfill must fill.

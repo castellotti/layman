@@ -6,6 +6,7 @@ import { updateHostStats } from './stats.js';
 import type { PushEntry, WireRow } from './protocol.js';
 
 export interface ApplyResult {
+  /** Accepted, those that were here already included. */
   applied: number;
   conflicts: number;
 }
@@ -57,6 +58,7 @@ export class SyncApplier extends EventEmitter {
   apply(originHostId: string, entries: PushEntry[], opts: ApplierOptions = {}): ApplyResult {
     let applied = 0;
     let conflicts = 0;
+    let written = false;
 
     const ordered = [...entries].sort(
       (a, b) => (KIND_ORDER[a.kind] ?? 99) - (KIND_ORDER[b.kind] ?? 99),
@@ -71,6 +73,7 @@ export class SyncApplier extends EventEmitter {
 
         if (entry.op === 'delete') {
           entity.remove(this.db, entry.id);
+          written = true;
           applied++;
           continue;
         }
@@ -98,7 +101,7 @@ export class SyncApplier extends EventEmitter {
           redactEventRow(row);
         }
 
-        entity.upsert(this.db, row);
+        if (entity.upsert(this.db, row)) written = true;
         applied++;
       }
     });
@@ -111,7 +114,8 @@ export class SyncApplier extends EventEmitter {
       touchedOrigins.add(originHostId);
       for (const origin of touchedOrigins) updateHostStats(this.db, origin);
     }
-    if (applied > 0) this.emit('applied', { originHostId, entries: ordered });
+    // Counting a host's records reads all of them: not for a batch that changed nothing.
+    if (written) this.emit('applied', { originHostId, entries: ordered });
     return { applied, conflicts };
   }
 }

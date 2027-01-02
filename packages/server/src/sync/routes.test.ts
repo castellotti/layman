@@ -225,6 +225,31 @@ describe('sync routes — pull (snapshot/changes)', () => {
     }
   });
 
+  it('changes signals resync when the cursor is ahead of all history, and not when compaction emptied it', async () => {
+    const { token } = peers.create('mirror');
+    await app.inject({ method: 'POST', url: '/api/sync/hello', headers: bearer(token), payload: { hostId: 'm', hostName: 'm', protocolVersion: 1 } });
+    const head = new SyncJournal(db).headSeq();
+    const changes = async (since: number) => (await app.inject({ method: 'GET', url: `/api/sync/changes?since=${since}`, headers: bearer(token) })).json();
+    expect(await changes(head + 1)).toMatchObject({ resync: true, headSeq: head });
+    db.exec('DELETE FROM sync_log');
+    const quiet = await changes(head);
+    expect(quiet.resync).toBeUndefined();
+    expect(quiet.headSeq).toBe(head);
+  });
+
+  it('names its journal in every answer', async () => {
+    new SyncState(db).set('journalId', 'A');
+    const { token } = peers.create('mirror');
+    const headers = bearer(token);
+    for (const request of [
+      { method: 'POST' as const, url: '/api/sync/hello', payload: { hostId: 'm', hostName: 'm', protocolVersion: 1 } },
+      { method: 'POST' as const, url: '/api/sync/push', payload: { hostId: 'm', entries: [] } },
+      { method: 'GET' as const, url: '/api/sync/snapshot?kind=session' },
+      { method: 'GET' as const, url: '/api/sync/changes?since=0' },
+      { method: 'GET' as const, url: '/api/sync/changes?since=999999' },
+    ]) expect((await app.inject({ ...request, headers })).json().journalId, request.url).toBe('A');
+  });
+
   it('changes signals resync when the cursor is behind retained history', async () => {
     const token = await enrol();
     seed(CENTRAL, 's1');

@@ -1,6 +1,6 @@
 /** Rebuilding a damaged database from what can still be read: the calls, and what the result means, in words. */
 import type { BackupKind } from './db-backups.js';
-import { TWICE, dbCall, plural, type DbRecoveryStatus } from './db-recovery.js';
+import { STARTS_OVER, TWICE, dbCall, plural, type DbRecoveryStatus } from './db-recovery.js';
 
 /** Mirrors packages/server/src/db/swap.ts. */
 export interface Lost {
@@ -72,9 +72,9 @@ export function lostWords({ lost }: RebuildResult): string {
 /** What a rebuild means for the other machines of a multi-host sync, when it lacks something. */
 export function rebuildSyncWarning(role: DbRecoveryStatus['syncRole'], result: RebuildResult): string | null {
   if (role === 'standalone') return null;
-  if (role === 'remote') return `The central machine keeps what it already has. ${TWICE}`;
+  if (role === 'remote') return `This machine then sends everything to the central one again, which keeps what it already has. ${TWICE}`;
   return lostAnything(result)
-    ? 'This machine is the central one of a multi-host sync. Use “Re-send everything” on each of the others afterwards, or what is lost here stays missing.'
+    ? `This machine is the central one of a multi-host sync. ${STARTS_OVER}`
     : null;
 }
 

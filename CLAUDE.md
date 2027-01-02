@@ -955,6 +955,19 @@ Four rules that must not be relaxed casually:
   `openDatabase`), because the triggers read `sync_state.hostId`. `sync.hostId` is deep-merged in
   `config.ts` so a partial Settings update can never blank it and orphan every row.
 
+- **A position means something only together with the journal it is about.** `sync_state.journalId` names this database's
+  `sync_log`; central sends it in every answer (`hello`, `push`, `snapshot`, `changes`: a swap can fall between two
+  requests), and `SyncState.meetJournal` starts a direction over when it differs from `push_journal` / `pull_journal`.
+  Never replace this by comparing numbers: a journal that went back soon grows past the old position, and
+  `last_push_seq` is null after a backfill. The comparisons there are only for a file swapped by hand and for the first contact.
+  Every file that takes the database's place goes through `prepareReplacement` (`sync/replacement.ts`): a new journal
+  for a restore and a rebuild (after `addRecordedSince`, which copies `sync_state` over), the old one for Undo.
+  `headSeq()` is the highest seq ever given, not `MAX(seq)`, which is 0 once compaction emptied the log.
+
+- **A re-send must cost central nothing for what it has**: `upsert` writes only a row that differs, or the triggers
+  journal it and every mirror downloads it again. And it must not bring back what was deleted: a remote's compaction keeps its
+  own delete lines, and a backfill sends them (`readDeletions`).
+
 - **The glove network rollups are deliberately not synced** (`net_sessions`, `net_destinations`,
   migration 3; their time axis `net_hours` and `net_runs`, migration 6; `netobs/persist.ts`). No triggers, no `SYNC_ENTITIES` entry. They record where one
   host's sandboxes browsed, and syncing them would ship that to a central instance. Do not "fix" this

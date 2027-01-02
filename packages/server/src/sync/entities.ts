@@ -30,25 +30,33 @@ export interface SyncEntity {
   page(db: Database, opts: { afterId?: string; limit: number; originHostId: string; piiFilter: boolean }): WireRow[];
   /** Page rows *not* owned by a host (mirror snapshot), keyset-ordered. */
   pageExcludingOrigin(db: Database, opts: { afterId?: string; limit: number; excludeHostId: string; piiFilter: boolean }): WireRow[];
-  /** Idempotent upsert of a whole wire row (INSERT … ON CONFLICT DO UPDATE). */
-  upsert(db: Database, row: WireRow): void;
+  /**
+   * Upsert of a whole wire row. A row that is already stored exactly so is not written: the triggers would
+   * journal it, and a machine that sends everything again would make every mirror download everything again.
+   * Returns whether it wrote.
+   */
+  upsert(db: Database, row: WireRow): boolean;
   /** Remove by id (session cascades to its events and qa). */
   remove(db: Database, id: string): void;
   approxBytes(row: WireRow): number;
 }
 
-/** Own-origin predicate: host-column tables match directly; children join the session. */
+/**
+ * Own-origin predicate: host-column tables match directly; children join the session. The `+` keeps SQLite
+ * from the session index, with which it reads and sorts the host's whole history for every page: on a real
+ * database 570 ms a page instead of 3, with the server standing still meanwhile.
+ */
 function originPredicate(entity: { table: string }, hasHostColumn: boolean): string {
   return hasHostColumn
     ? 'host_id = ?'
-    : 'session_id IN (SELECT session_id FROM recorded_sessions WHERE host_id = ?)';
+    : '+session_id IN (SELECT session_id FROM recorded_sessions WHERE host_id = ?)';
 }
 
 /** The inverse: everything a host does *not* own (mirror snapshot). */
 function excludeOriginPredicate(hasHostColumn: boolean): string {
   return hasHostColumn
     ? '(host_id IS NULL OR host_id != ?)'
-    : 'session_id IN (SELECT session_id FROM recorded_sessions WHERE host_id IS NULL OR host_id != ?)';
+    : '+session_id IN (SELECT session_id FROM recorded_sessions WHERE host_id IS NULL OR host_id != ?)';
 }
 
 /** Re-redact an event wire row's JSON blobs in place: outbound, and on arrival as defence in depth. */
@@ -76,14 +84,10 @@ function makeEntity(spec: {
   const { kind, table, idColumn, columns, hasHostColumn } = spec;
   const colList = columns.join(', ');
   const placeholders = columns.map(() => '?').join(', ');
-  const updates = columns
-    .filter((c) => c !== idColumn)
-    .map((c) => `${c} = excluded.${c}`)
-    .join(', ');
-  const upsertSql = updates
-    ? `INSERT INTO ${table} (${colList}) VALUES (${placeholders})
-       ON CONFLICT(${idColumn}) DO UPDATE SET ${updates}`
-    : `INSERT OR IGNORE INTO ${table} (${colList}) VALUES (${placeholders})`;
+  const others = columns.filter((c) => c !== idColumn);
+  const upsertSql = `INSERT INTO ${table} (${colList}) VALUES (${placeholders})
+       ON CONFLICT(${idColumn}) DO UPDATE SET ${others.map((c) => `${c} = excluded.${c}`).join(', ')}
+       WHERE ${others.map((c) => `${table}.${c} IS NOT excluded.${c}`).join(' OR ')}`;
 
   const outbound = (rows: WireRow[], piiFilter: boolean): WireRow[] => {
     if (piiFilter && kind === 'event') for (const row of rows) redactEventRow(row);
@@ -129,7 +133,7 @@ function makeEntity(spec: {
     },
     upsert(db, row) {
       const values = columns.map((c) => (row[c] === undefined ? null : row[c]));
-      db.prepare(upsertSql).run(...(values as unknown[]));
+      return db.prepare(upsertSql).run(...(values as unknown[])).changes > 0;
     },
     remove(db, id) {
       if (spec.cascadeSession) {

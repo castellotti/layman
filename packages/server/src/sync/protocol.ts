@@ -66,6 +66,8 @@ export interface PushResponse {
   applied: number;
   conflicts: number;
   headSeq: number;
+  /** See `HelloResponse.journalId`. In every answer, because central's database can be replaced between two requests. */
+  journalId?: string;
 }
 
 export interface HelloRequest {
@@ -84,6 +86,11 @@ export interface HelloResponse {
   lastAckedSeq: number | null;
   /** Central's current journal head, so the remote can gauge mirror backlog. */
   headSeq: number;
+  /**
+   * Names central's journal. A restored or rebuilt database has another one, and a remote that meets a new
+   * id starts over. Absent from a central that predates it, and ignored by a remote that does.
+   */
+  journalId?: string;
 }
 
 /** One page of a mirror bootstrap snapshot. */
@@ -94,6 +101,7 @@ export interface SnapshotPage {
   nextCursor: string | null;
   /** Central's journal head at the time of the call, for pull_snapshot_head. */
   headSeq: number;
+  journalId?: string;
   /** Host rows so a mirror can label chips for hosts it has never met. */
   hosts: HostStats[];
 }
@@ -112,6 +120,7 @@ export interface ChangesResponse {
    * Optional for wire-compat with a central that predates it.
    */
   more?: boolean;
+  journalId?: string;
   hosts: HostStats[];
 }
 
@@ -153,6 +162,8 @@ export interface PullStatus {
   snapshotKind: SyncKind | null;
   lastSuccessAt: number | null;
   lastError: string | null;
+  /** When it started over because central's database was replaced, for a week. */
+  restartedAt: number | null;
 }
 
 export interface SyncStatus {
@@ -167,6 +178,8 @@ export interface SyncStatus {
   backfillKind: SyncKind | null;
   lastSuccessAt: number | null;
   lastError: string | null;
+  /** When it started over because central's database was replaced, for a week. */
+  restartedAt: number | null;
   /** Mirror pull status when role === 'remote' && mirror; absent otherwise. */
   pull?: PullStatus;
 }

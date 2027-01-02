@@ -56,6 +56,10 @@ export function missedInRebuild(last: NonNullable<DbRecoveryStatus['last']>): st
 /** For a sync remote whose database was replaced: central knows those events by other ids than a transcript gives them. */
 export const TWICE = 'Afterwards do not use “Import session history” or recording recovery’s “Scan now” here: both read old transcripts, and would store events there twice.';
 
+/** What the other machines of a multi-host sync do when the central one gets another database. */
+export const STARTS_OVER = 'The other machines notice it, and send everything again by themselves (and download it again, if they mirror). '
+  + 'One with an older Layman does not: use “Re-send everything” on it, and “Re-download mirror” if it mirrors.';
+
 /** What starting empty does to sync, which a database's loss reaches on other machines too. */
 export function syncWarning(role: DbRecoveryStatus['syncRole']): string | null {
   if (role === 'standalone') return null;
@@ -64,7 +68,7 @@ export function syncWarning(role: DbRecoveryStatus['syncRole']): string | null {
       + 'its earlier start time, name and model there. ' + TWICE;
   }
   return 'This machine is the central one of a multi-host sync. Starting empty also forgets the other machines: '
-    + 'give each a new token in Settings → Sync, then use “Re-send everything” on it (and “Re-download mirror”, if it mirrors), or central stays empty.';
+    + 'give each a new token in Settings → Sync, or central stays empty. ' + STARTS_OVER;
 }
 
 /** A call under `/api/db`. Throws the server's reason when it refuses. */

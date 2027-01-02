@@ -87,6 +87,8 @@ export function ensureHostIdentity(
 
   const state = new SyncState(db);
   state.set('hostId', hostId);
+  // Absent in a new database, and in one that was restored or rebuilt (`replacement.ts`).
+  if (state.get('journalId') === null) state.set('journalId', randomUUID());
 
   backfillHostColumns(db, hostId);
 

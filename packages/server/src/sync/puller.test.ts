@@ -50,18 +50,19 @@ function config(overrides: Partial<LaymanConfig['sync']> = {}): LaymanConfig {
 /** A pull client backed by a real central database (mirrors the routes' logic). */
 class FakeCentralPull implements PullClient {
   journal: SyncJournal;
+  journalId: string | undefined;
   constructor(public central: Database, private requester = MIRROR) {
     this.journal = new SyncJournal(central);
   }
   async hello(): Promise<HelloResponse> {
-    return { centralHostId: CENTRAL, centralHostName: 'Central', protocolVersion: 1, lastAckedSeq: null, headSeq: this.journal.headSeq() };
+    return { centralHostId: CENTRAL, centralHostName: 'Central', protocolVersion: 1, lastAckedSeq: null, headSeq: this.journal.headSeq(), journalId: this.journalId };
   }
   async snapshot(kind: SyncKind, cursor: string, limit: number): Promise<SnapshotPage> {
     const entity = SYNC_ENTITIES[kind];
     const rows = entity.pageExcludingOrigin(this.central, { afterId: cursor, limit, excludeHostId: this.requester, piiFilter: false });
     const entries: PushEntry[] = rows.map((r) => ({ op: 'upsert', kind, id: String(r[entity.idColumn]), row: r }));
     const nextCursor = rows.length === limit ? String(rows[rows.length - 1][entity.idColumn]) : null;
-    return { kind, entries, nextCursor, headSeq: this.journal.headSeq(), hosts: hostsWithStats(this.central) };
+    return { kind, entries, nextCursor, headSeq: this.journal.headSeq(), journalId: this.journalId, hosts: hostsWithStats(this.central) };
   }
   async changes(since: number, limit: number): Promise<ChangesResponse> {
     const oldest = this.journal.oldestSeq();
@@ -79,7 +80,7 @@ class FakeCentralPull implements PullClient {
     }
     const more = log.length >= limit;
     const headSeq = more ? log[log.length - 1].seq : this.journal.headSeq();
-    return { entries, headSeq, more, hosts: hostsWithStats(this.central) };
+    return { entries, headSeq, more, journalId: this.journalId, hosts: hostsWithStats(this.central) };
   }
 }
 
@@ -195,6 +196,65 @@ describe('SyncPuller', () => {
     await puller.drain();
     // Re-snapshot picked up s2 (and still has s1).
     expect(mdb.prepare("SELECT COUNT(*) AS n FROM recorded_sessions").get()).toEqual({ n: 2 });
+  });
+});
+
+describe('SyncPuller when central gets another database', () => {
+  let mdb: Database;
+  let central: FakeCentralPull;
+  let puller: SyncPuller;
+  const sessions = () => mdb.prepare('SELECT session_id FROM recorded_sessions ORDER BY 1').pluck().all();
+  const replace = (id: string) => {
+    central.central = centralDb();
+    central.journal = new SyncJournal(central.central);
+    central.journalId = id;
+  };
+  beforeEach(async () => {
+    mdb = mirrorDb();
+    central = new FakeCentralPull(centralDb());
+    central.journalId = 'A';
+    puller = new SyncPuller(mdb, central, () => config());
+    seedOn(central.central, CENTRAL, 's1', 'e1');
+    await puller.drain();
+  });
+
+  it('downloads everything again, though the new journal has passed its position', async () => {
+    replace('B');
+    for (const n of [2, 3, 4]) seedOn(central.central, OTHER, `s${n}`, `e${n}`);
+    expect(central.journal.headSeq()).toBeGreaterThan(new SyncState(mdb).getNum('pull_acked_seq')!);
+    await puller.drain();
+    // What only the mirror still has stays.
+    expect(sessions()).toEqual(['s1', 's2', 's3', 's4']);
+    expect(puller.status().restartedAt).toBeGreaterThan(0);
+  });
+
+  it('starts over when its position is ahead of the journal it knows', async () => {
+    replace('A');
+    central.central.prepare("INSERT INTO recorded_sessions (session_id, cwd, agent_type, started_at, last_seen, host_id) VALUES ('x', '', 'pi', 1, 2, ?)").run(OTHER);
+    await puller.drain();
+    expect(sessions()).toEqual(['s1', 'x']);
+  });
+
+  it('applies nothing of an answer from another journal to the old position', async () => {
+    const hello = central.hello.bind(central);
+    central.hello = async () => {
+      const answer = await hello();
+      replace('B');
+      seedOn(central.central, OTHER, 's2', 'e2');
+      return answer;
+    };
+    await puller.drain();
+    expect(new SyncState(mdb).get('pull_acked_seq')).toBeNull();
+    central.hello = hello;
+    await puller.drain();
+    expect(sessions()).toEqual(['s1', 's2']);
+  });
+
+  it('writes nothing that it has already, when it downloads everything again', async () => {
+    const before = new SyncJournal(mdb).headSeq();
+    new SyncState(mdb).clear(['pull_acked_seq']);
+    await puller.drain();
+    expect(new SyncJournal(mdb).headSeq()).toBe(before);
   });
 });
 

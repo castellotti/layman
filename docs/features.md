@@ -117,7 +117,7 @@ Two toggles in **Settings -> Stream behavior**: **Live tokens** turns the channe
 
 ## Multi-host sync
 
-Run Layman on more than one machine and bring their sessions together. One instance acts as the **central** store; each other machine runs as a **remote** that keeps recording locally, exactly as a standalone install does, and **pushes** its data to central whenever it is reachable. Interruptions recover with no loss or duplicates — a dropped connection simply re-sends from where it left off.
+Run Layman on more than one machine and bring their sessions together. One instance acts as the **central** store; each other machine runs as a **remote** that keeps recording locally, exactly as a standalone install does, and **pushes** its data to central whenever it is reachable. Interruptions recover with no loss or duplicates — a dropped connection simply re-sends from where it left off, and when central's database is restored from a backup, rebuilt or started empty, each remote notices and sends its history again by itself.
 
 Central shows every remote's sessions in **Sessions**, **Prompts** and search, each tagged with a **host chip** naming the machine it came from, and surfaces a remote's *live* session on the **Dashboard** — a read-only row with a running indicator and its last few events — within a few seconds. No approvals and no live token streams cross hosts. Bookmarks, folders and highlights sync too, and stay **read-only on any machine that did not create them** (the chip is shown, the rename/delete/drag affordances are not).
 

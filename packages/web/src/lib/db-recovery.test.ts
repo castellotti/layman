@@ -29,7 +29,7 @@ describe('words', () => {
   });
 
   it('warns of sync where starting empty reaches other machines', () => {
-    expect(syncWarning('central')).toMatch(/Re-send everything/);
+    expect(syncWarning('central')).toMatch(/by themselves/);
     expect(syncWarning('remote')).toMatch(/twice/);
     expect(syncWarning('standalone')).toBeNull();
   });

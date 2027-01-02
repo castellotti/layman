@@ -30,8 +30,8 @@ describe('what a rebuild means', () => {
     const lossy = result({ events: { rows: 5, atLeast: false } });
     expect(rebuildSyncWarning('standalone', lossy)).toBeNull();
     expect(rebuildSyncWarning('central', result())).toBeNull();
-    expect(rebuildSyncWarning('central', lossy)).toMatch(/Re-send everything/);
-    expect(rebuildSyncWarning('remote', lossy)).toMatch(/twice/);
+    expect(rebuildSyncWarning('central', lossy)).toMatch(/by themselves/);
+    expect(rebuildSyncWarning('remote', lossy)).toMatch(/everything to the central one again.*twice/);
   });
 
   it('says how far it is', () => {

@@ -41,6 +41,20 @@ describe('sync entity registry', () => {
     expect(next.map((r) => r.session_id)).toEqual(['s-a2']);
   });
 
+  it('reads a page of events in order, without sorting all of them', () => {
+    const plans: string[] = [];
+    const spy = { prepare: (sql: string) => ({ all: (...args: unknown[]) => {
+      plans.push(...(db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as Array<{ detail: string }>).map((r) => r.detail));
+      return [];
+    } }) } as unknown as Database;
+    for (const kind of ['event', 'qa'] as const) {
+      SYNC_ENTITIES[kind].page(spy, { limit: 10, originHostId: HOST, piiFilter: false });
+      SYNC_ENTITIES[kind].pageExcludingOrigin(spy, { limit: 10, excludeHostId: HOST, piiFilter: false });
+    }
+    expect(plans.length).toBeGreaterThan(0);
+    expect(plans.filter((d) => /TEMP B-TREE/.test(d))).toEqual([]);
+  });
+
   it('round-trips a session load → upsert into a second database', () => {
     seedSession(db, 's1', HOST);
     const [row] = SYNC_ENTITIES.session.load(db, ['s1']);
@@ -50,6 +64,23 @@ describe('sync entity registry', () => {
     SYNC_ENTITIES.session.upsert(dest, row as WireRow);
     const [copied] = SYNC_ENTITIES.session.load(dest, ['s1']);
     expect(copied).toEqual(row);
+  });
+
+  // A row sent again must leave no journal line, or every mirror downloads it again.
+  it.each(Object.values(SYNC_ENTITIES))('$kind: writes a row only when something in it differs', (entity) => {
+    db.pragma('foreign_keys = OFF');
+    const columns = db.prepare(`SELECT name, type FROM pragma_table_info('${entity.table}')`).all() as Array<{ name: string; type: string }>;
+    const row: WireRow = Object.fromEntries(columns.map((c, i) => [c.name, c.type === 'INTEGER' ? i + 1 : `${c.name}-1`]));
+    expect(entity.upsert(db, row)).toBe(true);
+    const sent = JSON.parse(JSON.stringify(entity.load(db, [String(row[entity.idColumn])])[0])) as WireRow;
+    const lines = () => db.prepare('SELECT COUNT(*) FROM sync_log').pluck().get();
+    const before = lines();
+    expect(entity.upsert(db, sent)).toBe(false);
+    expect(lines()).toBe(before);
+    for (const column of Object.keys(sent).filter((c) => c !== entity.idColumn && columns.find((i) => i.name === c)!.type !== 'INTEGER')) {
+      expect(entity.upsert(db, { ...sent, [column]: 'changed' }), column).toBe(true);
+      entity.upsert(db, sent);
+    }
   });
 
   it('upsert is idempotent and updates mutable columns', () => {
